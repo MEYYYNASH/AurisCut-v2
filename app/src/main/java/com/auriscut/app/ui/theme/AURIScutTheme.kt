@@ -252,7 +252,7 @@ val EmberColorScheme = AURISColorScheme(
 
 val DarkColorScheme = AuroraColorScheme
 
-// ── Hue Rotation Engine (Animatable over ~0.9s on tab / tool switch) ──────────
+// ── Hue Rotation Engine (Draw-phase Animatable over ~0.85s, zero recompositions)
 @Stable
 class AURISAccentController(val hueOffset: Animatable<Float, *>) {
     suspend fun shiftTo(targetDegrees: Float, reducedMotion: Boolean) {
@@ -262,7 +262,7 @@ class AURISAccentController(val hueOffset: Animatable<Float, *>) {
             hueOffset.animateTo(
                 targetValue = targetDegrees,
                 animationSpec = tween(
-                    durationMillis = 380,
+                    durationMillis = 850,
                     easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
                 )
             )
@@ -330,10 +330,12 @@ data class AURISSpacing(
     val huge: Dp = 48.dp
 )
 
+val DefaultSpacing = AURISSpacing()
+
 // ── Composition Locals ────────────────────────────────────────────────────────
 val LocalAURISColors     = compositionLocalOf { AuroraColorScheme }
 val LocalAURISTypo       = staticCompositionLocalOf { DefaultTypography }
-val LocalAURISSpacing    = staticCompositionLocalOf { AURISSpacing() }
+val LocalAURISSpacing    = staticCompositionLocalOf { DefaultSpacing }
 val LocalAppTheme        = compositionLocalOf { AppTheme.AURORA }
 val LocalReducedMotion   = compositionLocalOf { false }
 val LocalHapticsEnabled  = compositionLocalOf { true }
@@ -375,7 +377,6 @@ fun AURIScutTheme(
 
     val hueAnimatable = remember { Animatable(0f) }
     val accentController = remember(hueAnimatable) { AURISAccentController(hueAnimatable) }
-    val hueShift = hueAnimatable.value
 
     val targetBase = when (appTheme) {
         AppTheme.AURORA   -> AuroraColorScheme
@@ -383,12 +384,14 @@ fun AURIScutTheme(
         AppTheme.EMBER    -> EmberColorScheme
     }
 
-    val themeSpec = tween<Color>(
-        durationMillis = if (reducedMotion) 0 else 480,
-        easing = FastOutSlowInEasing
-    )
+    val themeSpec = remember(reducedMotion) {
+        tween<Color>(
+            durationMillis = if (reducedMotion) 0 else 420,
+            easing = FastOutSlowInEasing
+        )
+    }
 
-    // Smooth cross-fade across all theme surface/text/border colors
+    // Smooth cross-fade ONLY when user switches themes in Settings (zero recomposition on tab switches!)
     val background       by animateColorAsState(targetBase.background, themeSpec, label = "bg")
     val surface          by animateColorAsState(targetBase.surface, themeSpec, label = "surf")
     val surfaceElevated  by animateColorAsState(targetBase.surfaceElevated, themeSpec, label = "surfEl")
@@ -414,83 +417,86 @@ fun AURIScutTheme(
     val baseGlowSecond   by animateColorAsState(targetBase.glowSecondary, themeSpec, label = "glow2")
     val baseGlowThird    by animateColorAsState(targetBase.glowTertiary, themeSpec, label = "glow3")
 
-    // Apply live hue rotation (0.9s smooth Animatable shift on tab/tool change)
-    val shiftedAccent       = baseAccent.rotateHue(hueShift)
-    val shiftedAccentLight  = baseAccentLight.rotateHue(hueShift)
-    val shiftedAccentDark   = baseAccentDark.rotateHue(hueShift)
-    val shiftedAccentCont   = baseAccentCont.rotateHue(hueShift * 0.65f)
-    val shiftedTeal         = baseTeal.rotateHue(hueShift * 0.55f)
-    val shiftedTealCont     = baseTealCont.rotateHue(hueShift * 0.55f)
-
-    val liveColors = AURISColorScheme(
-        isLight           = targetBase.isLight,
-        background        = background,
-        surface           = surface,
-        surfaceElevated   = surfaceElevated,
-        surfaceHighest    = surfaceHighest,
-        glassFill         = glassFill,
-        glassHighlight    = glassHighlight,
-        border            = border,
-        borderSubtle      = borderSubtle,
-        textPrimary       = textPrimary,
-        textSecondary     = textSecondary,
-        textTertiary      = textTertiary,
-        textDisabled      = textDisabled,
-        accent            = shiftedAccent,
-        accentLight       = shiftedAccentLight,
-        accentDark        = shiftedAccentDark,
-        accentContainer   = shiftedAccentCont,
-        teal              = shiftedTeal,
-        tealContainer     = shiftedTealCont,
-        success           = targetBase.success,
-        warning           = targetBase.warning,
-        error             = targetBase.error,
-        info              = targetBase.info,
-        timelineTrackBg   = timelineTrackBg,
-        timelineClipVideo = shiftedAccent,
-        timelineClipAudio = shiftedTeal,
-        timelineClipText  = targetBase.timelineClipText,
-        timelinePlayhead  = timelinePlayhead,
-        scrim             = scrim,
-        glowPrimary       = baseGlowPrimary.rotateHue(hueShift),
-        glowSecondary     = baseGlowSecond.rotateHue(hueShift * 0.5f),
-        glowTertiary      = baseGlowThird.rotateHue(hueShift * 0.7f)
-    )
-
-    val m3Scheme = if (liveColors.isLight) {
-        lightColorScheme(
-            primary = liveColors.accent,
-            onPrimary = Color.White,
-            primaryContainer = liveColors.accentContainer,
-            onPrimaryContainer = liveColors.accentDark,
-            secondary = liveColors.teal,
-            onSecondary = Color.White,
-            background = liveColors.background,
-            onBackground = liveColors.textPrimary,
-            surface = liveColors.surface,
-            onSurface = liveColors.textPrimary,
-            surfaceVariant = liveColors.surfaceElevated,
-            onSurfaceVariant = liveColors.textSecondary,
-            outline = liveColors.border,
-            error = liveColors.error
+    val liveColors = remember(
+        targetBase.isLight, background, surface, surfaceElevated, surfaceHighest,
+        glassFill, glassHighlight, border, borderSubtle,
+        textPrimary, textSecondary, textTertiary, textDisabled,
+        baseAccent, baseAccentLight, baseAccentDark, baseAccentCont,
+        baseTeal, baseTealCont, timelineTrackBg, timelinePlayhead, scrim,
+        baseGlowPrimary, baseGlowSecond, baseGlowThird
+    ) {
+        AURISColorScheme(
+            isLight           = targetBase.isLight,
+            background        = background,
+            surface           = surface,
+            surfaceElevated   = surfaceElevated,
+            surfaceHighest    = surfaceHighest,
+            glassFill         = glassFill,
+            glassHighlight    = glassHighlight,
+            border            = border,
+            borderSubtle      = borderSubtle,
+            textPrimary       = textPrimary,
+            textSecondary     = textSecondary,
+            textTertiary      = textTertiary,
+            textDisabled      = textDisabled,
+            accent            = baseAccent,
+            accentLight       = baseAccentLight,
+            accentDark        = baseAccentDark,
+            accentContainer   = baseAccentCont,
+            teal              = baseTeal,
+            tealContainer     = baseTealCont,
+            success           = targetBase.success,
+            warning           = targetBase.warning,
+            error             = targetBase.error,
+            info              = targetBase.info,
+            timelineTrackBg   = timelineTrackBg,
+            timelineClipVideo = baseAccent,
+            timelineClipAudio = baseTeal,
+            timelineClipText  = targetBase.timelineClipText,
+            timelinePlayhead  = timelinePlayhead,
+            scrim             = scrim,
+            glowPrimary       = baseGlowPrimary,
+            glowSecondary     = baseGlowSecond,
+            glowTertiary      = baseGlowThird
         )
-    } else {
-        darkColorScheme(
-            primary = liveColors.accent,
-            onPrimary = Color.White,
-            primaryContainer = liveColors.accentContainer,
-            onPrimaryContainer = liveColors.accentLight,
-            secondary = liveColors.teal,
-            onSecondary = Color(0xFF061614),
-            background = liveColors.background,
-            onBackground = liveColors.textPrimary,
-            surface = liveColors.surface,
-            onSurface = liveColors.textPrimary,
-            surfaceVariant = liveColors.surfaceElevated,
-            onSurfaceVariant = liveColors.textSecondary,
-            outline = liveColors.border,
-            error = liveColors.error
-        )
+    }
+
+    val m3Scheme = remember(liveColors) {
+        if (liveColors.isLight) {
+            lightColorScheme(
+                primary = liveColors.accent,
+                onPrimary = Color.White,
+                primaryContainer = liveColors.accentContainer,
+                onPrimaryContainer = liveColors.accentDark,
+                secondary = liveColors.teal,
+                onSecondary = Color.White,
+                background = liveColors.background,
+                onBackground = liveColors.textPrimary,
+                surface = liveColors.surface,
+                onSurface = liveColors.textPrimary,
+                surfaceVariant = liveColors.surfaceElevated,
+                onSurfaceVariant = liveColors.textSecondary,
+                outline = liveColors.border,
+                error = liveColors.error
+            )
+        } else {
+            darkColorScheme(
+                primary = liveColors.accent,
+                onPrimary = Color.White,
+                primaryContainer = liveColors.accentContainer,
+                onPrimaryContainer = liveColors.accentLight,
+                secondary = liveColors.teal,
+                onSecondary = Color(0xFF061614),
+                background = liveColors.background,
+                onBackground = liveColors.textPrimary,
+                surface = liveColors.surface,
+                onSurface = liveColors.textPrimary,
+                surfaceVariant = liveColors.surfaceElevated,
+                onSurfaceVariant = liveColors.textSecondary,
+                outline = liveColors.border,
+                error = liveColors.error
+            )
+        }
     }
 
     val m3Typography = remember {
@@ -515,7 +521,7 @@ fun AURIScutTheme(
     CompositionLocalProvider(
         LocalAURISColors      provides liveColors,
         LocalAURISTypo        provides DefaultTypography,
-        LocalAURISSpacing     provides AURISSpacing(),
+        LocalAURISSpacing     provides DefaultSpacing,
         LocalAppTheme         provides appTheme,
         LocalReducedMotion    provides reducedMotion,
         LocalHapticsEnabled   provides hapticsEnabled,

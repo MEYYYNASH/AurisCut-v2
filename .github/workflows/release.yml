@@ -115,15 +115,15 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **Direct Hand-Adjustable Editor Canvas**: Mode-aware touch manipulation directly on the preview stage — drag crop edges/corners with rule-of-thirds guides, drag/pinch/rotate custom masks, move/scale/rotate clips with magnetic center-snap, and drag/pinch/rotate text & captions directly on screen
-            - **Full Custom Controls Across Every Tool**: Added continuous custom sliders & reset actions across all panels — Filter Strength + inline custom color tuning, Speed (0.25x–4x), Audio Pitch (-12 to +12 st) & custom Beat Sync BPM (60–200), Mask size/feather/position/rotation, Animation duration & intensity, Stabilize strength (0–100%), Linked/Free Scale X & Y, and full Text/Caption layout & custom hue controls
-            - **Preview-to-Export Media3 Parity**: Exported MP4s now bake custom Crop, Transform (position, scale, flip, rotation), Stabilization zoom, Clip Animations, Filter Strength + temperature/tint color grading, custom Mask mattes, Blur effects, Speed, and Audio Pitch directly through Media3 Transformer
-            - **Settings-Only Software Updates**: Moved the Software Updates card exclusively into Settings (removed from Home and Bottom Navigation), promoted Templates to the bottom bar for balanced 2+1+2 navigation, and added a quiet update badge dot on the Settings icon
+            - **Zero-Lag Navigation & Smooth Transitions**: Eliminated root-level recomposition storms during tab and tool switches, hoisted a single unified draw-phase ambient glow canvas, and upgraded top-level tabs with directional spatial slide + cross-fade transitions
+            - **Fluid Spring Bottom Navigation Bar**: Rebuilt the floating glass pill bar with smooth spring horizontal expansion, GPU render-phase press feedback, and animated hide/show transitions when entering or leaving the Editor
+            - **Smooth Editor Panel Glide**: Upgraded editor tool panels with synchronized vertical expand/collapse + fade transitions so the preview and timeline glide smoothly without snapping
 
             ### Improvements
-            - Added guided one-time clean reinstall recovery inside Updates when upgrading across mismatched APK signing keys (Save APK to Downloads + Uninstall current build)
-            - Dynamic version reporting via `BuildConfig.VERSION_NAME` in export manifests
-            - `versionCode = 6`, `versionName = 1.5.0`
+            - Moved all project loading/saving and Settings cache inspection off the Main UI thread onto `Dispatchers.IO` with a shared instant project cache
+            - Single-`Animatable` GPU-only `PopInItem` entrances and removed redundant per-card infinite shimmer animations in Templates
+            - Includes all v1.5.0 direct hand-adjustable canvas controls, full custom sliders, Media3 export parity, and Settings-only Software Updates
+            - `versionCode = 7`, `versionName = 1.6.0`
 
             ### Security Updates
             - Strict signing-certificate comparison against the installed app before triggering Android Package Installer

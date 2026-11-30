@@ -3,39 +3,57 @@ package com.auriscut.app.data.repository
 import android.content.Context
 import com.auriscut.app.data.model.*
 import com.google.gson.Gson
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
 class ProjectRepository(private val context: Context) {
 
-    private val gson = Gson()
+    private val appContext = context.applicationContext
     private val projectsDir: File by lazy {
-        File(context.filesDir, "projects").also { it.mkdirs() }
+        File(appContext.filesDir, "projects").also { it.mkdirs() }
     }
 
-    private val _projects = MutableStateFlow<List<Project>>(emptyList())
-    val projects: Flow<List<Project>> = _projects.asStateFlow()
+    val projects: Flow<List<Project>> = sharedProjects.asStateFlow()
 
     init {
-        loadProjects()
+        if (!hasLoadedOnce) {
+            loadProjects()
+        }
     }
 
     fun loadProjects() {
+        ioScope.launch {
+            loadProjectsBlocking()
+        }
+    }
+
+    suspend fun loadProjectsIO(): List<Project> = withContext(Dispatchers.IO) {
+        loadProjectsBlocking()
+    }
+
+    private fun loadProjectsBlocking(): List<Project> {
         val list = projectsDir.listFiles()
             ?.filter { it.extension == "json" }
             ?.mapNotNull { file ->
                 try {
-                    gson.fromJson(file.readText(), Project::class.java)
+                    sharedGson.fromJson(file.readText(), Project::class.java)
                 } catch (_: Exception) {
                     null
                 }
             }
             ?.sortedByDescending { it.modifiedAt }
             ?: emptyList()
-        _projects.value = list
+        hasLoadedOnce = true
+        sharedProjects.value = list
+        return list
     }
 
     suspend fun createProject(
@@ -105,20 +123,24 @@ class ProjectRepository(private val context: Context) {
         return project
     }
 
-    suspend fun saveProject(project: Project) {
+    suspend fun saveProject(project: Project) = withContext(Dispatchers.IO) {
         val updated = project.copy(
             duration = computeProjectDuration(project.tracks),
             modifiedAt = System.currentTimeMillis()
         )
         val file = File(projectsDir, "${updated.id}.json")
-        file.writeText(gson.toJson(updated))
-        loadProjects()
+        file.writeText(sharedGson.toJson(updated))
+        loadProjectsBlocking()
     }
 
-    suspend fun getProject(id: String): Project? {
+    suspend fun getProject(id: String): Project? = withContext(Dispatchers.IO) {
+        sharedProjects.value.firstOrNull { it.id == id }?.let { cached ->
+            val file = File(projectsDir, "$id.json")
+            if (!file.exists()) return@withContext cached
+        }
         val file = File(projectsDir, "$id.json")
-        return if (file.exists()) {
-            try { gson.fromJson(file.readText(), Project::class.java) } catch (_: Exception) { null }
+        if (file.exists()) {
+            try { sharedGson.fromJson(file.readText(), Project::class.java) } catch (_: Exception) { null }
         } else null
     }
 
@@ -137,10 +159,10 @@ class ProjectRepository(private val context: Context) {
         saveProject(project.copy(isTrashed = trashed))
     }
 
-    suspend fun deleteProject(id: String) {
+    suspend fun deleteProject(id: String) = withContext(Dispatchers.IO) {
         File(projectsDir, "$id.json").delete()
-        File(context.filesDir, "media/$id").deleteRecursively()
-        loadProjects()
+        File(appContext.filesDir, "media/$id").deleteRecursively()
+        loadProjectsBlocking()
     }
 
     suspend fun duplicateProject(id: String): Project? {
@@ -156,6 +178,11 @@ class ProjectRepository(private val context: Context) {
     }
 
     companion object {
+        private val sharedGson = Gson()
+        private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val sharedProjects = MutableStateFlow<List<Project>>(emptyList())
+        @Volatile
+        private var hasLoadedOnce = false
         fun computeProjectDuration(tracks: List<Track>): Long =
             tracks.flatMap { it.clips }.maxOfOrNull { it.startTimeMs + it.durationMs } ?: 0L
 

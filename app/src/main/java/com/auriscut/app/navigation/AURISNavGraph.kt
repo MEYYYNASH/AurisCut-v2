@@ -1,16 +1,20 @@
 package com.auriscut.app.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -23,6 +27,7 @@ import com.auriscut.app.data.repository.SettingsRepository
 import com.auriscut.app.engine.AppUpdateManager
 import com.auriscut.app.engine.VersionComparison
 import com.auriscut.app.ui.components.AURISBottomNavBar
+import com.auriscut.app.ui.components.AmbientGlowBackground
 import com.auriscut.app.ui.screens.ai.AIStudioScreen
 import com.auriscut.app.ui.screens.editor.EditorScreen
 import com.auriscut.app.ui.screens.export.ExportScreen
@@ -51,12 +56,17 @@ object Routes {
     fun export(projectId: String) = "export/$projectId"
 }
 
-private val TopLevelNavRoutes = setOf(
+private val TopLevelNavOrder = listOf(
     Routes.HOME,
     Routes.PROJECTS,
     Routes.TEMPLATES,
     Routes.SETTINGS
 )
+
+private val TopLevelNavRoutes = TopLevelNavOrder.toSet()
+
+private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+private val EmphasizedAccelerate = CubicBezierEasing(0.3f, 0.0f, 0.8f, 0.15f)
 
 @Composable
 fun AURISNavGraph() {
@@ -70,7 +80,7 @@ fun AURISNavGraph() {
 
     var hasUpdateBadge by remember { mutableStateOf(false) }
 
-    // Smooth ~0.9s hue-shift transition whenever the user switches tabs or destinations
+    // Draw-phase ambient glow hue shift (~0.85s, zero recompositions!)
     LaunchedEffect(currentRoute, reducedMotion) {
         val targetHue = when (currentRoute) {
             Routes.HOME          -> 0f
@@ -98,65 +108,135 @@ fun AURISNavGraph() {
         }
     }
 
-    val smoothEasing = remember { androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
-    val slideDuration = if (reducedMotion) 0 else 240
-    val fadeDuration = if (reducedMotion) 0 else 190
-    val tabFadeDuration = if (reducedMotion) 0 else 150
-    val offsetSpec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = slideDuration, easing = smoothEasing)
-    val fadeSpec = tween<Float>(durationMillis = fadeDuration, easing = smoothEasing)
-    val tabFadeSpec = tween<Float>(durationMillis = tabFadeDuration, easing = smoothEasing)
+    val navigateTopLevel: (String) -> Unit = remember(navController) {
+        { route ->
+            if (navController.currentDestination?.route != route) {
+                navController.navigate(route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+        }
+    }
+
+    val tabSlideSpec = remember(reducedMotion) {
+        tween<IntOffset>(durationMillis = if (reducedMotion) 0 else 240, easing = EmphasizedDecelerate)
+    }
+    val tabFadeInSpec = remember(reducedMotion) {
+        tween<Float>(durationMillis = if (reducedMotion) 0 else 210, easing = EmphasizedDecelerate)
+    }
+    val tabFadeOutSpec = remember(reducedMotion) {
+        tween<Float>(durationMillis = if (reducedMotion) 0 else 150, easing = EmphasizedAccelerate)
+    }
+    val pushSlideSpec = remember(reducedMotion) {
+        tween<IntOffset>(durationMillis = if (reducedMotion) 0 else 270, easing = EmphasizedDecelerate)
+    }
+    val pushFadeInSpec = remember(reducedMotion) {
+        tween<Float>(durationMillis = if (reducedMotion) 0 else 230, easing = EmphasizedDecelerate)
+    }
+    val pushFadeOutSpec = remember(reducedMotion) {
+        tween<Float>(durationMillis = if (reducedMotion) 0 else 180, easing = EmphasizedAccelerate)
+    }
+
+    val showBottomBar = currentRoute in TopLevelNavRoutes
 
     Box(modifier = Modifier.fillMaxSize()) {
+        // Single unified GPU ambient glow canvas shared across all top-level tabs (zero overdraw!)
+        AmbientGlowBackground()
+
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
             enterTransition = {
-                if (targetState.destination.route in TopLevelNavRoutes && initialState.destination.route in TopLevelNavRoutes) {
-                    fadeIn(tabFadeSpec)
+                val fromIdx = TopLevelNavOrder.indexOf(initialState.destination.route)
+                val toIdx = TopLevelNavOrder.indexOf(targetState.destination.route)
+                if (fromIdx >= 0 && toIdx >= 0) {
+                    val dir = if (toIdx >= fromIdx) {
+                        AnimatedContentTransitionScope.SlideDirection.Left
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.Right
+                    }
+                    slideIntoContainer(
+                        towards = dir,
+                        animationSpec = tabSlideSpec,
+                        initialOffset = { (it * 0.06f).toInt() }
+                    ) + fadeIn(tabFadeInSpec)
                 } else {
                     slideIntoContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Left,
-                        animationSpec = offsetSpec,
+                        animationSpec = pushSlideSpec,
                         initialOffset = { (it * 0.14f).toInt() }
-                    ) + fadeIn(fadeSpec) + androidx.compose.animation.scaleIn(
-                        initialScale = 0.98f,
-                        animationSpec = fadeSpec
-                    )
+                    ) + fadeIn(pushFadeInSpec)
                 }
             },
             exitTransition = {
-                if (targetState.destination.route in TopLevelNavRoutes && initialState.destination.route in TopLevelNavRoutes) {
-                    fadeOut(tabFadeSpec)
+                val fromIdx = TopLevelNavOrder.indexOf(initialState.destination.route)
+                val toIdx = TopLevelNavOrder.indexOf(targetState.destination.route)
+                if (fromIdx >= 0 && toIdx >= 0) {
+                    val dir = if (toIdx >= fromIdx) {
+                        AnimatedContentTransitionScope.SlideDirection.Left
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.Right
+                    }
+                    slideOutOfContainer(
+                        towards = dir,
+                        animationSpec = tabSlideSpec,
+                        targetOffset = { (it * 0.04f).toInt() }
+                    ) + fadeOut(tabFadeOutSpec)
                 } else {
                     slideOutOfContainer(
                         towards = AnimatedContentTransitionScope.SlideDirection.Left,
-                        animationSpec = offsetSpec,
-                        targetOffset = { (it * 0.08f).toInt() }
-                    ) + fadeOut(fadeSpec) + androidx.compose.animation.scaleOut(
-                        targetScale = 0.97f,
-                        animationSpec = fadeSpec
-                    )
+                        animationSpec = pushSlideSpec,
+                        targetOffset = { (it * 0.06f).toInt() }
+                    ) + fadeOut(pushFadeOutSpec)
                 }
             },
             popEnterTransition = {
-                slideIntoContainer(
-                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
-                    animationSpec = offsetSpec,
-                    initialOffset = { (it * 0.08f).toInt() }
-                ) + fadeIn(fadeSpec) + androidx.compose.animation.scaleIn(
-                    initialScale = 0.98f,
-                    animationSpec = fadeSpec
-                )
+                val fromIdx = TopLevelNavOrder.indexOf(initialState.destination.route)
+                val toIdx = TopLevelNavOrder.indexOf(targetState.destination.route)
+                if (fromIdx >= 0 && toIdx >= 0) {
+                    val dir = if (toIdx >= fromIdx) {
+                        AnimatedContentTransitionScope.SlideDirection.Left
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.Right
+                    }
+                    slideIntoContainer(
+                        towards = dir,
+                        animationSpec = tabSlideSpec,
+                        initialOffset = { (it * 0.06f).toInt() }
+                    ) + fadeIn(tabFadeInSpec)
+                } else {
+                    slideIntoContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.Right,
+                        animationSpec = pushSlideSpec,
+                        initialOffset = { (it * 0.08f).toInt() }
+                    ) + fadeIn(pushFadeInSpec)
+                }
             },
             popExitTransition = {
-                slideOutOfContainer(
-                    towards = AnimatedContentTransitionScope.SlideDirection.Right,
-                    animationSpec = offsetSpec,
-                    targetOffset = { (it * 0.14f).toInt() }
-                ) + fadeOut(fadeSpec) + androidx.compose.animation.scaleOut(
-                    targetScale = 0.98f,
-                    animationSpec = fadeSpec
-                )
+                val fromIdx = TopLevelNavOrder.indexOf(initialState.destination.route)
+                val toIdx = TopLevelNavOrder.indexOf(targetState.destination.route)
+                if (fromIdx >= 0 && toIdx >= 0) {
+                    val dir = if (toIdx >= fromIdx) {
+                        AnimatedContentTransitionScope.SlideDirection.Left
+                    } else {
+                        AnimatedContentTransitionScope.SlideDirection.Right
+                    }
+                    slideOutOfContainer(
+                        towards = dir,
+                        animationSpec = tabSlideSpec,
+                        targetOffset = { (it * 0.04f).toInt() }
+                    ) + fadeOut(tabFadeOutSpec)
+                } else {
+                    slideOutOfContainer(
+                        towards = AnimatedContentTransitionScope.SlideDirection.Right,
+                        animationSpec = pushSlideSpec,
+                        targetOffset = { (it * 0.14f).toInt() }
+                    ) + fadeOut(pushFadeOutSpec)
+                }
             }
         ) {
             composable(Routes.HOME) {
@@ -167,21 +247,15 @@ fun AURISNavGraph() {
                     onOpenProject = { projectId ->
                         navController.navigate(Routes.editor(projectId))
                     },
-                    onNavigateToProjects = {
-                        navController.navigate(Routes.PROJECTS)
-                    },
-                    onNavigateToTemplates = {
-                        navController.navigate(Routes.TEMPLATES)
-                    },
+                    onNavigateToProjects = { navigateTopLevel(Routes.PROJECTS) },
+                    onNavigateToTemplates = { navigateTopLevel(Routes.TEMPLATES) },
                     onNavigateToMediaLibrary = {
                         navController.navigate(Routes.MEDIA_LIBRARY)
                     },
                     onNavigateToAIStudio = {
                         navController.navigate(Routes.AI_STUDIO)
                     },
-                    onNavigateToSettings = {
-                        navController.navigate(Routes.SETTINGS)
-                    },
+                    onNavigateToSettings = { navigateTopLevel(Routes.SETTINGS) },
                     onNavigateToUpdates = {
                         navController.navigate(Routes.UPDATES)
                     }
@@ -262,20 +336,21 @@ fun AURISNavGraph() {
             }
         }
 
-        if (currentRoute in TopLevelNavRoutes) {
+        AnimatedVisibility(
+            visible = showBottomBar,
+            enter = slideInVertically(
+                animationSpec = tween(if (reducedMotion) 0 else 240, easing = EmphasizedDecelerate),
+                initialOffsetY = { it / 2 }
+            ) + fadeIn(tween(if (reducedMotion) 0 else 200)),
+            exit = slideOutVertically(
+                animationSpec = tween(if (reducedMotion) 0 else 180, easing = EmphasizedAccelerate),
+                targetOffsetY = { it / 2 }
+            ) + fadeOut(tween(if (reducedMotion) 0 else 150)),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
             AURISBottomNavBar(
                 currentRoute = currentRoute ?: Routes.HOME,
-                onNavigate = { route ->
-                    if (route != currentRoute) {
-                        navController.navigate(route) {
-                            popUpTo(navController.graph.findStartDestination().id) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    }
-                },
+                onNavigate = navigateTopLevel,
                 onNewProject = {
                     scope.launch {
                         val settings = SettingsRepository(context).settings.first()
@@ -305,8 +380,7 @@ fun AURISNavGraph() {
                         navController.navigate(Routes.editor(project.id))
                     }
                 },
-                hasUpdateBadge = hasUpdateBadge,
-                modifier = Modifier.align(Alignment.BottomCenter)
+                hasUpdateBadge = hasUpdateBadge
             )
         }
     }

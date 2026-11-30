@@ -38,12 +38,14 @@ import com.auriscut.app.engine.AppUpdateManager
 import com.auriscut.app.engine.VersionComparison
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = SettingsRepository(application)
@@ -88,13 +90,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun refreshCacheSize() {
-        _cacheMb.value = repo.getCacheSizeBytes() / (1024f * 1024f)
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) { repo.getCacheSizeBytes() }
+            _cacheMb.value = bytes / (1024f * 1024f)
+        }
     }
 
     fun clearCache() {
-        repo.clearCache()
-        refreshCacheSize()
         viewModelScope.launch {
+            withContext(Dispatchers.IO) { repo.clearCache() }
+            val bytes = withContext(Dispatchers.IO) { repo.getCacheSizeBytes() }
+            _cacheMb.value = bytes / (1024f * 1024f)
             _cacheClearedBanner.value = true
             delay(2000)
             _cacheClearedBanner.value = false
@@ -130,8 +136,6 @@ fun SettingsScreen(
     val hasUpdateAvailable by viewModel.hasUpdateAvailable.collectAsState()
 
     Box(Modifier.fillMaxSize()) {
-        AmbientGlowBackground()
-
         Column(
             modifier = Modifier
                 .fillMaxSize()

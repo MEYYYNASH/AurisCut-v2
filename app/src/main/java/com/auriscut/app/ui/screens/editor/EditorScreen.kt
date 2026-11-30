@@ -288,13 +288,17 @@ fun EditorScreen(
                 // ── Focused Slide-Up Tool Sub-Panel (Apply / Cancel) ──────────
                 AnimatedVisibility(
                     visible = uiState.activeToolPanel != ToolPanel.NONE,
-                    enter = slideInVertically(
+                    enter = expandVertically(
                         animationSpec = if (reducedMotion) tween(0) else spring(
-                            dampingRatio = 0.84f,
+                            dampingRatio = 0.88f,
                             stiffness = Spring.StiffnessMedium
-                        )
-                    ) { it } + fadeIn(tween(if (reducedMotion) 0 else 150)),
-                    exit = slideOutVertically(tween(if (reducedMotion) 0 else 170)) { it } + fadeOut(tween(if (reducedMotion) 0 else 130))
+                        ),
+                        expandFrom = Alignment.Bottom
+                    ) + fadeIn(tween(if (reducedMotion) 0 else 160)),
+                    exit = shrinkVertically(
+                        animationSpec = tween(if (reducedMotion) 0 else 180),
+                        shrinkTowards = Alignment.Bottom
+                    ) + fadeOut(tween(if (reducedMotion) 0 else 120))
                 ) {
                     ToolPanelContent(
                         panel = uiState.activeToolPanel,

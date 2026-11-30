@@ -34,10 +34,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _error = MutableStateFlow<String?>(null)
     private val _updateBanner = MutableStateFlow<Pair<String?, Boolean>>(null to false)
 
-    init {
-        checkForUpdatesQuietly()
-    }
-
     val uiState: StateFlow<HomeUiState> = combine(
         repository.projects,
         _searchQuery,

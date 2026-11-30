@@ -131,8 +131,6 @@ fun ProjectsScreen(
     LaunchedEffect(Unit) { viewModel.refresh() }
 
     Box(Modifier.fillMaxSize()) {
-        AmbientGlowBackground()
-
         Column(
             Modifier
                 .fillMaxSize()

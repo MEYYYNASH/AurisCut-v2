@@ -97,8 +97,6 @@ fun HomeScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        AmbientGlowBackground()
-
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()

@@ -49,8 +49,6 @@ fun TemplatesScreen(
     val templates = remember { ProjectRepository.BUILTIN_TEMPLATES }
 
     Box(Modifier.fillMaxSize()) {
-        AmbientGlowBackground()
-
         Column(
             Modifier
                 .fillMaxSize()
@@ -90,7 +88,6 @@ fun TemplatesScreen(
                                             listOf(accent.copy(alpha = 0.25f), colors.accent.copy(alpha = 0.14f))
                                         )
                                     )
-                                    .shimmerOverlay(peakAlpha = 0.18f)
                                     .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
                                 contentAlignment = Alignment.Center
                             ) {

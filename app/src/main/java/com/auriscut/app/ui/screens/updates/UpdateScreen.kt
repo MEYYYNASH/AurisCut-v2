@@ -944,10 +944,10 @@ private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val notes = listOf(
-        "Direct hand-adjustable preview canvas: drag crop edges, move/pinch/rotate custom masks, transform clips with magnetic center-snap, and drag/scale text overlays",
-        "Custom precision sliders across all tools: Filter Strength, Speed (0.25x–4x), Audio Pitch (-12..+12 st) & custom BPM, Mask parameters, Animation duration/intensity, and Free Scale X/Y",
-        "Preview-to-Export Media3 parity: custom Crop, Transform, Stabilization, Animations, Filter Strength, Color Grading, Mask mattes, Speed, and Audio Pitch baked into exported MP4s",
-        "Software Updates moved exclusively into Settings with a subtle update indicator badge and Templates promoted to the bottom bar"
+        "Zero-lag navigation: eliminated root recomposition storms, unified the draw-phase ambient glow layer, and moved all project & cache I/O off the main thread",
+        "Smooth directional spatial tab transitions, emphasized shared-axis screen pushes, and an animated floating glass bottom navigation bar",
+        "Synchronized spring expand/collapse transitions for editor tool panels with direct hand-adjustable preview gestures and custom sliders",
+        "Preview-to-Export Media3 parity and Settings-only Software Updates with guided clean-reinstall recovery"
     )
 
     AurisGlassCard(

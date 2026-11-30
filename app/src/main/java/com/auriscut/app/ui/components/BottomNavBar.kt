@@ -1,12 +1,16 @@
 package com.auriscut.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,7 +27,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -36,7 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auriscut.app.ui.theme.AURIScutTheme
 
-private val PillEasing = CubicBezierEasing(0.28f, 0.92f, 0.32f, 1f)
+private val PillEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 data class NavTab(
     val route: String,
@@ -46,10 +49,10 @@ data class NavTab(
 )
 
 val AurisNavTabs = listOf(
-    NavTab("home",      "Home",      Icons.Outlined.Home,              Icons.Filled.Home),
-    NavTab("projects",  "Projects",  Icons.Outlined.GridView,          Icons.Filled.GridView),
+    NavTab("home",      "Home",      Icons.Outlined.Home,               Icons.Filled.Home),
+    NavTab("projects",  "Projects",  Icons.Outlined.GridView,           Icons.Filled.GridView),
     NavTab("templates", "Templates", Icons.Outlined.DashboardCustomize, Icons.Filled.DashboardCustomize),
-    NavTab("settings",  "Settings",  Icons.Outlined.Settings,          Icons.Filled.Settings)
+    NavTab("settings",  "Settings",  Icons.Outlined.Settings,           Icons.Filled.Settings)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,87 +64,76 @@ fun AURISBottomNavBar(
     onImportVideo: () -> Unit = {},
     onRecord: () -> Unit = {},
     hasUpdateBadge: Boolean = false,
-    isVisible: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val colors = AURIScutTheme.colors
-    val reducedMotion = AURIScutTheme.reducedMotion
     val haptic = rememberAurisHaptics()
     var showCreateSheet by remember { mutableStateOf(false) }
 
-    val barAlpha by animateFloatAsState(
-        targetValue = if (isVisible) 1f else 0f,
-        animationSpec = tween(if (reducedMotion) 0 else 260, easing = FastOutSlowInEasing),
-        label = "barAlpha"
-    )
-    val barTranslateY by animateFloatAsState(
-        targetValue = if (isVisible) 0f else 160f,
-        animationSpec = tween(if (reducedMotion) 0 else 260, easing = FastOutSlowInEasing),
-        label = "barTranslateY"
-    )
-
-    val capsuleShape = RoundedCornerShape(30.dp)
+    val capsuleShape = remember { RoundedCornerShape(30.dp) }
     val glassBg = if (colors.isLight) {
-        colors.surface.copy(alpha = 0.90f)
+        colors.surface.copy(alpha = 0.94f)
     } else {
-        colors.surface.copy(alpha = 0.84f)
+        colors.surface.copy(alpha = 0.90f)
     }
-    val borderBrush = Brush.verticalGradient(
-        listOf(
-            if (colors.isLight) colors.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.22f),
-            colors.borderSubtle
+    val borderBrush = remember(colors.isLight, colors.accent, colors.borderSubtle) {
+        Brush.verticalGradient(
+            listOf(
+                if (colors.isLight) colors.accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.20f),
+                colors.borderSubtle
+            )
         )
-    )
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .graphicsLayer {
-                alpha = barAlpha
-                translationY = barTranslateY
-            }
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(68.dp)
+                .height(66.dp)
                 .shadow(
-                    elevation = if (colors.isLight) 16.dp else 22.dp,
+                    elevation = if (colors.isLight) 10.dp else 14.dp,
                     shape = capsuleShape,
-                    ambientColor = colors.accent.copy(alpha = 0.35f),
-                    spotColor = colors.accent.copy(alpha = 0.45f)
+                    clip = false
                 )
                 .clip(capsuleShape)
                 .background(glassBg)
                 .border(1.dp, borderBrush, capsuleShape)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val weightSpec = tween<Float>(
-                durationMillis = if (reducedMotion) 0 else 280,
-                easing = PillEasing
-            )
+            // Left group: Home, Projects
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                val homeTab = AurisNavTabs[0]
+                PillTabItem(
+                    tab = homeTab,
+                    isActive = currentRoute == homeTab.route,
+                    hasBadge = false,
+                    modifier = Modifier.testTag("nav_home")
+                ) {
+                    haptic(AurisHaptics.TICK)
+                    onNavigate(homeTab.route)
+                }
 
-            // Home
-            val homeTab = AurisNavTabs[0]
-            val homeActive = currentRoute == homeTab.route
-            val homeWeight by animateFloatAsState(if (homeActive) 2.35f else 1f, weightSpec, label = "homeW")
-            PillTabItem(homeTab, homeActive, false, Modifier.weight(homeWeight).testTag("nav_home")) {
-                haptic(AurisHaptics.TICK)
-                onNavigate(homeTab.route)
-            }
-
-            Spacer(Modifier.width(4.dp))
-
-            // Projects
-            val projectsTab = AurisNavTabs[1]
-            val projectsActive = currentRoute == projectsTab.route
-            val projectsWeight by animateFloatAsState(if (projectsActive) 2.35f else 1f, weightSpec, label = "projW")
-            PillTabItem(projectsTab, projectsActive, false, Modifier.weight(projectsWeight).testTag("nav_projects")) {
-                haptic(AurisHaptics.TICK)
-                onNavigate(projectsTab.route)
+                val projectsTab = AurisNavTabs[1]
+                PillTabItem(
+                    tab = projectsTab,
+                    isActive = currentRoute == projectsTab.route,
+                    hasBadge = false,
+                    modifier = Modifier.testTag("nav_projects")
+                ) {
+                    haptic(AurisHaptics.TICK)
+                    onNavigate(projectsTab.route)
+                }
             }
 
             Spacer(Modifier.width(6.dp))
@@ -157,24 +149,33 @@ fun AURISBottomNavBar(
 
             Spacer(Modifier.width(6.dp))
 
-            // Templates
-            val templatesTab = AurisNavTabs[2]
-            val templatesActive = currentRoute == templatesTab.route
-            val templatesWeight by animateFloatAsState(if (templatesActive) 2.35f else 1f, weightSpec, label = "tplW")
-            PillTabItem(templatesTab, templatesActive, false, Modifier.weight(templatesWeight).testTag("nav_templates")) {
-                haptic(AurisHaptics.TICK)
-                onNavigate(templatesTab.route)
-            }
+            // Right group: Templates, Settings
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                val templatesTab = AurisNavTabs[2]
+                PillTabItem(
+                    tab = templatesTab,
+                    isActive = currentRoute == templatesTab.route,
+                    hasBadge = false,
+                    modifier = Modifier.testTag("nav_templates")
+                ) {
+                    haptic(AurisHaptics.TICK)
+                    onNavigate(templatesTab.route)
+                }
 
-            Spacer(Modifier.width(4.dp))
-
-            // Settings (shows subtle dot when a newer release is available)
-            val settingsTab = AurisNavTabs[3]
-            val settingsActive = currentRoute == settingsTab.route
-            val settingsWeight by animateFloatAsState(if (settingsActive) 2.35f else 1f, weightSpec, label = "setW")
-            PillTabItem(settingsTab, settingsActive, hasUpdateBadge, Modifier.weight(settingsWeight).testTag("nav_settings")) {
-                haptic(AurisHaptics.TICK)
-                onNavigate(settingsTab.route)
+                val settingsTab = AurisNavTabs[3]
+                PillTabItem(
+                    tab = settingsTab,
+                    isActive = currentRoute == settingsTab.route,
+                    hasBadge = hasUpdateBadge,
+                    modifier = Modifier.testTag("nav_settings")
+                ) {
+                    haptic(AurisHaptics.TICK)
+                    onNavigate(settingsTab.route)
+                }
             }
         }
     }
@@ -201,73 +202,98 @@ private fun PillTabItem(
     val reducedMotion = AURIScutTheme.reducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && !reducedMotion) 0.90f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh),
+    val scaleState = animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessHigh),
         label = "iconScale"
     )
-    val labelAlpha by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0f,
-        animationSpec = tween(durationMillis = if (reducedMotion) 0 else if (isActive) 220 else 90),
-        label = "labelAlpha"
-    )
+    val colorSpec = remember(reducedMotion) {
+        tween<Color>(durationMillis = if (reducedMotion) 0 else 200, easing = PillEasing)
+    }
     val activeBg by animateColorAsState(
         targetValue = if (isActive) {
             if (colors.isLight) colors.accentContainer else colors.accent.copy(alpha = 0.22f)
         } else Color.Transparent,
-        animationSpec = tween(if (reducedMotion) 0 else 260),
+        animationSpec = colorSpec,
         label = "pillBg"
     )
     val activeBorder by animateColorAsState(
-        targetValue = if (isActive) colors.accent.copy(alpha = 0.45f) else Color.Transparent,
-        animationSpec = tween(if (reducedMotion) 0 else 260),
+        targetValue = if (isActive) colors.accent.copy(alpha = 0.48f) else Color.Transparent,
+        animationSpec = colorSpec,
         label = "pillBorder"
     )
     val contentTint by animateColorAsState(
         targetValue = if (isActive) {
             if (colors.isLight) colors.accentDark else Color.White
         } else colors.textSecondary,
-        animationSpec = tween(if (reducedMotion) 0 else 220),
+        animationSpec = colorSpec,
         label = "pillTint"
     )
 
+    val pillShape = remember { RoundedCornerShape(24.dp) }
+
     Box(
         modifier = modifier
-            .fillMaxHeight()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(24.dp))
+            .height(48.dp)
+            .defaultMinSize(minWidth = 48.dp)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(pillShape)
             .background(activeBg)
-            .border(1.dp, activeBorder, RoundedCornerShape(24.dp))
+            .border(1.dp, activeBorder, pillShape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
-            ),
+            )
+            .padding(horizontal = if (isActive) 12.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = if (isActive) 10.dp else 0.dp)
+            horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = if (isActive) tab.filledIcon else tab.outlinedIcon,
                 contentDescription = tab.label,
                 tint = contentTint,
-                modifier = Modifier.size(21.dp).scale(scale)
+                modifier = Modifier.size(21.dp)
             )
-            if (labelAlpha > 0.02f) {
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = tab.label,
-                    style = AURIScutTheme.typography.labelLarge.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+            AnimatedVisibility(
+                visible = isActive,
+                enter = fadeIn(tween(if (reducedMotion) 0 else 180, easing = PillEasing)) +
+                    expandHorizontally(
+                        animationSpec = if (reducedMotion) tween(0) else spring(
+                            dampingRatio = 0.86f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        expandFrom = Alignment.Start
                     ),
-                    color = contentTint.copy(alpha = labelAlpha),
-                    maxLines = 1,
-                    softWrap = false
-                )
+                exit = fadeOut(tween(if (reducedMotion) 0 else 110)) +
+                    shrinkHorizontally(
+                        animationSpec = if (reducedMotion) tween(0) else spring(
+                            dampingRatio = 0.90f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        shrinkTowards = Alignment.Start
+                    )
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = tab.label,
+                        style = AURIScutTheme.typography.labelLarge.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = contentTint,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
@@ -275,7 +301,7 @@ private fun PillTabItem(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 7.dp, end = if (isActive) 12.dp else 8.dp)
+                    .padding(top = 6.dp, end = if (isActive) 4.dp else 6.dp)
                     .size(8.dp)
                     .clip(CircleShape)
                     .border(1.5.dp, colors.surface, CircleShape)
@@ -294,21 +320,24 @@ private fun CreateCircleButton(
     val reducedMotion = AURIScutTheme.reducedMotion
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && !reducedMotion) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.48f, stiffness = Spring.StiffnessHigh),
+    val scaleState = animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) 0.89f else 1f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessHigh),
         label = "createScale"
     )
 
     Box(
         modifier = modifier
             .size(48.dp)
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .shadow(
-                elevation = 14.dp,
+                elevation = 10.dp,
                 shape = CircleShape,
-                ambientColor = colors.accent.copy(alpha = 0.65f),
-                spotColor = colors.teal.copy(alpha = 0.65f)
+                clip = false
             )
             .clip(CircleShape)
             .background(

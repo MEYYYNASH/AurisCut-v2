@@ -2,6 +2,8 @@ package com.auriscut.app.ui.components
 
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auriscut.app.ui.theme.AURIScutTheme
+import com.auriscut.app.ui.theme.rotateHue
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -77,7 +80,7 @@ object AurisHaptics {
     val CLICK = HapticFeedbackConstants.VIRTUAL_KEY
 }
 
-// ── Slow-Drifting Ambient Glow Background ─────────────────────────────────────
+// ── Slow-Drifting Ambient Glow Background (Draw-phase only, 0 recompositions) ─
 @Composable
 fun AmbientGlowBackground(
     modifier: Modifier = Modifier,
@@ -85,6 +88,7 @@ fun AmbientGlowBackground(
 ) {
     val colors = AURIScutTheme.colors
     val reducedMotion = AURIScutTheme.reducedMotion
+    val accentController = AURIScutTheme.accentController
 
     val driftPhaseState: State<Float> = if (reducedMotion) {
         remember { mutableFloatStateOf(0f) }
@@ -94,7 +98,7 @@ fun AmbientGlowBackground(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 18000, easing = LinearEasing),
+                animation = tween(durationMillis = 22000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "driftPhase"
@@ -102,15 +106,20 @@ fun AmbientGlowBackground(
     }
 
     val alphaScale = (if (colors.isLight) 0.14f else 0.24f) * intensity
-    val glowPrimary = colors.glowPrimary.copy(alpha = alphaScale)
-    val glowSecondary = colors.glowSecondary.copy(alpha = alphaScale * 0.80f)
-    val glowTertiary = colors.glowTertiary.copy(alpha = alphaScale * 0.60f)
+    val basePrimary = colors.glowPrimary.copy(alpha = alphaScale)
+    val baseSecondary = colors.glowSecondary.copy(alpha = alphaScale * 0.80f)
+    val baseTertiary = colors.glowTertiary.copy(alpha = alphaScale * 0.60f)
 
     Box(modifier = modifier.fillMaxSize().background(colors.background)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val driftPhase = driftPhaseState.value
+            val hueShift = accentController.hueOffset.value
             val w = size.width
             val h = size.height
+
+            val glowPrimary = basePrimary.rotateHue(hueShift)
+            val glowSecondary = baseSecondary.rotateHue(hueShift * 0.5f)
+            val glowTertiary = baseTertiary.rotateHue(hueShift * 0.7f)
 
             val c1 = Offset(
                 x = w * (0.14f + 0.06f * cos(driftPhase)),
@@ -125,9 +134,9 @@ fun AmbientGlowBackground(
                 y = h * (0.84f + 0.04f * cos(driftPhase * 0.6f + 1.2f))
             )
 
-            drawGlowOrb(glowPrimary, c1, w * 0.72f)
-            drawGlowOrb(glowSecondary, c2, w * 0.68f)
-            drawGlowOrb(glowTertiary, c3, w * 0.62f)
+            drawGlowOrb(glowPrimary, c1, w * 0.70f)
+            drawGlowOrb(glowSecondary, c2, w * 0.65f)
+            drawGlowOrb(glowTertiary, c3, w * 0.58f)
         }
     }
 }
@@ -188,7 +197,9 @@ fun Modifier.shimmerOverlay(
     }
 }
 
-// ── Pop-In Card Entrance Wrapper ──────────────────────────────────────────────
+// ── Pop-In Card Entrance Wrapper (Single-Animatable GPU render-phase only) ────
+private val CrispPopEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+
 @Composable
 fun PopInItem(
     key: Any,
@@ -197,43 +208,29 @@ fun PopInItem(
     content: @Composable () -> Unit
 ) {
     val reducedMotion = AURIScutTheme.reducedMotion
-    var visible by remember(key) { mutableStateOf(reducedMotion) }
+    val progress = remember(key) { Animatable(if (reducedMotion) 1f else 0f) }
 
-    LaunchedEffect(key) {
-        if (!reducedMotion) {
-            kotlinx.coroutines.delay((index.coerceAtMost(8) * 38L))
-            visible = true
+    LaunchedEffect(key, reducedMotion) {
+        if (reducedMotion) {
+            progress.snapTo(1f)
+        } else if (progress.value < 1f) {
+            val delayMs = (index.coerceAtMost(4) * 16L)
+            if (delayMs > 0L) kotlinx.coroutines.delay(delayMs)
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 200, easing = CrispPopEasing)
+            )
         }
     }
 
-    val scale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.93f,
-        animationSpec = if (reducedMotion) tween(0) else spring(
-            dampingRatio = 0.68f,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "popScale"
-    )
-    val alpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(if (reducedMotion) 0 else 240),
-        label = "popAlpha"
-    )
-    val offsetY by animateFloatAsState(
-        targetValue = if (visible) 0f else 18f,
-        animationSpec = if (reducedMotion) tween(0) else spring(
-            dampingRatio = 0.78f,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "popOffsetY"
-    )
-
     Box(
         modifier = modifier.graphicsLayer {
-            scaleX = scale
-            scaleY = scale
-            this.alpha = alpha
-            translationY = offsetY
+            val p = progress.value
+            val s = 0.965f + 0.035f * p
+            scaleX = s
+            scaleY = s
+            alpha = p
+            translationY = (1f - p) * 14f
         }
     ) {
         content()
@@ -255,13 +252,13 @@ fun AurisGlassCard(
     val shape = RoundedCornerShape(cornerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (isPressed && onClick != null && !reducedMotion) 0.985f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessHigh),
         label = "cardScale"
     )
 
-    val cardFill = if (colors.isLight) colors.surface else colors.surface.copy(alpha = 0.78f)
+    val cardFill = if (colors.isLight) colors.surface else colors.surface.copy(alpha = 0.82f)
     val edgeHighlight = Brush.verticalGradient(
         colors = listOf(
             borderColor ?: colors.glassHighlight,
@@ -271,7 +268,11 @@ fun AurisGlassCard(
 
     Column(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(shape)
             .background(cardFill)
             .border(1.dp, edgeHighlight, shape)
