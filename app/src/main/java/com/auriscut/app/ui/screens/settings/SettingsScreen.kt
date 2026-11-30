@@ -5,6 +5,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -64,6 +65,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
 @Composable
 fun SettingsScreen(
+    onNavigateToUpdates: () -> Unit,
     onBack: () -> Unit,
     viewModel: SettingsViewModel = viewModel()
 ) {
@@ -82,7 +84,7 @@ fun SettingsScreen(
             .navigationBarsPadding()
     ) {
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Outlined.ArrowBack, "Back", tint = colors.textSecondary) }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textSecondary) }
             Text("Settings", style = typography.headlineMedium, color = colors.textPrimary)
         }
         HorizontalDivider(color = colors.borderSubtle)
@@ -196,6 +198,25 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
+                    .background(colors.accentContainer)
+                    .border(1.dp, colors.accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .clickable(onClick = onNavigateToUpdates)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.SystemUpdate, null, tint = colors.accentLight)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Software Updates & Releases", style = typography.titleSmall, color = colors.textPrimary)
+                    Text("Check GitHub for new APK releases & changelog", style = typography.caption, color = colors.textSecondary)
+                }
+                Icon(Icons.Outlined.ChevronRight, null, tint = colors.accentLight)
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
                     .background(colors.surface)
                     .padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -204,7 +225,7 @@ fun SettingsScreen(
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text("AURIScut Video Editor", style = typography.titleSmall, color = colors.textPrimary)
-                    Text("Version ${BuildConfig.VERSION_NAME} (Media3 Engine)", style = typography.caption, color = colors.textTertiary)
+                    Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.GITHUB_REPO})", style = typography.caption, color = colors.textTertiary)
                 }
             }
         }

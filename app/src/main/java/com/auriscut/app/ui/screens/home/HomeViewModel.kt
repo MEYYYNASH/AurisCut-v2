@@ -7,7 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.ProjectRepository
 import com.auriscut.app.data.repository.SettingsRepository
+import com.auriscut.app.engine.AppUpdateManager
 import com.auriscut.app.engine.MediaManager
+import com.auriscut.app.engine.VersionComparison
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -18,7 +20,9 @@ data class HomeUiState(
     val searchQuery: String = "",
     val isImporting: Boolean = false,
     val isLoading: Boolean = false,
-    val error: String? = null
+    val error: String? = null,
+    val latestReleaseTag: String? = null,
+    val hasUpdateAvailable: Boolean = false
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -28,13 +32,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     private val _isImporting = MutableStateFlow(false)
     private val _error = MutableStateFlow<String?>(null)
+    private val _updateBanner = MutableStateFlow<Pair<String?, Boolean>>(null to false)
+
+    init {
+        checkForUpdatesQuietly()
+    }
 
     val uiState: StateFlow<HomeUiState> = combine(
         repository.projects,
         _searchQuery,
         _isImporting,
-        _error
-    ) { projects, query, importing, error ->
+        _error,
+        _updateBanner
+    ) { projects, query, importing, error, updateInfo ->
         val active = projects.filter { !it.isTrashed && !it.isArchived }
         val filtered = if (query.isBlank()) active
         else active.filter { it.name.contains(query.trim(), ignoreCase = true) }
@@ -44,13 +54,30 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             searchQuery = query,
             isImporting = importing,
             isLoading = false,
-            error = error
+            error = error,
+            latestReleaseTag = updateInfo.first,
+            hasUpdateAvailable = updateInfo.second
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = HomeUiState(isLoading = true)
     )
+
+    fun checkForUpdatesQuietly() {
+        viewModelScope.launch {
+            runCatching {
+                val installed = AppUpdateManager.getInstalledAppInfo(getApplication())
+                val releases = AppUpdateManager.fetchReleases()
+                val latest = releases.firstOrNull { !it.isPrerelease } ?: releases.firstOrNull()
+                if (latest != null) {
+                    val hasNew = AppUpdateManager.compareVersions(latest.versionName, installed.versionName) ==
+                        VersionComparison.UPDATE_AVAILABLE
+                    _updateBanner.value = latest.tagName to hasNew
+                }
+            }
+        }
+    }
 
     fun refreshProjects() {
         repository.loadProjects()

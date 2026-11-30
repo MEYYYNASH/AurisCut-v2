@@ -90,15 +90,42 @@ jobs:
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
+            ### What's New
+            - In-app automatic update system with 6-step workflow (check → detect → notes → download → validate → install)
+            - Animated navigation transitions (slide + fade between all screens)
+            - Update available banner on Home screen
+            - Settings → Software Updates & Releases entry point
+            - New AURIScut gradient A logo as adaptive app icon
+
+            ### Bug Fixes
+            - Fixed AAPT resource linking error (`android:Theme.Material.NoActionBar`)
+            - Fixed Gradle dependency download stall on IPv6 networks (`preferIPv4Stack`)
+            - Resolved all deprecated icon usages (`Icons.AutoMirrored.*`)
+
+            ### Improvements
+            - `AppUpdateManager` singleton: SHA-256 checksum verification, cert validation, FileProvider install
+            - Springy panel animations in Editor (damping 0.82, `StiffnessMediumLow`)
+            - `BuildConfig.GITHUB_REPO` and `GITHUB_REPO_URL` constants for update endpoint
+            - `versionCode = 2`, `versionName = 1.1.0`
+
+            ### Security Updates
+            - `REQUEST_INSTALL_PACKAGES` permission scoped to FileProvider APK install flow only
+            - SHA-256 integrity verification before install prompt is shown to user
+            - Package name + signing certificate checked before install is offered
+
+            ---
+
             ### Downloads
-            - **AURIScut-debug.apk** — Pre-signed debug build (ready to install directly on Android 8.0+)
-            - **AURIScut-release-unsigned.apk** — Minified release APK (requires keystore signing before sideloading)
+            | File | Description |
+            |------|-------------|
+            | **AURIScut-debug.apk** | Pre-signed debug build (install directly on Android 8.0+) |
+            | **AURIScut-release-unsigned.apk** | Minified release APK (requires signing before sideloading) |
 
             ### Installation
             1. Download `AURIScut-debug.apk`
-            2. Enable *Install from unknown sources* in Android settings
-            3. Open the APK to install
-          generate_release_notes: true
+            2. Enable *Install from unknown sources* in Android Settings → Apps
+            3. Open the APK file to install
+          generate_release_notes: false
           files: |
             artifacts/AURIScut-debug-apk/AURIScut-debug.apk
             artifacts/AURIScut-release-apk/AURIScut-release-unsigned.apk

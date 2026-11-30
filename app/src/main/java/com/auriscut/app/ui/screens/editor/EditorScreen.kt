@@ -12,6 +12,10 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -217,7 +221,12 @@ fun EditorScreen(
                 // ── Tool Panel ─────────────────────────────────────────────────
                 AnimatedVisibility(
                     visible = uiState.activeToolPanel != ToolPanel.NONE,
-                    enter = slideInVertically { it } + fadeIn(),
+                    enter = slideInVertically(
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = 0.82f,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                        )
+                    ) { it } + fadeIn(),
                     exit = slideOutVertically { it } + fadeOut()
                 ) {
                     ToolPanelContent(
@@ -374,7 +383,7 @@ private fun EditorTopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) {
-            Icon(Icons.Outlined.ArrowBack, "Back", tint = colors.textSecondary)
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textSecondary)
         }
 
         Column(
@@ -430,7 +439,7 @@ private fun EditorTopBar(
 
         IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(36.dp)) {
             Icon(
-                Icons.Outlined.Undo,
+                Icons.AutoMirrored.Outlined.Undo,
                 "Undo",
                 tint = if (canUndo) colors.textSecondary else colors.textDisabled,
                 modifier = Modifier.size(20.dp)
@@ -438,7 +447,7 @@ private fun EditorTopBar(
         }
         IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(36.dp)) {
             Icon(
-                Icons.Outlined.Redo,
+                Icons.AutoMirrored.Outlined.Redo,
                 "Redo",
                 tint = if (canRedo) colors.textSecondary else colors.textDisabled,
                 modifier = Modifier.size(20.dp)
@@ -503,7 +512,7 @@ private fun EditorBottomToolbar(
                     ClipActionChip("Reverse", Icons.Outlined.Replay, onReverse, colors, typography)
                 }
                 ClipActionChip("Replace", Icons.Outlined.SwapHoriz, onReplace, colors, typography)
-                ClipActionChip("Rotate", Icons.Outlined.RotateRight, onRotate, colors, typography)
+                ClipActionChip("Rotate", Icons.AutoMirrored.Outlined.RotateRight, onRotate, colors, typography)
                 ClipActionChip("Flip", Icons.Outlined.Flip, onFlip, colors, typography)
                 ClipActionChip("Close Gaps", Icons.Outlined.CleaningServices, onRemoveGaps, colors, typography)
                 ClipActionChip("Speed", Icons.Outlined.Speed, { onPanelSelect(ToolPanel.EFFECTS) }, colors, typography)

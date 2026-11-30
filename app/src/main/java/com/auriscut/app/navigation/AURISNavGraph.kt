@@ -1,5 +1,10 @@
 package com.auriscut.app.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -14,6 +19,7 @@ import com.auriscut.app.ui.screens.media.MediaLibraryScreen
 import com.auriscut.app.ui.screens.projects.ProjectsScreen
 import com.auriscut.app.ui.screens.settings.SettingsScreen
 import com.auriscut.app.ui.screens.templates.TemplatesScreen
+import com.auriscut.app.ui.screens.updates.UpdateScreen
 
 object Routes {
     const val HOME = "home"
@@ -23,6 +29,7 @@ object Routes {
     const val MEDIA_LIBRARY = "media_library"
     const val AI_STUDIO = "ai_studio"
     const val SETTINGS = "settings"
+    const val UPDATES = "updates"
     const val EXPORT = "export/{projectId}"
 
     fun editor(projectId: String) = "editor/$projectId"
@@ -32,10 +39,24 @@ object Routes {
 @Composable
 fun AURISNavGraph() {
     val navController = rememberNavController()
+    val animSpec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
+    val fadeSpec = tween<Float>(durationMillis = 220)
 
     NavHost(
         navController = navController,
-        startDestination = Routes.HOME
+        startDestination = Routes.HOME,
+        enterTransition = {
+            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeIn(fadeSpec)
+        },
+        exitTransition = {
+            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeOut(fadeSpec)
+        },
+        popEnterTransition = {
+            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeIn(fadeSpec)
+        },
+        popExitTransition = {
+            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeOut(fadeSpec)
+        }
     ) {
         composable(Routes.HOME) {
             HomeScreen(
@@ -59,6 +80,9 @@ fun AURISNavGraph() {
                 },
                 onNavigateToSettings = {
                     navController.navigate(Routes.SETTINGS)
+                },
+                onNavigateToUpdates = {
+                    navController.navigate(Routes.UPDATES)
                 }
             )
         }
@@ -112,6 +136,15 @@ fun AURISNavGraph() {
 
         composable(Routes.SETTINGS) {
             SettingsScreen(
+                onNavigateToUpdates = {
+                    navController.navigate(Routes.UPDATES)
+                },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Routes.UPDATES) {
+            UpdateScreen(
                 onBack = { navController.popBackStack() }
             )
         }

@@ -42,6 +42,7 @@ fun HomeScreen(
     onNavigateToMediaLibrary: () -> Unit,
     onNavigateToAIStudio: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToUpdates: () -> Unit,
     viewModel: HomeViewModel = viewModel()
 ) {
     val colors = AURIScutTheme.colors
@@ -90,6 +91,35 @@ fun HomeScreen(
                     typography = typography,
                     spacing = spacing
                 )
+            }
+
+            // Update available banner
+            if (uiState.hasUpdateAvailable && uiState.latestReleaseTag != null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.lg, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(colors.accentContainer)
+                            .border(1.dp, colors.accent.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                            .clickable(onClick = onNavigateToUpdates)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Outlined.SystemUpdate, null, tint = colors.accentLight, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Update ${uiState.latestReleaseTag} available",
+                                style = typography.labelLarge,
+                                color = colors.textPrimary
+                            )
+                            Text("Tap to download & install", style = typography.caption, color = colors.accentLight)
+                        }
+                        Icon(Icons.Outlined.ChevronRight, null, tint = colors.accentLight, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
 
             // 4 Quick Tool Tiles (matching reference clean dark dashboard)

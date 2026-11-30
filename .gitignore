@@ -21,6 +21,10 @@ local.properties
 .DS_Store
 Thumbs.db
 
-# Keystores
+# Keystores (debug.keystore is deterministic non-secret dev key; keep private release keystores ignored)
 *.jks
-*.keystore
+!app/debug.keystore
+release.keystore
+
+# Local build logs
+*.log

@@ -1,0 +1,553 @@
+package com.auriscut.app.engine
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import com.auriscut.app.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.coroutines.coroutineContext
+
+data class StructuredReleaseNotes(
+    val whatsNew: List<String> = emptyList(),
+    val bugFixes: List<String> = emptyList(),
+    val improvements: List<String> = emptyList(),
+    val securityUpdates: List<String> = emptyList(),
+    val rawBody: String = ""
+) {
+    fun hasAnySection(): Boolean =
+        whatsNew.isNotEmpty() || bugFixes.isNotEmpty() || improvements.isNotEmpty() || securityUpdates.isNotEmpty()
+}
+
+data class ReleaseAsset(
+    val name: String,
+    val downloadUrl: String,
+    val sizeBytes: Long,
+    val contentType: String,
+    val downloadCount: Int
+) {
+    val isApk: Boolean get() = name.endsWith(".apk", ignoreCase = true)
+    val isChecksum: Boolean get() = name.endsWith(".sha256", ignoreCase = true) || name.equals("SHA256SUMS.txt", ignoreCase = true)
+}
+
+data class GitHubRelease(
+    val id: Long,
+    val tagName: String,
+    val versionName: String,
+    val name: String,
+    val publishedAtIso: String,
+    val formattedDate: String,
+    val htmlUrl: String,
+    val isPrerelease: Boolean,
+    val notes: StructuredReleaseNotes,
+    val assets: List<ReleaseAsset>
+)
+
+data class InstalledAppInfo(
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val isDebugBuild: Boolean
+)
+
+enum class VersionComparison {
+    UPDATE_AVAILABLE,
+    UP_TO_DATE,
+    AHEAD_OF_REMOTE
+}
+
+data class DownloadProgress(
+    val bytesDownloaded: Long = 0L,
+    val totalBytes: Long = 0L,
+    val speedBytesPerSec: Long = 0L
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (bytesDownloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
+data class UpdateValidationResult(
+    val fileExists: Boolean,
+    val sizeMatches: Boolean,
+    val sha256Hex: String,
+    val expectedSha256Hex: String?,
+    val checksumStatus: ChecksumStatus,
+    val archivePackageName: String?,
+    val archiveVersionName: String?,
+    val archiveVersionCode: Long?,
+    val hasValidSignature: Boolean,
+    val packageCompatible: Boolean,
+    val versionAtLeastExpected: Boolean
+) {
+    val isReadyToInstall: Boolean
+        get() = fileExists &&
+            sizeMatches &&
+            checksumStatus != ChecksumStatus.MISMATCH &&
+            archivePackageName != null &&
+            hasValidSignature &&
+            packageCompatible
+}
+
+enum class ChecksumStatus { VERIFIED, MISMATCH, NOT_PUBLISHED }
+
+object AppUpdateManager {
+
+    private const val RELEASES_API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases?per_page=20"
+    private const val LATEST_API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest"
+
+    fun getInstalledAppInfo(context: Context): InstalledAppInfo {
+        val pm = context.packageManager
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+        }.getOrNull()
+
+        val verName = pkgInfo?.versionName ?: BuildConfig.VERSION_NAME
+        val verCode = if (pkgInfo != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode
+            else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
+        } else {
+            BuildConfig.VERSION_CODE.toLong()
+        }
+        return InstalledAppInfo(
+            packageName = context.packageName,
+            versionName = verName,
+            versionCode = verCode,
+            isDebugBuild = BuildConfig.DEBUG
+        )
+    }
+
+    /**
+     * Step 1: Fetch releases from GitHub (returns latest + previous history sorted newest-first).
+     */
+    suspend fun fetchReleases(): List<GitHubRelease> = withContext(Dispatchers.IO) {
+        val rawJson = httpGetText(RELEASES_API)
+        val arr = JSONArray(rawJson)
+        val parsed = mutableListOf<GitHubRelease>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            if (obj.optBoolean("draft", false)) continue
+            val tag = obj.optString("tag_name", "")
+            val assetsArr = obj.optJSONArray("assets") ?: JSONArray()
+            val assets = mutableListOf<ReleaseAsset>()
+            for (j in 0 until assetsArr.length()) {
+                val a = assetsArr.getJSONObject(j)
+                assets.add(
+                    ReleaseAsset(
+                        name = a.optString("name", ""),
+                        downloadUrl = a.optString("browser_download_url", ""),
+                        sizeBytes = a.optLong("size", 0L),
+                        contentType = a.optString("content_type", ""),
+                        downloadCount = a.optInt("download_count", 0)
+                    )
+                )
+            }
+            val publishedIso = obj.optString("published_at", obj.optString("created_at", ""))
+            val body = obj.optString("body", "")
+            parsed.add(
+                GitHubRelease(
+                    id = obj.optLong("id", 0L),
+                    tagName = tag,
+                    versionName = normalizeVersion(tag),
+                    name = obj.optString("name", tag).ifBlank { tag },
+                    publishedAtIso = publishedIso,
+                    formattedDate = formatIsoDate(publishedIso),
+                    htmlUrl = obj.optString("html_url", "${BuildConfig.GITHUB_REPO_URL}/releases/tag/$tag"),
+                    isPrerelease = obj.optBoolean("prerelease", false),
+                    notes = parseReleaseNotes(body),
+                    assets = assets
+                )
+            )
+        }
+        if (parsed.isEmpty()) {
+            // Try /releases/latest fallback if list returned empty
+            val latestJson = runCatching { httpGetText(LATEST_API) }.getOrNull()
+            if (!latestJson.isNullOrBlank()) {
+                val obj = org.json.JSONObject(latestJson)
+                val tag = obj.optString("tag_name", "")
+                val publishedIso = obj.optString("published_at", "")
+                val body = obj.optString("body", "")
+                parsed.add(
+                    GitHubRelease(
+                        id = obj.optLong("id", 0L),
+                        tagName = tag,
+                        versionName = normalizeVersion(tag),
+                        name = obj.optString("name", tag),
+                        publishedAtIso = publishedIso,
+                        formattedDate = formatIsoDate(publishedIso),
+                        htmlUrl = obj.optString("html_url", BuildConfig.GITHUB_REPO_URL),
+                        isPrerelease = obj.optBoolean("prerelease", false),
+                        notes = parseReleaseNotes(body),
+                        assets = emptyList()
+                    )
+                )
+            }
+        }
+        parsed
+    }
+
+    /**
+     * Step 2: Semantic version comparison (e.g. "v1.1.0" vs "1.0.0").
+     */
+    fun compareVersions(remoteVersion: String, installedVersion: String): VersionComparison {
+        val rParts = parseSemVer(remoteVersion)
+        val iParts = parseSemVer(installedVersion)
+        val maxLen = maxOf(rParts.size, iParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = iParts.getOrElse(i) { 0 }
+            if (r > l) return VersionComparison.UPDATE_AVAILABLE
+            if (r < l) return VersionComparison.AHEAD_OF_REMOTE
+        }
+        return VersionComparison.UP_TO_DATE
+    }
+
+    fun normalizeVersion(version: String): String =
+        version.trim().removePrefix("v").removePrefix("V").substringBefore('-')
+
+    private fun parseSemVer(version: String): List<Int> =
+        normalizeVersion(version)
+            .split('.')
+            .map { seg -> seg.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
+
+    /**
+     * Step 3: Parse structured sections (What's New, Bug Fixes, Improvements, Security Updates).
+     */
+    fun parseReleaseNotes(markdown: String): StructuredReleaseNotes {
+        if (markdown.isBlank()) return StructuredReleaseNotes(rawBody = "")
+        val whatsNew = mutableListOf<String>()
+        val bugFixes = mutableListOf<String>()
+        val improvements = mutableListOf<String>()
+        val security = mutableListOf<String>()
+
+        var currentTarget: MutableList<String>? = null
+        markdown.lines().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEach
+
+            val headingCandidate = line.trimStart('#').trim().trimEnd(':').lowercase(Locale.US)
+            if (line.startsWith("#") || line.endsWith(":")) {
+                currentTarget = when {
+                    headingCandidate.contains("what's new") ||
+                        headingCandidate.contains("whats new") ||
+                        headingCandidate.contains("new features") ||
+                        headingCandidate == "features" -> whatsNew
+                    headingCandidate.contains("bug fix") ||
+                        headingCandidate == "fixes" -> bugFixes
+                    headingCandidate.contains("improvement") ||
+                        headingCandidate.contains("enhancement") ||
+                        headingCandidate.contains("performance") -> improvements
+                    headingCandidate.contains("security") -> security
+                    else -> null
+                }
+                return@forEach
+            }
+
+            if (currentTarget != null) {
+                val cleaned = line
+                    .removePrefix("- ")
+                    .removePrefix("* ")
+                    .removePrefix("• ")
+                    .trim()
+                if (cleaned.isNotEmpty() && !cleaned.startsWith("---")) {
+                    currentTarget?.add(cleaned)
+                }
+            }
+        }
+
+        return StructuredReleaseNotes(
+            whatsNew = whatsNew,
+            bugFixes = bugFixes,
+            improvements = improvements,
+            securityUpdates = security,
+            rawBody = markdown.trim()
+        )
+    }
+
+    /**
+     * Step 4a: Choose the best installable APK matching current build variant.
+     */
+    fun selectBestApkAsset(release: GitHubRelease, installed: InstalledAppInfo): ReleaseAsset? {
+        val apks = release.assets.filter { it.isApk }
+        if (apks.isEmpty()) return null
+        return if (installed.isDebugBuild) {
+            apks.firstOrNull { it.name.contains("debug", ignoreCase = true) }
+                ?: apks.firstOrNull { !it.name.contains("unsigned", ignoreCase = true) }
+                ?: apks.first()
+        } else {
+            apks.firstOrNull {
+                it.name.contains("release", ignoreCase = true) && !it.name.contains("unsigned", ignoreCase = true)
+            } ?: apks.firstOrNull { it.name.contains("debug", ignoreCase = true) }
+                ?: apks.first()
+        }
+    }
+
+    /**
+     * Step 4b: Stream APK asset download into app cache with redirect & progress reporting.
+     */
+    suspend fun downloadAsset(
+        context: Context,
+        asset: ReleaseAsset,
+        onProgress: (DownloadProgress) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val targetFile = File(updatesDir, asset.name)
+        val partFile = File(updatesDir, "${asset.name}.part")
+        if (partFile.exists()) partFile.delete()
+
+        val conn = openFollowedConnection(asset.downloadUrl)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("Download failed with HTTP $code")
+            }
+            val contentLength = conn.contentLengthLong.takeIf { it > 0L } ?: asset.sizeBytes
+            val buffer = ByteArray(16 * 1024)
+            var totalRead = 0L
+            var windowBytes = 0L
+            var windowStart = System.currentTimeMillis()
+            var lastEmit = 0L
+            var speedBps = 0L
+
+            conn.inputStream.use { input ->
+                FileOutputStream(partFile).use { output ->
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        totalRead += read
+                        windowBytes += read
+
+                        val now = System.currentTimeMillis()
+                        val elapsed = now - windowStart
+                        if (elapsed >= 400L) {
+                            speedBps = (windowBytes * 1000L) / elapsed.coerceAtLeast(1L)
+                            windowBytes = 0L
+                            windowStart = now
+                        }
+                        if (now - lastEmit >= 100L) {
+                            lastEmit = now
+                            onProgress(DownloadProgress(totalRead, contentLength, speedBps))
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            onProgress(DownloadProgress(totalRead, contentLength, speedBps))
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!partFile.renameTo(targetFile)) {
+                partFile.copyTo(targetFile, overwrite = true)
+                partFile.delete()
+            }
+            targetFile
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Step 5: Verify downloaded APK size, SHA-256 integrity, package identity, version, and signing cert.
+     */
+    suspend fun validateDownloadedApk(
+        context: Context,
+        apkFile: File,
+        release: GitHubRelease,
+        asset: ReleaseAsset,
+        installed: InstalledAppInfo
+    ): UpdateValidationResult = withContext(Dispatchers.IO) {
+        val exists = apkFile.exists() && apkFile.length() > 0L
+        val sizeMatches = exists && (asset.sizeBytes <= 0L || apkFile.length() == asset.sizeBytes)
+        val sha256 = if (exists) computeSha256Hex(apkFile) else ""
+
+        // Check published SHA256SUMS.txt or <apk>.sha256 if present
+        val checksumAsset = release.assets.firstOrNull {
+            it.name.equals("${asset.name}.sha256", ignoreCase = true)
+        } ?: release.assets.firstOrNull { it.isChecksum }
+
+        var expectedHash: String? = null
+        val checksumStatus = if (checksumAsset != null && exists) {
+            val txt = runCatching { httpGetText(checksumAsset.downloadUrl) }.getOrNull()
+            expectedHash = extractMatchingSha256(txt, asset.name)
+            when {
+                expectedHash == null -> ChecksumStatus.NOT_PUBLISHED
+                expectedHash.equals(sha256, ignoreCase = true) -> ChecksumStatus.VERIFIED
+                else -> ChecksumStatus.MISMATCH
+            }
+        } else {
+            ChecksumStatus.NOT_PUBLISHED
+        }
+
+        val pm = context.packageManager
+        val pkgInfo = getArchivePackageInfo(pm, apkFile.absolutePath)
+        val archivePkg = pkgInfo?.packageName
+        val archiveVer = pkgInfo?.versionName
+        val archiveCode = pkgInfo?.let {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode
+            else @Suppress("DEPRECATION") it.versionCode.toLong()
+        }
+        val hasSig = pkgInfo != null && hasSigningCertificate(pkgInfo)
+        val compatible = archivePkg != null && archivePkg == installed.packageName
+        val versionOk = archiveVer != null &&
+            compareVersions(release.versionName, archiveVer) != VersionComparison.UPDATE_AVAILABLE
+
+        UpdateValidationResult(
+            fileExists = exists,
+            sizeMatches = sizeMatches,
+            sha256Hex = sha256,
+            expectedSha256Hex = expectedHash,
+            checksumStatus = checksumStatus,
+            archivePackageName = archivePkg,
+            archiveVersionName = archiveVer,
+            archiveVersionCode = archiveCode,
+            hasValidSignature = hasSig,
+            packageCompatible = compatible,
+            versionAtLeastExpected = versionOk
+        )
+    }
+
+    /**
+     * Step 6: Unknown-app-sources permission check & APK installation launch.
+     */
+    fun canRequestPackageInstalls(context: Context): Boolean =
+        context.packageManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    fun installApk(context: Context, apkFile: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    // ── Helpers ────────────────────────────────────────────────────────────────
+    private fun getArchivePackageInfo(pm: PackageManager, apkPath: String): PackageInfo? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            pm.getPackageArchiveInfo(apkPath, flags)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+        }
+    }.getOrNull()
+
+    private fun hasSigningCertificate(info: PackageInfo): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val sInfo = info.signingInfo
+            if (sInfo != null) {
+                val signers = if (sInfo.hasMultipleSigners()) sInfo.apkContentsSigners else sInfo.signingCertificateHistory
+                if (!signers.isNullOrEmpty()) return true
+            }
+        }
+        @Suppress("DEPRECATION")
+        return !info.signatures.isNullOrEmpty()
+    }
+
+    private fun extractMatchingSha256(content: String?, assetName: String): String? {
+        if (content.isNullOrBlank()) return null
+        val lines = content.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val matchingLine = lines.firstOrNull { it.contains(assetName, ignoreCase = true) } ?: lines.firstOrNull() ?: return null
+        val regex = Regex("""\b[a-fA-F0-9]{64}\b""")
+        return regex.find(matchingLine)?.value?.lowercase(Locale.US)
+    }
+
+    private fun computeSha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun httpGetText(urlString: String): String {
+        val conn = openFollowedConnection(urlString)
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("GitHub API returned HTTP $code")
+            }
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun openFollowedConnection(startUrl: String): HttpURLConnection {
+        var currentUrl = startUrl
+        repeat(6) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "AURIScut/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("Accept", "application/vnd.github+json")
+            }
+            val code = conn.responseCode
+            if (code in listOf(301, 302, 303, 307, 308)) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) throw IllegalStateException("Redirect with empty Location")
+                currentUrl = URL(URL(currentUrl), loc).toString()
+            } else {
+                return conn
+            }
+        }
+        throw IllegalStateException("Too many redirects")
+    }
+
+    fun formatIsoDate(iso: String): String = runCatching {
+        val instant = Instant.parse(iso)
+        val fmt = DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm", Locale.US)
+            .withZone(ZoneId.systemDefault())
+        fmt.format(instant)
+    }.getOrElse { iso.ifBlank { "Unknown date" } }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "0 B"
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        return when {
+            mb >= 1.0 -> String.format(Locale.US, "%.2f MB", mb)
+            kb >= 1.0 -> String.format(Locale.US, "%.1f KB", kb)
+            else -> "$bytes B"
+        }
+    }
+}
