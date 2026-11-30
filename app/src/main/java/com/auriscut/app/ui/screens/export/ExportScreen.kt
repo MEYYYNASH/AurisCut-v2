@@ -1,13 +1,13 @@
 package com.auriscut.app.ui.screens.export
 
 import android.app.Application
-import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -26,12 +26,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.ProjectRepository
+import com.auriscut.app.engine.ExportFileManager
+import com.auriscut.app.engine.ExportedVideoInfo
 import com.auriscut.app.engine.MediaExportEngine
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
@@ -49,7 +50,16 @@ data class ExportUiState(
     val isDone: Boolean = false,
     val usedMedia3Transformer: Boolean = false,
     val error: String? = null,
-    val outputPath: String? = null
+    val outputPath: String? = null,
+    val exportedInfo: ExportedVideoInfo? = null,
+    val savedMediaUri: Uri? = null,
+    val isSavingToDevice: Boolean = false,
+    val saveProgress: Float = 0f,
+    val isTransforming: Boolean = false,
+    val transformLabel: String? = null,
+    val transformProgress: Float = 0f,
+    val isDeleted: Boolean = false,
+    val toastMessage: String? = null
 )
 
 class ExportViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +68,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<ExportUiState> = _uiState.asStateFlow()
 
     private var exportJob: Job? = null
+    private var transformJob: Job? = null
 
     fun loadProjectSummary(projectId: String) {
         viewModelScope.launch {
@@ -70,6 +81,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                     settings = it.settings.copy(
                         resolution = project.resolution,
                         frameRate = project.frameRate,
+                        format = ExportFormat.MP4,
                         fileName = project.name.replace(" ", "_")
                     )
                 )
@@ -99,7 +111,17 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
         exportJob = viewModelScope.launch {
             val project = repository.getProject(projectId) ?: Project(id = projectId, name = _uiState.value.projectName)
             val settings = _uiState.value.settings
-            _uiState.update { it.copy(isExporting = true, progress = 0f, isDone = false, error = null) }
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    progress = 0f,
+                    isDone = false,
+                    isDeleted = false,
+                    savedMediaUri = null,
+                    exportedInfo = null,
+                    error = null
+                )
+            }
             try {
                 val outcome = MediaExportEngine.exportProject(
                     context = getApplication(),
@@ -107,13 +129,20 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                     settings = settings,
                     onProgress = { p -> _uiState.update { it.copy(progress = p) } }
                 )
+                val info = MediaExportEngine.probeExportedVideo(
+                    context = getApplication(),
+                    file = outcome.outputFile,
+                    fallbackSettings = settings,
+                    fallbackDurationMs = project.duration
+                )
                 _uiState.update {
                     it.copy(
                         isExporting = false,
                         isDone = true,
                         progress = 1f,
                         usedMedia3Transformer = outcome.usedMedia3Transformer,
-                        outputPath = outcome.outputFile.absolutePath
+                        outputPath = outcome.outputFile.absolutePath,
+                        exportedInfo = info
                     )
                 }
             } catch (_: CancellationException) {
@@ -128,6 +157,251 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
         exportJob?.cancel()
         _uiState.update { it.copy(isExporting = false, progress = 0f) }
     }
+
+    fun saveToDevice() {
+        val info = _uiState.value.exportedInfo ?: return
+        if (_uiState.value.isSavingToDevice || _uiState.value.savedMediaUri != null) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingToDevice = true, saveProgress = 0.05f, error = null) }
+            val result = ExportFileManager.saveToDeviceGallery(
+                context = getApplication(),
+                sourceFile = File(info.filePath),
+                displayName = info.fileName,
+                mimeType = info.mimeType,
+                onProgress = { p -> _uiState.update { it.copy(saveProgress = p) } }
+            )
+            result.onSuccess { uri ->
+                _uiState.update {
+                    it.copy(
+                        isSavingToDevice = false,
+                        saveProgress = 1f,
+                        savedMediaUri = uri,
+                        toastMessage = "Saved to Movies/AURIScut"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingToDevice = false,
+                        saveProgress = 0f,
+                        error = err.message ?: "Failed to save video to device."
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveToCustomUri(destUri: Uri) {
+        val info = _uiState.value.exportedInfo ?: return
+        if (_uiState.value.isSavingToDevice) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingToDevice = true, saveProgress = 0.05f, error = null) }
+            val result = ExportFileManager.saveToCustomUri(
+                context = getApplication(),
+                sourceFile = File(info.filePath),
+                destUri = destUri,
+                onProgress = { p -> _uiState.update { it.copy(saveProgress = p) } }
+            )
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isSavingToDevice = false,
+                        saveProgress = 1f,
+                        savedMediaUri = it.savedMediaUri ?: destUri,
+                        toastMessage = "Saved to selected folder"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingToDevice = false,
+                        saveProgress = 0f,
+                        error = err.message ?: "Could not save to chosen folder."
+                    )
+                }
+            }
+        }
+    }
+
+    fun renameVideo(newBaseName: String) {
+        val info = _uiState.value.exportedInfo ?: return
+        viewModelScope.launch {
+            val result = ExportFileManager.renameExportedVideo(
+                context = getApplication(),
+                file = File(info.filePath),
+                savedUri = _uiState.value.savedMediaUri,
+                newBaseName = newBaseName
+            )
+            result.onSuccess { (renamedFile, uri) ->
+                _uiState.update {
+                    it.copy(
+                        outputPath = renamedFile.absolutePath,
+                        savedMediaUri = uri,
+                        exportedInfo = info.copy(
+                            filePath = renamedFile.absolutePath,
+                            fileName = renamedFile.name
+                        ),
+                        toastMessage = "Renamed to ${renamedFile.name}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(error = err.message ?: "Rename failed.") }
+            }
+        }
+    }
+
+    fun compressVideo(preset: CompressPreset) {
+        val info = _uiState.value.exportedInfo ?: return
+        if (_uiState.value.isTransforming) return
+        transformJob?.cancel()
+        transformJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isTransforming = true,
+                    transformLabel = "Compressing (${preset.title})…",
+                    transformProgress = 0.02f,
+                    error = null
+                )
+            }
+            try {
+                val outFile = MediaExportEngine.transcodeVideo(
+                    context = getApplication(),
+                    sourceFile = File(info.filePath),
+                    targetHeight = preset.targetHeight,
+                    codec = VideoCodec.H264,
+                    suffix = "compressed_${preset.targetHeight}p",
+                    onProgress = { p -> _uiState.update { it.copy(transformProgress = p) } }
+                )
+                val newInfo = MediaExportEngine.probeExportedVideo(
+                    context = getApplication(),
+                    file = outFile,
+                    fallbackSettings = _uiState.value.settings,
+                    fallbackDurationMs = info.durationMs
+                )
+                _uiState.update {
+                    it.copy(
+                        isTransforming = false,
+                        transformLabel = null,
+                        transformProgress = 1f,
+                        outputPath = outFile.absolutePath,
+                        exportedInfo = newInfo,
+                        savedMediaUri = null,
+                        toastMessage = "Compressed to ${ExportFileManager.formatFileSize(newInfo.sizeBytes)}"
+                    )
+                }
+            } catch (e: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isTransforming = false,
+                        transformLabel = null,
+                        error = "Compression failed: ${e.message ?: "codec error"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun convertFormat(profile: SupportedConvertProfile) {
+        val info = _uiState.value.exportedInfo ?: return
+        if (_uiState.value.isTransforming) return
+        transformJob?.cancel()
+        transformJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isTransforming = true,
+                    transformLabel = "Converting to ${profile.title}…",
+                    transformProgress = 0.02f,
+                    error = null
+                )
+            }
+            try {
+                val suffix = if (profile.codec == VideoCodec.H265) "hevc" else "h264"
+                val outFile = MediaExportEngine.transcodeVideo(
+                    context = getApplication(),
+                    sourceFile = File(info.filePath),
+                    targetHeight = null,
+                    codec = profile.codec,
+                    suffix = suffix,
+                    onProgress = { p -> _uiState.update { it.copy(transformProgress = p) } }
+                )
+                val newInfo = MediaExportEngine.probeExportedVideo(
+                    context = getApplication(),
+                    file = outFile,
+                    fallbackSettings = _uiState.value.settings.copy(codec = profile.codec, format = ExportFormat.MP4),
+                    fallbackDurationMs = info.durationMs
+                )
+                _uiState.update {
+                    it.copy(
+                        isTransforming = false,
+                        transformLabel = null,
+                        transformProgress = 1f,
+                        outputPath = outFile.absolutePath,
+                        exportedInfo = newInfo,
+                        savedMediaUri = null,
+                        toastMessage = "Converted to ${profile.title}"
+                    )
+                }
+            } catch (e: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isTransforming = false,
+                        transformLabel = null,
+                        error = "Conversion failed: ${e.message ?: "unsupported codec on device"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteExportedVideo() {
+        val info = _uiState.value.exportedInfo ?: return
+        viewModelScope.launch {
+            val result = ExportFileManager.deleteExportedVideo(
+                context = getApplication(),
+                file = File(info.filePath),
+                savedUri = _uiState.value.savedMediaUri
+            )
+            result.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        isDeleted = true,
+                        exportedInfo = null,
+                        outputPath = null,
+                        savedMediaUri = null,
+                        toastMessage = "Exported video deleted"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(error = err.message ?: "Could not delete exported file.") }
+            }
+        }
+    }
+
+    fun exportAgain() {
+        transformJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isDone = false,
+                isExporting = false,
+                isDeleted = false,
+                isTransforming = false,
+                progress = 0f,
+                error = null
+            )
+        }
+    }
+
+    fun emitToast(message: String) {
+        _uiState.update { it.copy(toastMessage = message) }
+    }
+
+    fun consumeToast() {
+        _uiState.update { it.copy(toastMessage = null) }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(error = null) }
+    }
 }
 
 @Composable
@@ -138,12 +412,19 @@ fun ExportScreen(
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
-    val spacing = AURIScutTheme.spacing
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
 
     LaunchedEffect(projectId) {
         viewModel.loadProjectSummary(projectId)
+    }
+
+    LaunchedEffect(uiState.toastMessage) {
+        val msg = uiState.toastMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.consumeToast()
+        }
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -155,49 +436,60 @@ fun ExportScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Header
+            // Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("export_back_button")
+                ) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
                 }
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text("Export", style = typography.headlineMedium, color = colors.textPrimary)
-                    Text("${uiState.projectName} · ${uiState.clipCount} clips", style = typography.caption, color = colors.textSecondary)
+                    Text(
+                        "${uiState.projectName} · ${uiState.clipCount} clips",
+                        style = typography.caption,
+                        color = colors.textSecondary
+                    )
                 }
             }
 
-            if (uiState.isExporting || uiState.isDone) {
-                ExportProgressView(
-                    uiState = uiState,
-                    onCancel = { viewModel.cancelExport() },
-                    onShare = {
-                        val path = uiState.outputPath ?: return@ExportProgressView
-                        val file = File(path)
-                        if (file.exists()) {
-                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = uiState.settings.format.mimeType
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Export"))
-                        }
-                    }
-                )
-            } else {
-                ExportSettingsView(
-                    settings = uiState.settings,
-                    durationMs = uiState.durationMs,
-                    error = uiState.error,
-                    onSettingsChange = { viewModel.updateSettings(it) },
-                    onPresetClick = { viewModel.applySocialPreset(it) },
-                    onExport = { viewModel.startExport(projectId) }
-                )
+            when {
+                uiState.isExporting -> {
+                    ExportProgressView(
+                        uiState = uiState,
+                        onCancel = { viewModel.cancelExport() }
+                    )
+                }
+                uiState.isDone -> {
+                    ExportCompleteScreen(
+                        uiState = uiState,
+                        onSaveToDevice = { viewModel.saveToDevice() },
+                        onSaveToCustomUri = { viewModel.saveToCustomUri(it) },
+                        onRenameVideo = { viewModel.renameVideo(it) },
+                        onCompressVideo = { viewModel.compressVideo(it) },
+                        onConvertFormat = { viewModel.convertFormat(it) },
+                        onDeleteVideo = { viewModel.deleteExportedVideo() },
+                        onExportAgain = { viewModel.exportAgain() },
+                        onShowMessage = { viewModel.emitToast(it) },
+                        onClearError = { viewModel.clearError() }
+                    )
+                }
+                else -> {
+                    ExportSettingsView(
+                        settings = uiState.settings,
+                        durationMs = uiState.durationMs,
+                        error = uiState.error,
+                        onSettingsChange = { viewModel.updateSettings(it) },
+                        onPresetClick = { viewModel.applySocialPreset(it) },
+                        onExport = { viewModel.startExport(projectId) }
+                    )
+                }
             }
         }
     }
@@ -260,20 +552,10 @@ private fun ExportSettingsView(
             Text("Frame Rate", style = typography.labelLarge, color = colors.textSecondary)
             Spacer(Modifier.height(6.dp))
             SlidingSegmentedControl(
-                items = FrameRate.entries,
-                selectedItem = settings.frameRate,
-                labelOf = { "${it.fps}" },
+                items = listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60),
+                selectedItem = if (settings.frameRate in listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60)) settings.frameRate else FrameRate.FPS_30,
+                labelOf = { "${it.fps} FPS" },
                 onSelect = { onSettingsChange(settings.copy(frameRate = it)) }
-            )
-
-            Spacer(Modifier.height(14.dp))
-            Text("Format", style = typography.labelLarge, color = colors.textSecondary)
-            Spacer(Modifier.height(6.dp))
-            SlidingSegmentedControl(
-                items = ExportFormat.entries,
-                selectedItem = settings.format,
-                labelOf = { it.name },
-                onSelect = { onSettingsChange(settings.copy(format = it)) }
             )
 
             Spacer(Modifier.height(14.dp))
@@ -287,19 +569,19 @@ private fun ExportSettingsView(
             )
 
             Spacer(Modifier.height(14.dp))
-            Text("Codec", style = typography.labelLarge, color = colors.textSecondary)
+            Text("Codec (MP4)", style = typography.labelLarge, color = colors.textSecondary)
             Spacer(Modifier.height(6.dp))
             SlidingSegmentedControl(
-                items = VideoCodec.entries,
-                selectedItem = settings.codec,
-                labelOf = { it.name },
-                onSelect = { onSettingsChange(settings.copy(codec = it)) }
+                items = listOf(VideoCodec.H264, VideoCodec.H265),
+                selectedItem = if (settings.codec == VideoCodec.H265) VideoCodec.H265 else VideoCodec.H264,
+                labelOf = { if (it == VideoCodec.H264) "H.264 (Default)" else "H.265 (HEVC)" },
+                onSelect = { onSettingsChange(settings.copy(codec = it, format = ExportFormat.MP4)) }
             )
         }
 
         AurisGlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(16.dp)) {
-            ExportSummaryRow("Output", "${settings.resolution.width} × ${settings.resolution.height} · ${settings.frameRate.fps}fps")
-            ExportSummaryRow("Container / Codec", "${settings.format.name} · ${settings.codec.label}")
+            ExportSummaryRow("Output", "${settings.resolution.width} × ${settings.resolution.height} · ${settings.frameRate.fps} FPS")
+            ExportSummaryRow("Container / Codec", "MP4 · ${settings.codec.label}")
             ExportSummaryRow("Engine", "Media3 Transformer")
             ExportSummaryRow("Est. File Size", "~${estimateSize(settings, durationMs)} MB")
         }
@@ -317,8 +599,7 @@ private fun ExportSettingsView(
 @Composable
 private fun ExportProgressView(
     uiState: ExportUiState,
-    onCancel: () -> Unit,
-    onShare: () -> Unit
+    onCancel: () -> Unit
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
@@ -339,80 +620,51 @@ private fun ExportProgressView(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (uiState.isDone) {
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(CircleShape)
-                            .background(colors.success.copy(alpha = 0.18f))
-                            .border(2.dp, colors.success, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.Check, null, tint = colors.success, modifier = Modifier.size(36.dp))
-                    }
-                    Spacer(Modifier.height(18.dp))
-                    Text("Export Complete", style = typography.headlineMedium, color = colors.textPrimary)
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = uiState.outputPath?.substringAfterLast('/') ?: "",
-                        style = typography.mono,
-                        color = colors.textSecondary
-                    )
-                    Spacer(Modifier.height(22.dp))
-                    AurisGradientButton(
-                        text = "Share Video",
-                        leadingIcon = Icons.Outlined.Share,
-                        onClick = onShare,
-                        modifier = Modifier.fillMaxWidth(),
-                        height = 50.dp
-                    )
-                } else {
-                    Box(modifier = Modifier.size(124.dp), contentAlignment = Alignment.Center) {
-                        Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-                            val strokePx = 8.dp.toPx()
-                            val d = size.minDimension - strokePx
-                            val tl = Offset((size.width - d) / 2f, (size.height - d) / 2f)
-                            drawArc(
-                                color = colors.borderSubtle,
-                                startAngle = 0f,
-                                sweepAngle = 360f,
-                                useCenter = false,
-                                topLeft = tl,
-                                size = Size(d, d),
-                                style = Stroke(strokePx, cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                brush = Brush.sweepGradient(listOf(colors.accent, colors.teal, colors.accent)),
-                                startAngle = -90f,
-                                sweepAngle = (360f * animProgress).coerceAtLeast(8f),
-                                useCenter = false,
-                                topLeft = tl,
-                                size = Size(d, d),
-                                style = Stroke(strokePx, cap = StrokeCap.Round)
-                            )
-                        }
-                        Text(
-                            text = "${(animProgress * 100).toInt()}%",
-                            style = typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                            color = colors.textPrimary
+                Box(modifier = Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                        val strokePx = 8.dp.toPx()
+                        val d = size.minDimension - strokePx
+                        val tl = Offset((size.width - d) / 2f, (size.height - d) / 2f)
+                        drawArc(
+                            color = colors.borderSubtle,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = tl,
+                            size = Size(d, d),
+                            style = Stroke(strokePx, cap = StrokeCap.Round)
+                        )
+                        drawArc(
+                            brush = Brush.sweepGradient(listOf(colors.accent, colors.teal, colors.accent)),
+                            startAngle = -90f,
+                            sweepAngle = (360f * animProgress).coerceAtLeast(8f),
+                            useCenter = false,
+                            topLeft = tl,
+                            size = Size(d, d),
+                            style = Stroke(strokePx, cap = StrokeCap.Round)
                         )
                     }
-                    Spacer(Modifier.height(16.dp))
-                    Text("Rendering with Media3…", style = typography.titleLarge, color = colors.textPrimary)
-                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "${uiState.settings.resolution.label} · ${uiState.settings.frameRate.fps}fps · ${uiState.settings.codec.label}",
-                        style = typography.mono,
-                        color = colors.textSecondary
-                    )
-                    Spacer(Modifier.height(22.dp))
-                    AurisGlassButton(
-                        text = "Cancel",
-                        onClick = onCancel,
-                        modifier = Modifier.fillMaxWidth(),
-                        height = 46.dp
+                        text = "${(animProgress * 100).toInt()}%",
+                        style = typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary
                     )
                 }
+                Spacer(Modifier.height(16.dp))
+                Text("Rendering with Media3…", style = typography.titleLarge, color = colors.textPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${uiState.settings.resolution.label} · ${uiState.settings.frameRate.fps} FPS · ${uiState.settings.codec.label}",
+                    style = typography.mono,
+                    color = colors.textSecondary
+                )
+                Spacer(Modifier.height(22.dp))
+                AurisGlassButton(
+                    text = "Cancel",
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 46.dp
+                )
             }
         }
     }

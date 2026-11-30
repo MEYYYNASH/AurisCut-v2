@@ -86,45 +86,48 @@ fun AmbientGlowBackground(
     val colors = AURIScutTheme.colors
     val reducedMotion = AURIScutTheme.reducedMotion
 
-    val driftPhase = if (reducedMotion) {
-        0f
+    val driftPhaseState: State<Float> = if (reducedMotion) {
+        remember { mutableFloatStateOf(0f) }
     } else {
         val transition = rememberInfiniteTransition(label = "ambientDrift")
-        val value by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = (2.0 * PI).toFloat(),
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16000, easing = LinearEasing),
+                animation = tween(durationMillis = 18000, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "driftPhase"
         )
-        value
     }
 
-    val alphaScale = (if (colors.isLight) 0.16f else 0.30f) * intensity
+    val alphaScale = (if (colors.isLight) 0.14f else 0.24f) * intensity
+    val glowPrimary = colors.glowPrimary.copy(alpha = alphaScale)
+    val glowSecondary = colors.glowSecondary.copy(alpha = alphaScale * 0.80f)
+    val glowTertiary = colors.glowTertiary.copy(alpha = alphaScale * 0.60f)
 
     Box(modifier = modifier.fillMaxSize().background(colors.background)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val driftPhase = driftPhaseState.value
             val w = size.width
             val h = size.height
 
             val c1 = Offset(
-                x = w * (0.14f + 0.08f * cos(driftPhase)),
-                y = h * (0.09f + 0.05f * sin(driftPhase))
+                x = w * (0.14f + 0.06f * cos(driftPhase)),
+                y = h * (0.09f + 0.04f * sin(driftPhase))
             )
             val c2 = Offset(
-                x = w * (0.88f + 0.07f * sin(driftPhase * 0.8f)),
-                y = h * (0.38f + 0.06f * cos(driftPhase * 0.8f))
+                x = w * (0.88f + 0.05f * sin(driftPhase * 0.8f)),
+                y = h * (0.38f + 0.05f * cos(driftPhase * 0.8f))
             )
             val c3 = Offset(
-                x = w * (0.20f + 0.09f * sin(driftPhase * 0.6f + 1.2f)),
-                y = h * (0.84f + 0.05f * cos(driftPhase * 0.6f + 1.2f))
+                x = w * (0.20f + 0.07f * sin(driftPhase * 0.6f + 1.2f)),
+                y = h * (0.84f + 0.04f * cos(driftPhase * 0.6f + 1.2f))
             )
 
-            drawGlowOrb(colors.glowPrimary.copy(alpha = alphaScale), c1, w * 0.78f)
-            drawGlowOrb(colors.glowSecondary.copy(alpha = alphaScale * 0.85f), c2, w * 0.72f)
-            drawGlowOrb(colors.glowTertiary.copy(alpha = alphaScale * 0.65f), c3, w * 0.68f)
+            drawGlowOrb(glowPrimary, c1, w * 0.72f)
+            drawGlowOrb(glowSecondary, c2, w * 0.68f)
+            drawGlowOrb(glowTertiary, c3, w * 0.62f)
         }
     }
 }
@@ -152,7 +155,7 @@ fun Modifier.shimmerOverlay(
     if (!enabled || reducedMotion) return@composed this
 
     val transition = rememberInfiniteTransition(label = "shimmer")
-    val progress by transition.animateFloat(
+    val progressState = transition.animateFloat(
         initialValue = -0.6f,
         targetValue = 1.6f,
         animationSpec = infiniteRepeatable(
@@ -167,8 +170,8 @@ fun Modifier.shimmerOverlay(
         val w = size.width
         val h = size.height
         if (w > 0f && h > 0f) {
-            val startX = w * progress
-            val band = w * 0.48f
+            val startX = w * progressState.value
+            val band = w * 0.45f
             val brush = Brush.linearGradient(
                 colors = listOf(
                     Color.Transparent,

@@ -275,6 +275,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showBanner("Canvas ${ratio.label}")
     }
 
+    fun setProjectResolution(resolution: Resolution) {
+        val project = _uiState.value.project ?: return
+        commitProjectChange(project.copy(resolution = resolution))
+        showBanner("Resolution ${resolution.label}")
+    }
+
+    fun setProjectFrameRate(frameRate: FrameRate) {
+        val project = _uiState.value.project ?: return
+        commitProjectChange(project.copy(frameRate = frameRate))
+        showBanner("Frame rate ${frameRate.label}")
+    }
+
     // ── Tool Panel & Selection ─────────────────────────────────────────────────
     fun openToolPanel(panel: ToolPanel) {
         val current = _uiState.value.activeToolPanel
@@ -766,6 +778,41 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateClipBlendMode(clipId: String, mode: BlendMode) {
         updateClipInProject(clipId, recordUndo = true) { it.copy(blendMode = mode) }
+    }
+
+    fun updateClipMask(clipId: String, maskShape: MaskShape) {
+        updateClipInProject(clipId, recordUndo = true) { it.copy(maskShape = maskShape) }
+        showBanner("Mask: ${maskShape.label}")
+    }
+
+    fun updateClipStabilize(clipId: String, level: StabilizeLevel) {
+        updateClipInProject(clipId, recordUndo = true) { it.copy(stabilizeLevel = level) }
+        showBanner("Stabilize: ${level.label}")
+    }
+
+    fun updateClipAnimation(clipId: String, animation: ClipAnimation) {
+        updateClipInProject(clipId, recordUndo = true) { it.copy(clipAnimation = animation) }
+        showBanner("Animation: ${animation.label}")
+    }
+
+    fun updateClipCrop(clipId: String, left: Float, top: Float, right: Float, bottom: Float) {
+        updateClipContinuous(clipId) { clip ->
+            clip.copy(
+                transform = clip.transform.copy(
+                    cropLeft = left.coerceIn(0f, 0.45f),
+                    cropTop = top.coerceIn(0f, 0.45f),
+                    cropRight = right.coerceIn(0f, 0.45f),
+                    cropBottom = bottom.coerceIn(0f, 0.45f)
+                )
+            )
+        }
+    }
+
+    fun toggleClipMute(clipId: String) {
+        val clip = findClip(clipId) ?: return
+        val nextMuted = !clip.isMuted
+        updateClipInProject(clipId, recordUndo = true) { it.copy(isMuted = nextMuted) }
+        showBanner(if (nextMuted) "Clip muted" else "Clip unmuted")
     }
 
     // ── Audio Controls ─────────────────────────────────────────────────────────

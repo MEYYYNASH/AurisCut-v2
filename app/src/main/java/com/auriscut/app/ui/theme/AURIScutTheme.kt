@@ -4,6 +4,7 @@ import android.graphics.Color as AndroidColor
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
@@ -12,6 +13,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -105,6 +107,7 @@ object AURISColors {
     val Scrim               = Color(0xCC000000)
 }
 
+@Immutable
 data class AURISColorScheme(
     val isLight: Boolean,
     val background: Color,
@@ -253,12 +256,15 @@ val DarkColorScheme = AuroraColorScheme
 @Stable
 class AURISAccentController(val hueOffset: Animatable<Float, *>) {
     suspend fun shiftTo(targetDegrees: Float, reducedMotion: Boolean) {
-        if (reducedMotion) {
+        if (reducedMotion || kotlin.math.abs(hueOffset.value - targetDegrees) < 0.5f) {
             hueOffset.snapTo(targetDegrees)
         } else {
             hueOffset.animateTo(
                 targetValue = targetDegrees,
-                animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+                animationSpec = tween(
+                    durationMillis = 380,
+                    easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                )
             )
         }
     }
@@ -487,22 +493,24 @@ fun AURIScutTheme(
         )
     }
 
-    val m3Typography = Typography(
-        displayLarge   = DefaultTypography.displayLarge,
-        displayMedium  = DefaultTypography.displayMedium,
-        headlineLarge  = DefaultTypography.headlineLarge,
-        headlineMedium = DefaultTypography.headlineMedium,
-        headlineSmall  = DefaultTypography.headlineSmall,
-        titleLarge     = DefaultTypography.titleLarge,
-        titleMedium    = DefaultTypography.titleMedium,
-        titleSmall     = DefaultTypography.titleSmall,
-        bodyLarge      = DefaultTypography.bodyLarge,
-        bodyMedium     = DefaultTypography.bodyMedium,
-        bodySmall      = DefaultTypography.bodySmall,
-        labelLarge     = DefaultTypography.labelLarge,
-        labelMedium    = DefaultTypography.labelMedium,
-        labelSmall     = DefaultTypography.labelSmall
-    )
+    val m3Typography = remember {
+        Typography(
+            displayLarge   = DefaultTypography.displayLarge,
+            displayMedium  = DefaultTypography.displayMedium,
+            headlineLarge  = DefaultTypography.headlineLarge,
+            headlineMedium = DefaultTypography.headlineMedium,
+            headlineSmall  = DefaultTypography.headlineSmall,
+            titleLarge     = DefaultTypography.titleLarge,
+            titleMedium    = DefaultTypography.titleMedium,
+            titleSmall     = DefaultTypography.titleSmall,
+            bodyLarge      = DefaultTypography.bodyLarge,
+            bodyMedium     = DefaultTypography.bodyMedium,
+            bodySmall      = DefaultTypography.bodySmall,
+            labelLarge     = DefaultTypography.labelLarge,
+            labelMedium    = DefaultTypography.labelMedium,
+            labelSmall     = DefaultTypography.labelSmall
+        )
+    }
 
     CompositionLocalProvider(
         LocalAURISColors      provides liveColors,

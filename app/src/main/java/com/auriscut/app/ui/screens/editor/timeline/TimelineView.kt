@@ -1,5 +1,8 @@
 package com.auriscut.app.ui.screens.editor.timeline
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -9,6 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,19 +22,74 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
 import com.auriscut.app.data.model.*
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToLong
+
+private object ClipThumbnailStripCache {
+    private val cache = ConcurrentHashMap<String, List<ImageBitmap>>()
+
+    fun get(key: String): List<ImageBitmap>? = cache[key]
+
+    suspend fun loadFrames(
+        context: android.content.Context,
+        uriStr: String,
+        durationMs: Long,
+        count: Int = 5
+    ): List<ImageBitmap> {
+        cache[uriStr]?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val frames = mutableListOf<ImageBitmap>()
+            val retriever = MediaMetadataRetriever()
+            try {
+                val uri = Uri.parse(uriStr)
+                if (uri.scheme == "file" && uri.path != null && File(uri.path!!).exists()) {
+                    retriever.setDataSource(uri.path!!)
+                } else {
+                    retriever.setDataSource(context, uri)
+                }
+                val durUs = (durationMs.coerceAtLeast(1000L)) * 1000L
+                val step = durUs / count.coerceAtLeast(1)
+                for (i in 0 until count) {
+                    val timeUs = (i * step + step / 4L).coerceAtMost(durUs)
+                    val bmp = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    if (bmp != null) {
+                        val scaled = Bitmap.createScaledBitmap(bmp, 96, 64, true)
+                        if (scaled !== bmp) bmp.recycle()
+                        frames.add(scaled.asImageBitmap())
+                    }
+                }
+            } catch (_: Throwable) {
+                // Keep empty fallback
+            } finally {
+                runCatching { retriever.release() }
+            }
+            if (frames.isNotEmpty()) {
+                if (cache.size > 24) cache.clear()
+                cache[uriStr] = frames
+            }
+            frames
+        }
+    }
+}
 
 private const val RULER_HEIGHT_DP = 30
 private const val TRACK_LABEL_WIDTH_DP = 64
@@ -40,6 +100,9 @@ fun TimelineView(
     project: Project?,
     timelineState: TimelineState,
     selectedClipId: String?,
+    selectedClipMuted: Boolean = false,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
     onPlayheadMove: (Long) -> Unit,
     onClipSelect: (String?) -> Unit,
     onClipMove: (String, Long, Boolean) -> Unit,
@@ -49,6 +112,14 @@ fun TimelineView(
     onToggleSnapping: () -> Unit,
     onToggleExpanded: () -> Unit,
     onAddMarker: () -> Unit,
+    onAddClip: () -> Unit = {},
+    onSplitClip: () -> Unit = {},
+    onOpenTrim: () -> Unit = {},
+    onDuplicateClip: () -> Unit = {},
+    onDeleteClip: () -> Unit = {},
+    onToggleClipMute: () -> Unit = {},
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
     onTrackMute: (String) -> Unit,
     onTrackLock: (String) -> Unit,
     onTrackHide: (String) -> Unit,
@@ -98,13 +169,25 @@ fun TimelineView(
             .border(1.dp, colors.borderSubtle, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
             .onSizeChanged { timelineWidthPx = it.width }
     ) {
-        // Calm Timeline Control Bar
+        // Clean Inline Timeline Controls Bar (Add, Split, Trim, Duplicate, Delete, Mute, Undo, Redo + Snap/Zoom)
         TimelineControls(
+            hasSelection = selectedClipId != null,
+            selectedClipMuted = selectedClipMuted,
+            canUndo = canUndo,
+            canRedo = canRedo,
             zoom = timelineState.zoom,
             isSnapping = timelineState.isSnapping,
             isExpanded = timelineState.isExpanded,
             showAllTracks = showAllTracks,
             hiddenTrackCount = (project?.tracks?.size ?: 0) - visibleTracks.size,
+            onAddClip = { haptic(AurisHaptics.CLICK); onAddClip() },
+            onSplitClip = { haptic(AurisHaptics.CLICK); onSplitClip() },
+            onOpenTrim = { haptic(AurisHaptics.TICK); onOpenTrim() },
+            onDuplicateClip = { haptic(AurisHaptics.TICK); onDuplicateClip() },
+            onDeleteClip = { haptic(AurisHaptics.CLICK); onDeleteClip() },
+            onToggleClipMute = { haptic(AurisHaptics.TICK); onToggleClipMute() },
+            onUndo = { haptic(AurisHaptics.TICK); onUndo() },
+            onRedo = { haptic(AurisHaptics.TICK); onRedo() },
             onZoomChange = onZoomChange,
             onToggleSnapping = { haptic(AurisHaptics.TICK); onToggleSnapping() },
             onToggleExpanded = { haptic(AurisHaptics.TICK); onToggleExpanded() },
@@ -363,11 +446,23 @@ private fun trackHeightDp(type: TrackType, expanded: Boolean): Int {
 
 @Composable
 private fun TimelineControls(
+    hasSelection: Boolean,
+    selectedClipMuted: Boolean,
+    canUndo: Boolean,
+    canRedo: Boolean,
     zoom: Float,
     isSnapping: Boolean,
     isExpanded: Boolean,
     showAllTracks: Boolean,
     hiddenTrackCount: Int,
+    onAddClip: () -> Unit,
+    onSplitClip: () -> Unit,
+    onOpenTrim: () -> Unit,
+    onDuplicateClip: () -> Unit,
+    onDeleteClip: () -> Unit,
+    onToggleClipMute: () -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onZoomChange: (Float) -> Unit,
     onToggleSnapping: () -> Unit,
     onToggleExpanded: () -> Unit,
@@ -379,11 +474,39 @@ private fun TimelineControls(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(42.dp)
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        // Primary Inline Actions: Add clip, Split, Trim, Duplicate, Delete, Mute, Undo, Redo
+        TimelineInlineChip("Add", Icons.Outlined.Add, true, colors.accentLight, colors.accentContainer, onAddClip, "timeline_add_clip")
+        TimelineInlineChip("Split", Icons.Outlined.ContentCut, true, colors.textPrimary, colors.surfaceElevated, onSplitClip, "timeline_split_clip")
+        TimelineInlineChip("Trim", Icons.Outlined.Tune, hasSelection, colors.textPrimary, colors.surfaceElevated, onOpenTrim, "timeline_trim_clip")
+        TimelineInlineChip("Dup", Icons.Outlined.ContentCopy, hasSelection, colors.textPrimary, colors.surfaceElevated, onDuplicateClip, "timeline_dup_clip")
+        TimelineInlineChip(
+            label = if (selectedClipMuted) "Unmute" else "Mute",
+            icon = if (selectedClipMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+            enabled = hasSelection,
+            tint = if (selectedClipMuted) colors.warning else colors.textPrimary,
+            bg = if (selectedClipMuted) colors.warning.copy(alpha = 0.16f) else colors.surfaceElevated,
+            onClick = onToggleClipMute,
+            tag = "timeline_mute_clip"
+        )
+        TimelineInlineChip("Del", Icons.Outlined.DeleteOutline, hasSelection, colors.error, colors.error.copy(alpha = 0.12f), onDeleteClip, "timeline_delete_clip")
+
+        VerticalDivider(modifier = Modifier.height(18.dp).padding(horizontal = 2.dp), color = colors.borderSubtle)
+
+        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(30.dp).testTag("timeline_undo")) {
+            Icon(Icons.AutoMirrored.Outlined.Undo, "Undo", tint = if (canUndo) colors.textPrimary else colors.textDisabled, modifier = Modifier.size(16.dp))
+        }
+        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(30.dp).testTag("timeline_redo")) {
+            Icon(Icons.AutoMirrored.Outlined.Redo, "Redo", tint = if (canRedo) colors.textPrimary else colors.textDisabled, modifier = Modifier.size(16.dp))
+        }
+
+        VerticalDivider(modifier = Modifier.height(18.dp).padding(horizontal = 2.dp), color = colors.borderSubtle)
+
         // Snap indicator pill
         Box(
             modifier = Modifier
@@ -412,26 +535,17 @@ private fun TimelineControls(
             }
         }
 
-        // Marker button
-        IconButton(onClick = onAddMarker, modifier = Modifier.size(30.dp)) {
-            Icon(
-                Icons.Outlined.BookmarkAdd,
-                contentDescription = "Add Marker",
-                tint = colors.textSecondary,
-                modifier = Modifier.size(16.dp)
-            )
+        IconButton(onClick = onAddMarker, modifier = Modifier.size(28.dp)) {
+            Icon(Icons.Outlined.BookmarkAdd, "Add Marker", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
         }
-
-        // Expand / collapse track heights
-        IconButton(onClick = onToggleExpanded, modifier = Modifier.size(30.dp)) {
+        IconButton(onClick = onToggleExpanded, modifier = Modifier.size(28.dp)) {
             Icon(
                 if (isExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
-                contentDescription = "Toggle Track Height",
+                "Toggle Track Height",
                 tint = colors.textSecondary,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
         }
-
         if (hiddenTrackCount > 0 || showAllTracks) {
             Box(
                 modifier = Modifier
@@ -448,32 +562,41 @@ private fun TimelineControls(
                 )
             }
         }
-
-        Spacer(Modifier.weight(1f))
-
-        IconButton(
-            onClick = { onZoomChange((zoom / 1.4f).coerceAtLeast(0.15f)) },
-            modifier = Modifier.size(26.dp)
-        ) {
+        IconButton(onClick = { onZoomChange((zoom / 1.4f).coerceAtLeast(0.15f)) }, modifier = Modifier.size(26.dp)) {
             Icon(Icons.Outlined.ZoomOut, "Zoom Out", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
         }
-        Slider(
-            value = zoom,
-            onValueChange = onZoomChange,
-            valueRange = 0.15f..8f,
-            modifier = Modifier.width(72.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accent,
-                activeTrackColor = colors.accent,
-                inactiveTrackColor = colors.border
-            )
-        )
-        IconButton(
-            onClick = { onZoomChange((zoom * 1.4f).coerceAtMost(8f)) },
-            modifier = Modifier.size(26.dp)
-        ) {
+        IconButton(onClick = { onZoomChange((zoom * 1.4f).coerceAtMost(8f)) }, modifier = Modifier.size(26.dp)) {
             Icon(Icons.Outlined.ZoomIn, "Zoom In", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
         }
+    }
+}
+
+@Composable
+private fun TimelineInlineChip(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    tint: Color,
+    bg: Color,
+    onClick: () -> Unit,
+    tag: String
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val effectiveTint = if (enabled) tint else colors.textDisabled
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) bg else Color.Transparent)
+            .border(1.dp, if (enabled) colors.borderSubtle else colors.borderSubtle.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(icon, label, tint = effectiveTint, modifier = Modifier.size(13.dp))
+        Text(label, style = typography.labelSmall, color = effectiveTint)
     }
 }
 
@@ -743,6 +866,55 @@ private fun TrackRow(
                         }
                         .clickable { onClipSelect(clip.id) }
                 ) {
+                    // Async cached video/image thumbnail filmstrip for VIDEO & OVERLAY tracks
+                    if ((track.type == TrackType.VIDEO || track.type == TrackType.OVERLAY) && clip.mediaUri.isNotBlank()) {
+                        if (clip.type == ClipType.IMAGE) {
+                            AsyncImage(
+                                model = clip.mediaUri,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().alpha(0.68f)
+                            )
+                        } else if (clip.type == ClipType.VIDEO) {
+                            val ctx = LocalContext.current
+                            var frames by remember(clip.mediaUri) {
+                                mutableStateOf(ClipThumbnailStripCache.get(clip.mediaUri) ?: emptyList())
+                            }
+                            LaunchedEffect(clip.mediaUri) {
+                                if (frames.isEmpty()) {
+                                    frames = ClipThumbnailStripCache.loadFrames(
+                                        context = ctx,
+                                        uriStr = clip.mediaUri,
+                                        durationMs = clip.sourceDurationMs.coerceAtLeast(clip.durationMs),
+                                        count = 5
+                                    )
+                                }
+                            }
+                            if (frames.isNotEmpty()) {
+                                Row(modifier = Modifier.fillMaxSize().alpha(0.70f)) {
+                                    frames.forEach { bmp ->
+                                        Image(
+                                            bitmap = bmp,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
+                                }
+                                // Subtle dark gradient scrim so clip title remains legible
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.22f))
+                                            )
+                                        )
+                                )
+                            }
+                        }
+                    }
+
                     // Crisp rounded waveform overlay for audio clips
                     if (showWaveforms && (clip.waveform.isNotEmpty() || track.type == TrackType.AUDIO || track.type == TrackType.SFX || track.type == TrackType.VOICEOVER)) {
                         val peaks = remember(clip.id, clip.waveform) {

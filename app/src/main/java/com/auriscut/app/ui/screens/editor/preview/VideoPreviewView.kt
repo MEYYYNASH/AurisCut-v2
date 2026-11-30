@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -184,6 +185,8 @@ fun VideoPreviewView(
     }
 
     var showUtilityControls by remember { mutableStateOf(false) }
+    var previewZoom by remember { mutableStateOf(1f) }
+    var previewPan by remember { mutableStateOf(Offset.Zero) }
 
     Column(
         modifier = modifier.background(colors.background),
@@ -211,7 +214,7 @@ fun VideoPreviewView(
                     )
             )
 
-            // Aspect-ratio matched preview card
+            // Aspect-ratio matched preview card with pinch-to-zoom
             val stageShape = RoundedCornerShape(18.dp)
             Box(
                 modifier = Modifier
@@ -229,21 +232,86 @@ fun VideoPreviewView(
                         ),
                         shape = stageShape
                     )
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoomChange, _ ->
+                            val nextZoom = (previewZoom * zoomChange).coerceIn(1f, 3f)
+                            previewZoom = nextZoom
+                            previewPan = if (nextZoom <= 1.02f) {
+                                Offset.Zero
+                            } else {
+                                Offset(
+                                    (previewPan.x + pan.x).coerceIn(-220f, 220f),
+                                    (previewPan.y + pan.y).coerceIn(-220f, 220f)
+                                )
+                            }
+                        }
+                    }
                     .clipToBounds(),
                 contentAlignment = Alignment.Center
             ) {
                 if (activeVideoClip != null) {
+                    val clipLocalMs = (playheadMs - activeVideoClip.startTimeMs).coerceAtLeast(0L)
+                    val animProgress = (clipLocalMs.toFloat() / 600f).coerceIn(0f, 1f)
+                    val animEase = 1f - (1f - animProgress) * (1f - animProgress)
+
+                    val cropScale = remember(activeVideoClip.transform) {
+                        val tr = activeVideoClip.transform
+                        val visibleW = (1f - tr.cropLeft - tr.cropRight).coerceAtLeast(0.15f)
+                        val visibleH = (1f - tr.cropTop - tr.cropBottom).coerceAtLeast(0.15f)
+                        maxOf(1f / visibleW, 1f / visibleH).coerceAtMost(3f)
+                    }
+                    val cropOffsetX = (activeVideoClip.transform.cropRight - activeVideoClip.transform.cropLeft) * 140f
+                    val cropOffsetY = (activeVideoClip.transform.cropBottom - activeVideoClip.transform.cropTop) * 140f
+                    val stabFactor = if (isComparing) 1f else activeVideoClip.stabilizeLevel.cropFactor
+
+                    val maskClipShape = when {
+                        isComparing -> RectangleShape
+                        activeVideoClip.maskShape == MaskShape.CIRCLE -> CircleShape
+                        activeVideoClip.maskShape == MaskShape.ROUNDED -> RoundedCornerShape(36.dp)
+                        else -> RectangleShape
+                    }
+
                     val transformMod = Modifier
                         .fillMaxSize()
+                        .clip(maskClipShape)
                         .graphicsLayer {
+                            var sX = previewZoom
+                            var sY = previewZoom
+                            var tX = previewPan.x
+                            var tY = previewPan.y
+                            var rot = 0f
+                            var a = 1f
+
                             if (evaluated != null && !isComparing) {
-                                translationX = evaluated.positionX * 180f
-                                translationY = evaluated.positionY * 180f
-                                scaleX = evaluated.scaleX * if (activeVideoClip.transform.flipHorizontal) -1f else 1f
-                                scaleY = evaluated.scaleY * if (activeVideoClip.transform.flipVertical) -1f else 1f
-                                rotationZ = evaluated.rotation
-                                alpha = evaluated.opacity
+                                tX += evaluated.positionX * 180f + cropOffsetX
+                                tY += evaluated.positionY * 180f + cropOffsetY
+                                sX *= evaluated.scaleX * cropScale * stabFactor * if (activeVideoClip.transform.flipHorizontal) -1f else 1f
+                                sY *= evaluated.scaleY * cropScale * stabFactor * if (activeVideoClip.transform.flipVertical) -1f else 1f
+                                rot += evaluated.rotation
+                                a *= evaluated.opacity
+
+                                when (activeVideoClip.clipAnimation) {
+                                    ClipAnimation.NONE -> Unit
+                                    ClipAnimation.FADE_IN -> a *= animEase
+                                    ClipAnimation.ZOOM_IN -> {
+                                        val z = 0.72f + 0.28f * animEase
+                                        sX *= z; sY *= z
+                                    }
+                                    ClipAnimation.ZOOM_OUT -> {
+                                        val z = 1.28f - 0.28f * animEase
+                                        sX *= z; sY *= z
+                                    }
+                                    ClipAnimation.SLIDE_UP -> tY += (1f - animEase) * 140f
+                                    ClipAnimation.SLIDE_LEFT -> tX += (1f - animEase) * 140f
+                                    ClipAnimation.SWING -> rot += kotlin.math.sin(animEase * Math.PI).toFloat() * 6f
+                                }
                             }
+                            translationX = tX
+                            translationY = tY
+                            scaleX = sX
+                            scaleY = sY
+                            rotationZ = rot
+                            alpha = a.coerceIn(0f, 1f)
                         }
 
                     if (activeVideoClip.type == ClipType.IMAGE) {
@@ -280,6 +348,32 @@ fun VideoPreviewView(
                             },
                             modifier = transformMod
                         )
+                    }
+
+                    // Live Mask Overlays (Cinema 2.39 letterbox, Split H, Vignette)
+                    if (!isComparing) {
+                        when (activeVideoClip.maskShape) {
+                            MaskShape.CINEMA_BAR -> {
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val barH = size.height * 0.14f
+                                    drawRect(Color.Black, topLeft = Offset.Zero, size = Size(size.width, barH))
+                                    drawRect(Color.Black, topLeft = Offset(0f, size.height - barH), size = Size(size.width, barH))
+                                }
+                            }
+                            MaskShape.SPLIT_H -> {
+                                Canvas(Modifier.fillMaxSize()) {
+                                    drawRect(Color.Black, topLeft = Offset(0f, size.height * 0.5f), size = Size(size.width, size.height * 0.5f))
+                                }
+                            }
+                            MaskShape.HEART_VIGNETTE -> {
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
+                                    )
+                                )
+                            }
+                            else -> Unit
+                        }
                     }
 
                     // Live Filter Look & Color Grade Overlay (renders visibly live on video & image clips)
@@ -470,6 +564,28 @@ fun VideoPreviewView(
                             .clip(RoundedCornerShape(8.dp))
                             .background(colors.accent.copy(alpha = 0.78f))
                             .padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+
+                // Preview Zoom Reset Pill when pinched > 1.02x
+                if (previewZoom > 1.02f) {
+                    Text(
+                        text = "${String.format("%.1f", previewZoom)}x · Reset",
+                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(1.dp, colors.teal.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                previewZoom = 1f
+                                previewPan = Offset.Zero
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("preview_zoom_reset_pill")
                     )
                 }
             }

@@ -105,21 +105,20 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - Three cross-fading themes in Settings: Aurora (`#07060c`), Daylight (`#f5f3fb`), and Ember (`#0e0807`)
-            - Floating glass bottom navigation bar with expanding active label and glowing center `+` button
-            - Smooth 0.9s accent hue transitions when switching tabs or editor tools, drifting ambient glow, shimmer cards, bouncy toggles, sliding segmented controls, and reduced-motion support
-            - Redesigned Editor with top-bar Export progress fill, Media3 Transformer export, 6 live filter looks, Beat Sync markers, Auto Captions with live word-by-word highlight, and Apply/Cancel slide-up tool sheets
-            - Updates screen with animated progress ring and 6-step ticking release verification pipeline
+            - Production-ready Export Complete screen with animated success header, playable ExoPlayer preview modal (play/pause/seek/fullscreen), real Android MediaStore saving (`Movies/AURIScut`) with duplicate-save protection and custom SAF folder picker, native FileProvider sharing + Quick Share strip, Rename, real Media3 Compress & Convert Format (MP4 H.264 / H.265), full codec/audio Export Details, and safe Delete
+            - Clean one-handed Mobile Video Editor with Top Toolbar (Back, Fullscreen, Search, Project Settings, Export), pinch-to-zoom preview, cached video clip thumbnail strips, inline timeline controls (Add, Split, Trim, Duplicate, Mute, Delete, Undo, Redo), and contextual clip tools (Filters, Adjust, Crop, Transform, Speed, Animation, Volume, Extract Audio, Stabilize, Effects, Overlay, Mask, Reverse)
+            - New crisp minimalist AURIScut geometric brand logo and adaptive launcher icons across all Android densities
+            - Zero-lag transitions and performance optimizations eliminating ambient animation recompositions
 
             ### Improvements
-            - Bundled Space Grotesk, Plus Jakarta Sans, and JetBrains Mono typography
-            - Haptic feedback on timeline snapping, scrubbing, and primary interactions
+            - Real `MediaMetadataRetriever` & `MediaExtractor` metadata inspection for exported videos
+            - Faster GPU-friendly shared-axis navigation transitions and memoized typography/color tokens
             - Preserved all existing project autosave and DataStore settings keys
-            - `versionCode = 4`, `versionName = 1.3.0`
+            - `versionCode = 5`, `versionName = 1.4.0`
 
             ### Security Updates
             - Published `SHA256SUMS.txt` alongside APK builds for Step 5 SHA-256 verification
-            - Package identity and signing certificate checks before APK install
+            - Zero-permission scoped MediaStore & SAF exports on Android 10+ (API 29+)
 
             ---
 

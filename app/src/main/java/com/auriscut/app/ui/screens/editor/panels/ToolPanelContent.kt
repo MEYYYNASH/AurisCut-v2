@@ -64,6 +64,12 @@ fun ToolPanelContent(
         ToolPanel.TRIM        -> "Trim"
         ToolPanel.SPEED       -> "Speed"
         ToolPanel.FILTERS     -> "Filters"
+        ToolPanel.ADJUST      -> "Adjust"
+        ToolPanel.CROP        -> "Crop"
+        ToolPanel.ANIMATION   -> "Animation"
+        ToolPanel.STABILIZE   -> "Stabilize"
+        ToolPanel.MASK        -> "Mask"
+        ToolPanel.OVERLAY     -> "Overlay"
         ToolPanel.TEXT        -> "Text"
         ToolPanel.AUDIO       -> "Audio"
         ToolPanel.CAPTIONS    -> "Captions"
@@ -155,6 +161,12 @@ fun ToolPanelContent(
                 ToolPanel.TRIM        -> TrimPanel(selectedClip, viewModel, colors, typography, spacing)
                 ToolPanel.SPEED       -> SpeedPanel(selectedClip, viewModel, colors, typography, spacing)
                 ToolPanel.FILTERS     -> FiltersPanel(selectedClip, isComparingOriginal, viewModel, colors, typography, spacing)
+                ToolPanel.ADJUST      -> AdjustPanel(selectedClip, isComparingOriginal, viewModel, colors, typography, spacing)
+                ToolPanel.CROP        -> CropPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.ANIMATION   -> AnimationPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.STABILIZE   -> StabilizePanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.MASK        -> MaskPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.OVERLAY     -> OverlayPanel(selectedClip, onPickOverlayVideo, onPickPhoto, viewModel, colors, typography, spacing)
                 ToolPanel.TEXT        -> TextPanel(selectedClip, viewModel, colors, typography, spacing)
                 ToolPanel.AUDIO       -> AudioPanel(selectedClip, isRecordingVoiceover, onPickAudio, onToggleVoiceoverRecord, viewModel, colors, typography, spacing)
                 ToolPanel.CAPTIONS    -> CaptionsPanel(selectedClip, onPickSrtFile, viewModel, colors, typography, spacing)
@@ -458,14 +470,13 @@ private fun FiltersPanel(
                 viewModel.setComparingOriginal(!isComparing)
             }
             SmallActionPill(
-                label = if (showFineAdjust) "Hide Adjust" else "Fine Adjust",
+                label = "Adjust",
                 icon = Icons.Outlined.Tune,
                 colors = colors,
-                typography = typography,
-                highlighted = showFineAdjust
+                typography = typography
             ) {
                 haptic(AurisHaptics.TICK)
-                showFineAdjust = !showFineAdjust
+                viewModel.openToolPanel(ToolPanel.ADJUST)
             }
             Spacer(Modifier.weight(1f))
             IconButton(

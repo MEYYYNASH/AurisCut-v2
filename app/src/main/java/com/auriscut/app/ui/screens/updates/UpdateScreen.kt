@@ -829,10 +829,10 @@ private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val notes = listOf(
-        "Three cross-fading themes: Aurora, Daylight, and Ember",
-        "Floating glass navigation bar with expanding active label and center + button",
-        "Smooth 0.9s accent hue shifts, drifting glow, shimmer cards, and reduced-motion support",
-        "Editor Export progress fill, Media3 export, 6 live filter looks, Beat Sync, and word-by-word Auto Captions"
+        "Production-ready Export Complete screen with playable preview, real MediaStore Save to Device, Quick Share, Rename, Media3 Compress & Convert, and Codec Details",
+        "Clean contextual Mobile Video Editor with video thumbnail strips, pinch-to-zoom preview, inline timeline controls, and focused Adjust/Crop/Animation/Stabilize/Mask/Overlay tools",
+        "New clean minimalist AURIScut logo mark and adaptive launcher icons",
+        "Zero-lag transitions and draw-phase ambient animation optimizations"
     )
 
     AurisGlassCard(

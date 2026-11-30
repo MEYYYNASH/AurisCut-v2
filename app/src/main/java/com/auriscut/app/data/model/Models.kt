@@ -67,8 +67,36 @@ data class Clip(
     val isReversed: Boolean = false,
     val transition: TransitionItem? = null,
     val textData: TextClipData? = null,
-    val waveform: List<Float> = emptyList()
+    val waveform: List<Float> = emptyList(),
+    val maskShape: MaskShape = MaskShape.NONE,
+    val stabilizeLevel: StabilizeLevel = StabilizeLevel.OFF,
+    val clipAnimation: ClipAnimation = ClipAnimation.NONE
 )
+
+enum class MaskShape(val label: String) {
+    NONE("None"),
+    CIRCLE("Circle"),
+    ROUNDED("Rounded"),
+    SPLIT_H("Split H"),
+    CINEMA_BAR("Cinema 2.39"),
+    HEART_VIGNETTE("Vignette")
+}
+
+enum class StabilizeLevel(val label: String, val cropFactor: Float) {
+    OFF("Off", 1.0f),
+    STANDARD("Standard", 1.08f),
+    CINEMA("Cinema Smooth", 1.16f)
+}
+
+enum class ClipAnimation(val label: String) {
+    NONE("None"),
+    FADE_IN("Fade In"),
+    ZOOM_IN("Zoom In"),
+    ZOOM_OUT("Zoom Out"),
+    SLIDE_UP("Slide Up"),
+    SLIDE_LEFT("Slide Left"),
+    SWING("Swing")
+}
 
 enum class ClipType { VIDEO, IMAGE, AUDIO, TEXT, STICKER }
 
@@ -344,7 +372,8 @@ data class TimelineState(
 
 // ── Tool Panel ─────────────────────────────────────────────────────────────────
 enum class ToolPanel {
-    TRIM, SPEED, FILTERS, TEXT, AUDIO, CAPTIONS,
+    TRIM, SPEED, FILTERS, ADJUST, CROP, ANIMATION, STABILIZE, MASK, OVERLAY,
+    TEXT, AUDIO, CAPTIONS,
     MEDIA, STICKERS, EFFECTS, TRANSITIONS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
 }
 
