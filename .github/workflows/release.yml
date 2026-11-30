@@ -39,6 +39,16 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
 
+      - name: Ensure debug keystore exists
+        run: |
+          if [ ! -f app/debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > app/debug.keystore
+            else
+              keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
+
       - name: Build Debug & Release APKs
         run: ./gradlew assembleDebug assembleRelease --stacktrace --no-daemon
 
