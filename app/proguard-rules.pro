@@ -1,0 +1,12 @@
+# Add project specific ProGuard rules here.
+-keep class com.auriscut.app.data.model.** { *; }
+-keepclassmembers enum com.auriscut.app.data.model.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
+-keepattributes EnclosingMethod
+-keepattributes InnerClasses
+-dontwarn kotlinx.coroutines.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
+-dontwarn org.checkerframework.**
+-keep class androidx.media3.** { *; }

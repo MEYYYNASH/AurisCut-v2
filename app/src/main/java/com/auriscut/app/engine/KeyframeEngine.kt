@@ -1,0 +1,82 @@
+package com.auriscut.app.engine
+
+import com.auriscut.app.data.model.*
+import kotlin.math.pow
+
+data class EvaluatedClipState(
+    val positionX: Float,
+    val positionY: Float,
+    val scaleX: Float,
+    val scaleY: Float,
+    val rotation: Float,
+    val opacity: Float,
+    val volume: Float,
+    val brightness: Float,
+    val saturation: Float
+)
+
+/**
+ * Real timeline-based keyframe interpolation engine supporting Linear, EaseIn,
+ * EaseOut, EaseInOut, and Cubic Bezier curves.
+ */
+object KeyframeEngine {
+
+    fun evaluateClip(clip: Clip, timelineMs: Long): EvaluatedClipState {
+        val localMs = (timelineMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+        return EvaluatedClipState(
+            positionX = evaluate(clip.keyframes, KeyframeProperty.POSITION_X, localMs, clip.transform.positionX),
+            positionY = evaluate(clip.keyframes, KeyframeProperty.POSITION_Y, localMs, clip.transform.positionY),
+            scaleX = evaluate(clip.keyframes, KeyframeProperty.SCALE_X, localMs, clip.transform.scaleX),
+            scaleY = evaluate(clip.keyframes, KeyframeProperty.SCALE_Y, localMs, clip.transform.scaleY),
+            rotation = evaluate(clip.keyframes, KeyframeProperty.ROTATION, localMs, clip.transform.rotation),
+            opacity = evaluate(clip.keyframes, KeyframeProperty.OPACITY, localMs, clip.opacity).coerceIn(0f, 1f),
+            volume = evaluate(clip.keyframes, KeyframeProperty.VOLUME, localMs, clip.volume).coerceIn(0f, 2f),
+            brightness = evaluate(clip.keyframes, KeyframeProperty.BRIGHTNESS, localMs, clip.colorGrade.brightness),
+            saturation = evaluate(clip.keyframes, KeyframeProperty.SATURATION, localMs, clip.colorGrade.saturation)
+        )
+    }
+
+    fun evaluate(
+        keyframes: List<Keyframe>,
+        property: KeyframeProperty,
+        localTimeMs: Long,
+        fallbackValue: Float
+    ): Float {
+        val propFrames = keyframes
+            .filter { it.property == property }
+            .sortedBy { it.timeMs }
+
+        if (propFrames.isEmpty()) return fallbackValue
+        if (propFrames.size == 1) return propFrames.first().value
+        if (localTimeMs <= propFrames.first().timeMs) return propFrames.first().value
+        if (localTimeMs >= propFrames.last().timeMs) return propFrames.last().value
+
+        for (i in 0 until propFrames.size - 1) {
+            val k0 = propFrames[i]
+            val k1 = propFrames[i + 1]
+            if (localTimeMs in k0.timeMs..k1.timeMs) {
+                val span = (k1.timeMs - k0.timeMs).coerceAtLeast(1L)
+                val rawT = (localTimeMs - k0.timeMs).toFloat() / span.toFloat()
+                val easedT = applyEasing(rawT, k1.easing)
+                return k0.value + (k1.value - k0.value) * easedT
+            }
+        }
+        return propFrames.last().value
+    }
+
+    fun applyEasing(t: Float, easing: EasingType): Float {
+        val x = t.coerceIn(0f, 1f)
+        return when (easing) {
+            EasingType.LINEAR -> x
+            EasingType.EASE_IN -> x * x * x
+            EasingType.EASE_OUT -> 1f - (1f - x).pow(3)
+            EasingType.EASE_IN_OUT ->
+                if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).pow(3) / 2f
+            EasingType.BEZIER -> {
+                // Smooth cubic bezier approximation (0.25, 0.1, 0.25, 1.0)
+                val inv = 1f - x
+                3f * inv * inv * x * 0.15f + 3f * inv * x * x * 0.95f + x * x * x
+            }
+        }
+    }
+}

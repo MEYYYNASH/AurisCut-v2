@@ -1,0 +1,87 @@
+package com.auriscut.app.data.repository
+
+import android.content.Context
+import androidx.datastore.preferences.core.*
+import androidx.datastore.preferences.preferencesDataStore
+import com.auriscut.app.data.model.AspectRatio
+import com.auriscut.app.data.model.FrameRate
+import com.auriscut.app.data.model.Resolution
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.io.File
+
+private val Context.dataStore by preferencesDataStore(name = "auriscut_settings")
+
+data class AppSettings(
+    val defaultResolution: Resolution = Resolution.HD_1080,
+    val defaultFrameRate: FrameRate = FrameRate.FPS_30,
+    val defaultAspectRatio: AspectRatio = AspectRatio.VERTICAL_9_16,
+    val snappingEnabled: Boolean = true,
+    val autosaveEnabled: Boolean = true,
+    val hapticFeedback: Boolean = true,
+    val showSafeZones: Boolean = false
+)
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val DEFAULT_RES = stringPreferencesKey("default_resolution")
+        val DEFAULT_FPS = stringPreferencesKey("default_fps")
+        val DEFAULT_RATIO = stringPreferencesKey("default_ratio")
+        val SNAPPING = booleanPreferencesKey("snapping_enabled")
+        val AUTOSAVE = booleanPreferencesKey("autosave_enabled")
+        val HAPTICS = booleanPreferencesKey("haptic_feedback")
+        val SAFE_ZONES = booleanPreferencesKey("show_safe_zones")
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        AppSettings(
+            defaultResolution = prefs[Keys.DEFAULT_RES]?.let { runCatching { Resolution.valueOf(it) }.getOrNull() } ?: Resolution.HD_1080,
+            defaultFrameRate = prefs[Keys.DEFAULT_FPS]?.let { runCatching { FrameRate.valueOf(it) }.getOrNull() } ?: FrameRate.FPS_30,
+            defaultAspectRatio = prefs[Keys.DEFAULT_RATIO]?.let { runCatching { AspectRatio.valueOf(it) }.getOrNull() } ?: AspectRatio.VERTICAL_9_16,
+            snappingEnabled = prefs[Keys.SNAPPING] ?: true,
+            autosaveEnabled = prefs[Keys.AUTOSAVE] ?: true,
+            hapticFeedback = prefs[Keys.HAPTICS] ?: true,
+            showSafeZones = prefs[Keys.SAFE_ZONES] ?: false
+        )
+    }
+
+    suspend fun setDefaultResolution(res: Resolution) {
+        context.dataStore.edit { it[Keys.DEFAULT_RES] = res.name }
+    }
+
+    suspend fun setDefaultFrameRate(fps: FrameRate) {
+        context.dataStore.edit { it[Keys.DEFAULT_FPS] = fps.name }
+    }
+
+    suspend fun setDefaultAspectRatio(ratio: AspectRatio) {
+        context.dataStore.edit { it[Keys.DEFAULT_RATIO] = ratio.name }
+    }
+
+    suspend fun setSnapping(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SNAPPING] = enabled }
+    }
+
+    suspend fun setAutosave(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTOSAVE] = enabled }
+    }
+
+    suspend fun setHaptics(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HAPTICS] = enabled }
+    }
+
+    suspend fun setSafeZones(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SAFE_ZONES] = enabled }
+    }
+
+    fun getCacheSizeBytes(): Long {
+        fun dirSize(dir: File?): Long =
+            dir?.walkTopDown()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+        return dirSize(context.cacheDir) + dirSize(context.externalCacheDir)
+    }
+
+    fun clearCache() {
+        context.cacheDir?.deleteRecursively()
+        context.externalCacheDir?.deleteRecursively()
+    }
+}

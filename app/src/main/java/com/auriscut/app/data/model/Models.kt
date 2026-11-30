@@ -1,0 +1,366 @@
+package com.auriscut.app.data.model
+
+import java.util.UUID
+
+// ── Project ────────────────────────────────────────────────────────────────────
+data class Project(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String = "Untitled Project",
+    val folderName: String = "Drafts",
+    val createdAt: Long = System.currentTimeMillis(),
+    val modifiedAt: Long = System.currentTimeMillis(),
+    val duration: Long = 0L,          // ms
+    val resolution: Resolution = Resolution.HD_1080,
+    val frameRate: FrameRate = FrameRate.FPS_30,
+    val aspectRatio: AspectRatio = AspectRatio.VERTICAL_9_16,
+    val thumbnailPath: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val markers: List<TimelineMarker> = emptyList(),
+    val projectFilePath: String = "",
+    val isArchived: Boolean = false,
+    val isTrashed: Boolean = false
+)
+
+data class TimelineMarker(
+    val id: String = UUID.randomUUID().toString(),
+    val timeMs: Long,
+    val label: String = "Marker",
+    val isBeatMarker: Boolean = false
+)
+
+// ── Track & Clip ───────────────────────────────────────────────────────────────
+enum class TrackType { VIDEO, OVERLAY, TEXT, SUBTITLE, AUDIO, SFX, VOICEOVER }
+
+data class Track(
+    val id: String = UUID.randomUUID().toString(),
+    val type: TrackType,
+    val name: String = "",
+    val clips: List<Clip> = emptyList(),
+    val isMuted: Boolean = false,
+    val isLocked: Boolean = false,
+    val isHidden: Boolean = false,
+    val volume: Float = 1f
+)
+
+data class Clip(
+    val id: String = UUID.randomUUID().toString(),
+    val mediaUri: String = "",
+    val label: String = "",
+    val type: ClipType = ClipType.VIDEO,
+    val startTimeMs: Long = 0L,         // position on timeline
+    val durationMs: Long = 0L,          // visible duration on timeline
+    val sourceDurationMs: Long = 0L,    // un-trimmed source length
+    val trimStartMs: Long = 0L,         // trim from source start
+    val trimEndMs: Long = 0L,           // trim from source end
+    val speed: Float = 1f,
+    val volume: Float = 1f,
+    val fadeInMs: Long = 0L,
+    val fadeOutMs: Long = 0L,
+    val isMuted: Boolean = false,
+    val opacity: Float = 1f,
+    val transform: Transform = Transform(),
+    val colorGrade: ColorGrade = ColorGrade(),
+    val colorPreset: ColorPreset = ColorPreset.NONE,
+    val effects: List<EffectItem> = emptyList(),
+    val keyframes: List<Keyframe> = emptyList(),
+    val blendMode: BlendMode = BlendMode.NORMAL,
+    val isReversed: Boolean = false,
+    val transition: TransitionItem? = null,
+    val textData: TextClipData? = null,
+    val waveform: List<Float> = emptyList()
+)
+
+enum class ClipType { VIDEO, IMAGE, AUDIO, TEXT, STICKER }
+
+data class Transform(
+    val positionX: Float = 0f,          // normalized -1..1
+    val positionY: Float = 0f,          // normalized -1..1
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val rotation: Float = 0f,           // degrees
+    val flipHorizontal: Boolean = false,
+    val flipVertical: Boolean = false,
+    val cropLeft: Float = 0f,           // 0..0.45
+    val cropTop: Float = 0f,
+    val cropRight: Float = 0f,
+    val cropBottom: Float = 0f
+)
+
+data class ColorGrade(
+    val brightness: Float = 0f,         // -1..1
+    val contrast: Float = 0f,           // -1..1
+    val saturation: Float = 0f,         // -1..1
+    val exposure: Float = 0f,           // -1..1
+    val temperature: Float = 0f,        // -1..1
+    val tint: Float = 0f,               // -1..1
+    val highlights: Float = 0f,         // -1..1
+    val shadows: Float = 0f,            // -1..1
+    val whites: Float = 0f,             // -1..1
+    val blacks: Float = 0f,             // -1..1
+    val sharpen: Float = 0f,            // 0..1
+    val fade: Float = 0f,               // 0..1
+    val vignette: Float = 0f,           // 0..1
+    val grain: Float = 0f               // 0..1
+) {
+    fun isDefault(): Boolean =
+        brightness == 0f && contrast == 0f && saturation == 0f && exposure == 0f &&
+        temperature == 0f && tint == 0f && highlights == 0f && shadows == 0f &&
+        whites == 0f && blacks == 0f && sharpen == 0f && fade == 0f &&
+        vignette == 0f && grain == 0f
+}
+
+enum class ColorPreset(val label: String, val grade: ColorGrade) {
+    NONE("Original", ColorGrade()),
+    VIVID("Vivid", ColorGrade(contrast = 0.22f, saturation = 0.35f, sharpen = 0.25f)),
+    CINEMATIC("Cinema", ColorGrade(contrast = 0.25f, saturation = -0.1f, temperature = -0.12f, shadows = -0.18f, vignette = 0.3f)),
+    WARM("Golden", ColorGrade(temperature = 0.35f, saturation = 0.15f, highlights = 0.1f, brightness = 0.05f)),
+    COOL("Arctic", ColorGrade(temperature = -0.35f, contrast = 0.12f, tint = -0.08f)),
+    VINTAGE("Vintage", ColorGrade(fade = 0.35f, temperature = 0.18f, saturation = -0.22f, grain = 0.25f, vignette = 0.2f)),
+    BW("Mono", ColorGrade(saturation = -1f, contrast = 0.3f, blacks = -0.1f)),
+    MOODY("Moody", ColorGrade(exposure = -0.15f, contrast = 0.28f, saturation = -0.2f, shadows = -0.25f, vignette = 0.35f)),
+    CRISP("Crisp", ColorGrade(contrast = 0.18f, sharpen = 0.45f, highlights = 0.12f, whites = 0.1f));
+}
+
+data class EffectItem(
+    val id: String = UUID.randomUUID().toString(),
+    val effectType: EffectType,
+    val intensity: Float = 0.5f,
+    val params: Map<String, Float> = emptyMap()
+)
+
+enum class EffectType(val label: String) {
+    BLUR("Blur"),
+    MOTION_BLUR("Motion Blur"),
+    GLITCH("Glitch"),
+    GLOW("Glow"),
+    VHS("VHS"),
+    RGB_SPLIT("RGB Split"),
+    SHAKE("Shake"),
+    FLASH("Flash"),
+    LENS_FLARE("Lens Flare"),
+    FILM_GRAIN("Film Grain"),
+    DISTORTION("Distortion"),
+    MOSAIC("Mosaic"),
+    LIGHT_LEAK("Light Leak"),
+    HALFTONE("Halftone"),
+    EDGE_GLOW("Edge Glow"),
+    NOISE("Noise")
+}
+
+data class TransitionItem(
+    val type: TransitionType = TransitionType.FADE,
+    val durationMs: Long = 500L
+)
+
+enum class TransitionType(val label: String) {
+    FADE("Fade"),
+    DISSOLVE("Dissolve"),
+    CROSSFADE("Crossfade"),
+    ZOOM_IN("Zoom In"),
+    ZOOM_OUT("Zoom Out"),
+    SLIDE_LEFT("Slide Left"),
+    SLIDE_RIGHT("Slide Right"),
+    SLIDE_UP("Slide Up"),
+    SLIDE_DOWN("Slide Down"),
+    SWIPE("Swipe"),
+    SPIN("Spin"),
+    BLUR("Blur"),
+    GLITCH("Glitch"),
+    FLASH("Flash"),
+    WHIP_PAN("Whip Pan"),
+    WARP("Warp"),
+    RGB_SPLIT("RGB Split"),
+    MASK("Mask")
+}
+
+data class Keyframe(
+    val id: String = UUID.randomUUID().toString(),
+    val timeMs: Long = 0L,              // local to clip start (0..durationMs)
+    val property: KeyframeProperty,
+    val value: Float = 0f,
+    val easing: EasingType = EasingType.EASE_IN_OUT
+)
+
+enum class KeyframeProperty(val label: String, val min: Float, val max: Float, val defaultVal: Float) {
+    POSITION_X("Pos X", -1f, 1f, 0f),
+    POSITION_Y("Pos Y", -1f, 1f, 0f),
+    SCALE_X("Scale", 0.1f, 3f, 1f),
+    SCALE_Y("Scale Y", 0.1f, 3f, 1f),
+    ROTATION("Rotate", -360f, 360f, 0f),
+    OPACITY("Opacity", 0f, 1f, 1f),
+    VOLUME("Volume", 0f, 2f, 1f),
+    BLUR("Blur", 0f, 1f, 0f),
+    BRIGHTNESS("Bright", -1f, 1f, 0f),
+    SATURATION("Sat", -1f, 1f, 0f)
+}
+
+enum class EasingType(val label: String) {
+    LINEAR("Linear"),
+    EASE_IN("Ease In"),
+    EASE_OUT("Ease Out"),
+    EASE_IN_OUT("Ease In-Out"),
+    BEZIER("Bezier")
+}
+
+enum class BlendMode(val label: String) {
+    NORMAL("Normal"),
+    MULTIPLY("Multiply"),
+    SCREEN("Screen"),
+    OVERLAY("Overlay"),
+    DARKEN("Darken"),
+    LIGHTEN("Lighten"),
+    COLOR_DODGE("Color Dodge"),
+    COLOR_BURN("Color Burn"),
+    HARD_LIGHT("Hard Light"),
+    SOFT_LIGHT("Soft Light"),
+    DIFFERENCE("Difference"),
+    EXCLUSION("Exclusion")
+}
+
+data class TextClipData(
+    val text: String = "Double tap to edit",
+    val fontFamily: String = "Sans",
+    val fontSize: Float = 28f,
+    val fontWeight: Int = 700,
+    val color: Long = 0xFFFFFFFF,
+    val backgroundColor: Long = 0x00000000,
+    val alignment: TextAlignment = TextAlignment.CENTER,
+    val outlineColor: Long = 0xFF000000,
+    val outlineWidth: Float = 2f,
+    val shadowColor: Long = 0x99000000,
+    val shadowDx: Float = 2f,
+    val shadowDy: Float = 2f,
+    val shadowRadius: Float = 4f,
+    val letterSpacing: Float = 0f,
+    val lineHeight: Float = 1.2f,
+    val animation: TextAnimation = TextAnimation.NONE,
+    val isVertical: Boolean = false,
+    val isCurved: Boolean = false
+)
+
+enum class TextAlignment { LEFT, CENTER, RIGHT }
+enum class TextAnimation(val label: String) {
+    NONE("None"),
+    FADE_IN("Fade In"),
+    SLIDE_UP("Slide Up"),
+    SLIDE_DOWN("Slide Down"),
+    TYPEWRITER("Typewriter"),
+    BOUNCE("Bounce"),
+    ZOOM("Zoom")
+}
+
+// ── Project Settings ───────────────────────────────────────────────────────────
+enum class Resolution(val width: Int, val height: Int, val label: String) {
+    SD_480(854, 480, "480p"),
+    HD_720(1280, 720, "720p"),
+    HD_1080(1920, 1080, "1080p"),
+    QHD_2K(2560, 1440, "2K"),
+    UHD_4K(3840, 2160, "4K")
+}
+
+enum class FrameRate(val fps: Int, val label: String) {
+    FPS_24(24, "24 fps"),
+    FPS_25(25, "25 fps"),
+    FPS_30(30, "30 fps"),
+    FPS_50(50, "50 fps"),
+    FPS_60(60, "60 fps"),
+    FPS_120(120, "120 fps")
+}
+
+enum class AspectRatio(val w: Int, val h: Int, val label: String) {
+    VERTICAL_9_16(9, 16, "9:16"),
+    PORTRAIT_4_5(4, 5, "4:5"),
+    SQUARE_1_1(1, 1, "1:1"),
+    HORIZONTAL_16_9(16, 9, "16:9"),
+    HORIZONTAL_4_3(4, 3, "4:3"),
+    WIDESCREEN_21_9(21, 9, "21:9")
+}
+
+// ── Export Settings ────────────────────────────────────────────────────────────
+data class ExportSettings(
+    val resolution: Resolution = Resolution.HD_1080,
+    val frameRate: FrameRate = FrameRate.FPS_30,
+    val format: ExportFormat = ExportFormat.MP4,
+    val codec: VideoCodec = VideoCodec.H264,
+    val quality: ExportQuality = ExportQuality.HIGH,
+    val bitrateMbps: Int = 12,
+    val fileName: String = "AURIScut_export",
+    val includeWatermark: Boolean = false
+)
+
+enum class ExportFormat(val ext: String, val mimeType: String) {
+    MP4("mp4", "video/mp4"),
+    MOV("mov", "video/quicktime"),
+    WEBM("webm", "video/webm")
+}
+
+enum class VideoCodec(val label: String) {
+    H264("H.264 (AVC)"),
+    H265("H.265 (HEVC)"),
+    AV1("AV1")
+}
+
+enum class ExportQuality(val label: String) {
+    DRAFT("Draft"),
+    STANDARD("Standard"),
+    HIGH("High"),
+    CUSTOM("Custom")
+}
+
+// ── Media Library Item ─────────────────────────────────────────────────────────
+data class MediaItem(
+    val id: String = UUID.randomUUID().toString(),
+    val uri: String,
+    val type: MediaItemType,
+    val name: String = "",
+    val durationMs: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val sizeBytes: Long = 0L,
+    val dateAdded: Long = System.currentTimeMillis(),
+    val isFavorite: Boolean = false
+)
+
+enum class MediaItemType { VIDEO, AUDIO, IMAGE }
+
+// ── Timeline State ─────────────────────────────────────────────────────────────
+data class TimelineState(
+    val playheadMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val zoom: Float = 1f,
+    val scrollOffsetMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val selectedClipId: String? = null,
+    val selectedTrackId: String? = null,
+    val isSnapping: Boolean = true,
+    val showWaveforms: Boolean = true,
+    val showThumbnails: Boolean = true,
+    val isExpanded: Boolean = true,
+    val showSafeZones: Boolean = false,
+    val isPreviewMuted: Boolean = false,
+    val snapGuideMs: Long? = null
+)
+
+// ── Tool Panel ─────────────────────────────────────────────────────────────────
+enum class ToolPanel {
+    MEDIA, AUDIO, TEXT, CAPTIONS, STICKERS, EFFECTS, TRANSITIONS, FILTERS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
+}
+
+// ── Templates ──────────────────────────────────────────────────────────────────
+data class ProjectTemplate(
+    val id: String,
+    val name: String,
+    val category: String,
+    val description: String,
+    val aspectRatio: AspectRatio,
+    val resolution: Resolution,
+    val frameRate: FrameRate,
+    val durationSec: Int,
+    val accentColorHex: Long,
+    val starterTitles: List<String>
+)
+
+// ── Undo/Redo ──────────────────────────────────────────────────────────────────
+sealed class EditorAction {
+    data class Snapshot(val description: String, val project: Project) : EditorAction()
+}
