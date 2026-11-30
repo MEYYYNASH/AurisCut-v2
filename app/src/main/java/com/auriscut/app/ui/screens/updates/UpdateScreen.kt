@@ -358,7 +358,7 @@ private fun ProgressRingHeroCard(
         uiState.stage == UpdateWorkflowStage.VALIDATING -> "Verifying"
         uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> "Ready to install"
         hasUpdate -> "Update available"
-        isAhead -> "v${uiState.installedInfo.versionName} · Unreleased"
+        isAhead -> "v${uiState.installedInfo.versionName} Local"
         uiState.stage == UpdateWorkflowStage.ERROR -> "Check failed"
         else -> "Up to date"
     }

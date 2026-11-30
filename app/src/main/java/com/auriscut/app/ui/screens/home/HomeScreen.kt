@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.auriscut.app.BuildConfig
 import com.auriscut.app.R
 import com.auriscut.app.data.model.AspectRatio
 import com.auriscut.app.data.model.Project
@@ -601,7 +602,7 @@ private fun NewProjectHeroCard(
                         .padding(horizontal = 11.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Studio v1.0",
+                        text = "Studio v${BuildConfig.VERSION_NAME}",
                         style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
                         color = Color.White
                     )
