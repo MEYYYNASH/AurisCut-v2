@@ -75,6 +75,9 @@ data class UpdateUiState(
     val downloadedFile: File? = null,
     val validation: UpdateValidationResult? = null,
     val canInstallPackages: Boolean = false,
+    val isSavingApk: Boolean = false,
+    val savedToDownloadsPath: String? = null,
+    val saveApkError: String? = null,
     val error: String? = null
 )
 
@@ -143,6 +146,8 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                     downloadProgress = DownloadProgress(0L, asset.sizeBytes, 0L),
                     downloadedFile = null,
                     validation = null,
+                    savedToDownloadsPath = null,
+                    saveApkError = null,
                     error = null
                 )
             }
@@ -168,6 +173,25 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 _uiState.update { it.copy(stage = UpdateWorkflowStage.ERROR, error = "Download error: ${e.message}") }
             }
+        }
+    }
+
+    fun saveDownloadedApkToDownloads() {
+        val file = _uiState.value.downloadedFile ?: return
+        val versionTag = _uiState.value.latestRelease?.tagName
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingApk = true, saveApkError = null) }
+            val result = AppUpdateManager.saveApkToDownloads(getApplication(), file, versionTag)
+            result.fold(
+                onSuccess = { path ->
+                    _uiState.update { it.copy(isSavingApk = false, savedToDownloadsPath = path, saveApkError = null) }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(isSavingApk = false, saveApkError = err.message ?: "Failed to save APK to Downloads")
+                    }
+                }
+            )
         }
     }
 
@@ -344,8 +368,11 @@ private fun ProgressRingHeroCard(
     val hasUpdate = uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE
 
     val isAhead = uiState.versionComparison == VersionComparison.AHEAD_OF_REMOTE
+    val needsCleanReinstall = uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL &&
+        uiState.validation?.needsCleanReinstall == true
     val pillColor = when {
         isChecking -> colors.accent
+        needsCleanReinstall -> colors.warning
         hasUpdate -> colors.accent
         isAhead -> colors.teal
         uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> colors.success
@@ -356,6 +383,7 @@ private fun ProgressRingHeroCard(
         isChecking -> "Checking…"
         uiState.stage == UpdateWorkflowStage.DOWNLOADING -> "Downloading"
         uiState.stage == UpdateWorkflowStage.VALIDATING -> "Verifying"
+        needsCleanReinstall -> "Reinstall needed"
         uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> "Ready to install"
         hasUpdate -> "Update available"
         isAhead -> "v${uiState.installedInfo.versionName} Local"
@@ -766,18 +794,88 @@ private fun DownloadFileCard(
                                 },
                                 v.checksumStatus != ChecksumStatus.MISMATCH
                             )
-                            ValidationRow("Package: ${v.archivePackageName ?: "unreadable"} v${v.archiveVersionName ?: "?"}", v.packageCompatible)
                             ValidationRow(
-                                if (v.hasValidSignature) "Signing certificate OK" else "Unsigned APK — cannot install",
-                                v.hasValidSignature
+                                if (!v.versionCodeCompatible) {
+                                    "Version code (${v.archiveVersionCode ?: "?"}) is older than installed (${uiState.installedInfo.versionCode})"
+                                } else {
+                                    "Package: ${v.archivePackageName ?: "unreadable"} v${v.archiveVersionName ?: "?"}"
+                                },
+                                v.packageCompatible && v.versionCodeCompatible
+                            )
+                            ValidationRow(
+                                when {
+                                    !v.hasValidSignature -> "Unsigned APK — cannot install"
+                                    !v.signatureMatchesInstalled -> "Different signing key — clean reinstall required"
+                                    else -> "Signing certificate matches installed app"
+                                },
+                                v.hasValidSignature && v.signatureMatchesInstalled
                             )
                         }
                         Spacer(Modifier.height(4.dp))
-                        if (!uiState.canInstallPackages) {
+                        if (v?.needsCleanReinstall == true) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colors.warning.copy(alpha = 0.12f))
+                                    .border(1.dp, colors.warning.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        Icons.Outlined.WarningAmber,
+                                        contentDescription = "Signing key conflict",
+                                        tint = colors.warning,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "One-time clean reinstall required",
+                                        style = typography.labelLarge,
+                                        color = colors.warning
+                                    )
+                                }
+                                Text(
+                                    text = "Android blocks overwriting an app signed with a different key. Save the APK to Downloads, uninstall this old build once, then tap the APK in Downloads to install.",
+                                    style = typography.caption,
+                                    color = colors.textSecondary
+                                )
+                                uiState.savedToDownloadsPath?.let { savedPath ->
+                                    Text(
+                                        text = "Saved to $savedPath — ready to uninstall & install.",
+                                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colors.success
+                                    )
+                                }
+                                uiState.saveApkError?.let { err ->
+                                    Text(err, style = typography.caption, color = colors.error)
+                                }
+                            }
+                            AurisGradientButton(
+                                text = when {
+                                    uiState.isSavingApk -> "Saving to Downloads…"
+                                    uiState.savedToDownloadsPath != null -> "Saved to Downloads"
+                                    else -> "1. Save APK to Downloads"
+                                },
+                                leadingIcon = if (uiState.savedToDownloadsPath != null) Icons.Outlined.CheckCircle else Icons.Outlined.SaveAlt,
+                                enabled = !uiState.isSavingApk,
+                                onClick = { viewModel.saveDownloadedApkToDownloads() },
+                                modifier = Modifier.fillMaxWidth().testTag("updates_save_apk_button"),
+                                height = 46.dp
+                            )
+                            AurisGlassButton(
+                                text = "2. Uninstall current app",
+                                leadingIcon = Icons.Outlined.DeleteOutline,
+                                onClick = { AppUpdateManager.requestUninstallCurrentApp(context) },
+                                modifier = Modifier.fillMaxWidth().testTag("updates_uninstall_button"),
+                                height = 46.dp
+                            )
+                        } else if (!uiState.canInstallPackages) {
                             AurisGradientButton(
                                 text = "Allow install permission",
                                 onClick = { AppUpdateManager.openInstallPermissionSettings(context) },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().testTag("updates_allow_install_button"),
                                 height = 46.dp
                             )
                         } else {
@@ -786,7 +884,7 @@ private fun DownloadFileCard(
                                 leadingIcon = Icons.Outlined.InstallMobile,
                                 enabled = v?.isReadyToInstall == true,
                                 onClick = { uiState.downloadedFile?.let { AppUpdateManager.installApk(context, it) } },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().testTag("updates_install_button"),
                                 height = 46.dp
                             )
                         }

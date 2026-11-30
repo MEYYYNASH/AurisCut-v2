@@ -143,6 +143,8 @@ jobs:
             1. Download `AURIScut-debug.apk`
             2. Enable *Install from unknown sources* in Android Settings → Apps
             3. Open the APK file to install
+
+            > **Upgrading from v1.3.0 or earlier?** If Android reports *"package conflicts with an existing package"*, uninstall the older version once before installing v1.4.0. All future updates will install directly in-place.
           generate_release_notes: false
           files: |
             artifacts/AURIScut-debug-apk/AURIScut-debug.apk
