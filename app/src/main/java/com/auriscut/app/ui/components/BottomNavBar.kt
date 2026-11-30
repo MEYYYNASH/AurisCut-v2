@@ -46,10 +46,10 @@ data class NavTab(
 )
 
 val AurisNavTabs = listOf(
-    NavTab("home",     "Home",     Icons.Outlined.Home,      Icons.Filled.Home),
-    NavTab("projects", "Projects", Icons.Outlined.GridView,  Icons.Filled.GridView),
-    NavTab("updates",  "Updates",  Icons.Outlined.Autorenew, Icons.Filled.Autorenew),
-    NavTab("settings", "Profile",  Icons.Outlined.Person,    Icons.Filled.Person)
+    NavTab("home",      "Home",      Icons.Outlined.Home,              Icons.Filled.Home),
+    NavTab("projects",  "Projects",  Icons.Outlined.GridView,          Icons.Filled.GridView),
+    NavTab("templates", "Templates", Icons.Outlined.DashboardCustomize, Icons.Filled.DashboardCustomize),
+    NavTab("settings",  "Settings",  Icons.Outlined.Settings,          Icons.Filled.Settings)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -157,24 +157,24 @@ fun AURISBottomNavBar(
 
             Spacer(Modifier.width(6.dp))
 
-            // Updates
-            val updatesTab = AurisNavTabs[2]
-            val updatesActive = currentRoute == updatesTab.route
-            val updatesWeight by animateFloatAsState(if (updatesActive) 2.35f else 1f, weightSpec, label = "updW")
-            PillTabItem(updatesTab, updatesActive, hasUpdateBadge, Modifier.weight(updatesWeight).testTag("nav_updates")) {
+            // Templates
+            val templatesTab = AurisNavTabs[2]
+            val templatesActive = currentRoute == templatesTab.route
+            val templatesWeight by animateFloatAsState(if (templatesActive) 2.35f else 1f, weightSpec, label = "tplW")
+            PillTabItem(templatesTab, templatesActive, false, Modifier.weight(templatesWeight).testTag("nav_templates")) {
                 haptic(AurisHaptics.TICK)
-                onNavigate(updatesTab.route)
+                onNavigate(templatesTab.route)
             }
 
             Spacer(Modifier.width(4.dp))
 
-            // Profile
-            val profileTab = AurisNavTabs[3]
-            val profileActive = currentRoute == profileTab.route
-            val profileWeight by animateFloatAsState(if (profileActive) 2.35f else 1f, weightSpec, label = "profW")
-            PillTabItem(profileTab, profileActive, false, Modifier.weight(profileWeight).testTag("nav_profile")) {
+            // Settings (shows subtle dot when a newer release is available)
+            val settingsTab = AurisNavTabs[3]
+            val settingsActive = currentRoute == settingsTab.route
+            val settingsWeight by animateFloatAsState(if (settingsActive) 2.35f else 1f, weightSpec, label = "setW")
+            PillTabItem(settingsTab, settingsActive, hasUpdateBadge, Modifier.weight(settingsWeight).testTag("nav_settings")) {
                 haptic(AurisHaptics.TICK)
-                onNavigate(profileTab.route)
+                onNavigate(settingsTab.route)
             }
         }
     }

@@ -289,9 +289,9 @@ private fun SpeedPanel(
         return
     }
 
-    val presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    val presets = listOf(0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f)
     var speedVal by remember(selectedClip.id, selectedClip.speed) {
-        mutableStateOf(selectedClip.speed.coerceIn(0.5f, 2.0f))
+        mutableStateOf(selectedClip.speed.coerceIn(0.25f, 4.0f))
     }
     val nearestPreset = presets.minByOrNull { kotlin.math.abs(it - speedVal) } ?: 1.0f
 
@@ -306,9 +306,12 @@ private fun SpeedPanel(
             items = presets,
             selectedItem = nearestPreset,
             labelOf = { spd ->
-                if (spd == 1.0f) "1x"
-                else if (spd == 2.0f) "2x"
-                else "${spd}x"
+                when (spd) {
+                    1.0f -> "1x"
+                    2.0f -> "2x"
+                    4.0f -> "4x"
+                    else -> "${spd}x"
+                }
             },
             onSelect = { spd ->
                 speedVal = spd
@@ -320,7 +323,7 @@ private fun SpeedPanel(
         CompactSlider(
             label = "Fine Speed",
             value = speedVal,
-            range = 0.5f..2.0f,
+            range = 0.25f..4.0f,
             valueText = String.format("%.2fx", speedVal),
             colors = colors,
             typography = typography
@@ -449,7 +452,25 @@ private fun FiltersPanel(
             }
         }
 
-        // Calm secondary row (Auto Color, Compare, Fine Adjust toggle)
+        // Manual Filter Strength slider (custom intensity 0–100% for every look!)
+        if (selectedClip.colorPreset != ColorPreset.NONE) {
+            var strength by remember(selectedClip.id, selectedClip.filterIntensity) {
+                mutableStateOf(selectedClip.filterIntensity)
+            }
+            CompactSlider(
+                label = "Strength",
+                value = strength,
+                range = 0f..1f,
+                valueText = "${(strength * 100).roundToInt()}%",
+                colors = colors,
+                typography = typography
+            ) {
+                strength = it
+                viewModel.updateFilterIntensity(selectedClip.id, it)
+            }
+        }
+
+        // Calm secondary row (Auto Color, Compare, Inline Fine Adjust toggle)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -470,13 +491,14 @@ private fun FiltersPanel(
                 viewModel.setComparingOriginal(!isComparing)
             }
             SmallActionPill(
-                label = "Adjust",
+                label = if (showFineAdjust) "Hide Fine" else "Custom",
                 icon = Icons.Outlined.Tune,
                 colors = colors,
-                typography = typography
+                typography = typography,
+                highlighted = showFineAdjust
             ) {
                 haptic(AurisHaptics.TICK)
-                viewModel.openToolPanel(ToolPanel.ADJUST)
+                showFineAdjust = !showFineAdjust
             }
             Spacer(Modifier.weight(1f))
             IconButton(
@@ -569,6 +591,13 @@ private fun TextPanel(
         val td = selectedClip?.textData
         if (selectedClip != null && td != null) {
             var editText by remember(selectedClip.id, td.text) { mutableStateOf(td.text) }
+            var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
+            var customHue by remember(selectedClip.id) { mutableStateOf(260f) }
+            val currentBgAlpha = (((td.backgroundColor ushr 24) and 0xFFL).toFloat() / 255f).coerceIn(0f, 1f)
+            var bgAlpha by remember(selectedClip.id, td.backgroundColor) { mutableStateOf(currentBgAlpha) }
+
+            Text("Drag, pinch & twist text directly on preview", style = typography.caption, color = colors.teal)
+
             OutlinedTextField(
                 value = editText,
                 onValueChange = {
@@ -581,11 +610,38 @@ private fun TextPanel(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            CompactSlider("Size", td.fontSize, 12f..72f, "${td.fontSize.roundToInt()}pt", colors, typography) {
+            CompactSlider("Size", td.fontSize, 12f..84f, "${td.fontSize.roundToInt()}pt", colors, typography) {
                 viewModel.updateTextClip(selectedClip.id, td.copy(fontSize = it))
             }
+            CompactSlider("Spacing", td.letterSpacing, -2f..12f, String.format("%.1f", td.letterSpacing), colors, typography) {
+                viewModel.updateTextClip(selectedClip.id, td.copy(letterSpacing = it))
+            }
+            CompactSlider("Bg Alpha", bgAlpha, 0f..1f, "${(bgAlpha * 100).roundToInt()}%", colors, typography) {
+                bgAlpha = it
+                val alphaByte = (it * 255f).roundToInt().coerceIn(0, 255).toLong()
+                val baseRgb = if (td.backgroundColor and 0x00FFFFFFL == 0L) 0x000000L else td.backgroundColor and 0x00FFFFFFL
+                viewModel.updateTextClip(selectedClip.id, td.copy(backgroundColor = (alphaByte shl 24) or baseRgb))
+            }
+            CompactSlider("Pos X", tr.positionX, -1f..1f, "${(tr.positionX * 100).roundToInt()}%", colors, typography) {
+                tr = tr.copy(positionX = it); viewModel.updateTransform(selectedClip.id, tr)
+            }
+            CompactSlider("Pos Y", tr.positionY, -1f..1f, "${(tr.positionY * 100).roundToInt()}%", colors, typography) {
+                tr = tr.copy(positionY = it); viewModel.updateTransform(selectedClip.id, tr)
+            }
+            CompactSlider("Rotate", tr.rotation, -180f..180f, "${tr.rotation.roundToInt()}°", colors, typography) {
+                tr = tr.copy(rotation = it); viewModel.updateTransform(selectedClip.id, tr)
+            }
 
-            // Color swatches
+            // Alignment selector
+            SlidingSegmentedControl(
+                items = TextAlignment.entries,
+                selectedItem = td.alignment,
+                labelOf = { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } },
+                onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(alignment = it)) },
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // Quick color swatches + Custom Hue slider
             val palette = listOf(0xFFFFFFFFL, 0xFFFFB930L, 0xFF7C5CFFL, 0xFF2FD4C4L, 0xFFFF3D7FL, 0xFF111111L)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -609,6 +665,11 @@ private fun TextPanel(
                             }
                     )
                 }
+            }
+            CompactSlider("Custom Hue", customHue, 0f..360f, "${customHue.roundToInt()}°", colors, typography) { hue ->
+                customHue = hue
+                val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f))
+                viewModel.updateTextClip(selectedClip.id, td.copy(color = argb.toLong() and 0xFFFFFFFFL))
             }
 
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -650,9 +711,10 @@ private fun AudioPanel(
             .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Volume slider prominently first when a clip is selected
+        // Volume & Pitch sliders prominently first when a clip is selected
         if (selectedClip != null) {
             var vol by remember(selectedClip.id, selectedClip.volume) { mutableStateOf(selectedClip.volume) }
+            var pitch by remember(selectedClip.id, selectedClip.pitchSemitones) { mutableStateOf(selectedClip.pitchSemitones) }
             CompactSlider(
                 label = "Volume",
                 value = vol,
@@ -664,56 +726,82 @@ private fun AudioPanel(
                 vol = it
                 viewModel.updateClipAudio(selectedClip.id, it, selectedClip.fadeInMs, selectedClip.fadeOutMs, selectedClip.isMuted)
             }
+            CompactSlider(
+                label = "Pitch",
+                value = pitch,
+                range = -12f..12f,
+                valueText = "${if (pitch > 0f) "+" else ""}${pitch.roundToInt()} st",
+                colors = colors,
+                typography = typography
+            ) {
+                pitch = it
+                viewModel.updateClipPitch(selectedClip.id, it)
+            }
         }
 
-        // Beat Sync card (detects audio peaks or lays steady BPM markers on the ruler)
-        Row(
+        // Beat Sync card with presets + Custom BPM slider (60–200 BPM)
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(colors.surface)
                 .border(1.dp, colors.teal.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Icon(Icons.Outlined.GraphicEq, null, tint = colors.teal, modifier = Modifier.size(16.dp))
-                    Text("Beat Sync", style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf(90, 120, 140).forEach { bpm ->
-                        val active = selectedBpm == bpm
-                        Text(
-                            text = "$bpm BPM",
-                            style = typography.mono.copy(fontSize = 10.sp),
-                            color = if (active) Color.White else colors.textSecondary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) colors.teal else colors.surfaceHighest)
-                                .clickable {
-                                    haptic(AurisHaptics.TICK)
-                                    selectedBpm = bpm
-                                }
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Outlined.GraphicEq, null, tint = colors.teal, modifier = Modifier.size(16.dp))
+                        Text("Beat Sync", style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
                     }
+                    Spacer(Modifier.height(4.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(90, 120, 140).forEach { bpm ->
+                            val active = selectedBpm == bpm
+                            Text(
+                                text = "$bpm",
+                                style = typography.mono.copy(fontSize = 10.sp),
+                                color = if (active) Color.White else colors.textSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (active) colors.teal else colors.surfaceHighest)
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        selectedBpm = bpm
+                                    }
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
+                        .clickable {
+                            haptic(AurisHaptics.CLICK)
+                            viewModel.syncBeatsForProject(selectedBpm)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("audio_beat_sync_button")
+                ) {
+                    Text("Sync", style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
                 }
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
-                    .clickable {
-                        haptic(AurisHaptics.CLICK)
-                        viewModel.syncBeatsForProject(selectedBpm)
-                    }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .testTag("audio_beat_sync_button")
+            CompactSlider(
+                label = "Custom BPM",
+                value = selectedBpm.toFloat(),
+                range = 60f..200f,
+                valueText = "$selectedBpm",
+                colors = colors,
+                typography = typography
             ) {
-                Text("Sync", style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+                selectedBpm = it.roundToInt()
             }
         }
 
@@ -848,9 +936,10 @@ private fun CaptionsPanel(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // Word-by-word toggle for currently selected text/caption clip
+        // Word-by-word toggle & manual size/position customization for selected caption clip
         val td = selectedClip?.textData
         if (selectedClip != null && td != null) {
+            var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -871,6 +960,13 @@ private fun CaptionsPanel(
                         viewModel.toggleCaptionWordHighlight(selectedClip.id, enabled)
                     }
                 )
+            }
+            CompactSlider("Size", td.fontSize, 12f..48f, "${td.fontSize.roundToInt()}pt", colors, typography) {
+                viewModel.updateTextClip(selectedClip.id, td.copy(fontSize = it))
+            }
+            CompactSlider("Pos Y", tr.positionY, -1f..0.4f, "${(tr.positionY * 100).roundToInt()}%", colors, typography) {
+                tr = tr.copy(positionY = it)
+                viewModel.updateTransform(selectedClip.id, tr)
             }
         }
 
@@ -1067,6 +1163,7 @@ private fun TransformPanel(
 
     var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
     var opacity by remember(selectedClip.id, selectedClip.opacity) { mutableStateOf(selectedClip.opacity) }
+    var lockScaleRatio by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -1075,6 +1172,8 @@ private fun TransformPanel(
             .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Text("Drag, pinch & twist clip directly on preview", style = typography.caption, color = colors.teal)
+
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 SmallActionPill("Rotate 90°", Icons.Outlined.RotateRight, colors, typography) {
@@ -1092,6 +1191,17 @@ private fun TransformPanel(
                 }
             }
             item {
+                SmallActionPill(
+                    label = if (lockScaleRatio) "Linked" else "Free Scale",
+                    icon = if (lockScaleRatio) Icons.Outlined.Link else Icons.Outlined.LinkOff,
+                    colors = colors,
+                    typography = typography,
+                    highlighted = !lockScaleRatio
+                ) {
+                    lockScaleRatio = !lockScaleRatio
+                }
+            }
+            item {
                 SmallActionPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
                     viewModel.updateTransform(selectedClip.id, Transform())
                     viewModel.updateClipOpacity(selectedClip.id, 1f)
@@ -1099,13 +1209,22 @@ private fun TransformPanel(
             }
         }
 
-        CompactSlider("Scale", tr.scaleX, 0.2f..3f, null, colors, typography) {
-            tr = tr.copy(scaleX = it, scaleY = it); viewModel.updateTransform(selectedClip.id, tr)
+        if (lockScaleRatio) {
+            CompactSlider("Scale", tr.scaleX, 0.2f..4f, "${(tr.scaleX * 100).roundToInt()}%", colors, typography) {
+                tr = tr.copy(scaleX = it, scaleY = it); viewModel.updateTransform(selectedClip.id, tr)
+            }
+        } else {
+            CompactSlider("Scale X", tr.scaleX, 0.2f..4f, "${(tr.scaleX * 100).roundToInt()}%", colors, typography) {
+                tr = tr.copy(scaleX = it); viewModel.updateTransform(selectedClip.id, tr)
+            }
+            CompactSlider("Scale Y", tr.scaleY, 0.2f..4f, "${(tr.scaleY * 100).roundToInt()}%", colors, typography) {
+                tr = tr.copy(scaleY = it); viewModel.updateTransform(selectedClip.id, tr)
+            }
         }
-        CompactSlider("Pos X", tr.positionX, -1f..1f, null, colors, typography) {
+        CompactSlider("Pos X", tr.positionX, -1.5f..1.5f, "${(tr.positionX * 100).roundToInt()}%", colors, typography) {
             tr = tr.copy(positionX = it); viewModel.updateTransform(selectedClip.id, tr)
         }
-        CompactSlider("Pos Y", tr.positionY, -1f..1f, null, colors, typography) {
+        CompactSlider("Pos Y", tr.positionY, -1.5f..1.5f, "${(tr.positionY * 100).roundToInt()}%", colors, typography) {
             tr = tr.copy(positionY = it); viewModel.updateTransform(selectedClip.id, tr)
         }
         CompactSlider("Rotate", tr.rotation, -180f..180f, "${tr.rotation.roundToInt()}°", colors, typography) {

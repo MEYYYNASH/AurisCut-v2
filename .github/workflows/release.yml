@@ -115,20 +115,19 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - Production-ready Export Complete screen with animated success header, playable ExoPlayer preview modal (play/pause/seek/fullscreen), real Android MediaStore saving (`Movies/AURIScut`) with duplicate-save protection and custom SAF folder picker, native FileProvider sharing + Quick Share strip, Rename, real Media3 Compress & Convert Format (MP4 H.264 / H.265), full codec/audio Export Details, and safe Delete
-            - Clean one-handed Mobile Video Editor with Top Toolbar (Back, Fullscreen, Search, Project Settings, Export), pinch-to-zoom preview, cached video clip thumbnail strips, inline timeline controls (Add, Split, Trim, Duplicate, Mute, Delete, Undo, Redo), and contextual clip tools (Filters, Adjust, Crop, Transform, Speed, Animation, Volume, Extract Audio, Stabilize, Effects, Overlay, Mask, Reverse)
-            - New crisp minimalist AURIScut geometric brand logo and adaptive launcher icons across all Android densities
-            - Zero-lag transitions and performance optimizations eliminating ambient animation recompositions
+            - **Direct Hand-Adjustable Editor Canvas**: Mode-aware touch manipulation directly on the preview stage — drag crop edges/corners with rule-of-thirds guides, drag/pinch/rotate custom masks, move/scale/rotate clips with magnetic center-snap, and drag/pinch/rotate text & captions directly on screen
+            - **Full Custom Controls Across Every Tool**: Added continuous custom sliders & reset actions across all panels — Filter Strength + inline custom color tuning, Speed (0.25x–4x), Audio Pitch (-12 to +12 st) & custom Beat Sync BPM (60–200), Mask size/feather/position/rotation, Animation duration & intensity, Stabilize strength (0–100%), Linked/Free Scale X & Y, and full Text/Caption layout & custom hue controls
+            - **Preview-to-Export Media3 Parity**: Exported MP4s now bake custom Crop, Transform (position, scale, flip, rotation), Stabilization zoom, Clip Animations, Filter Strength + temperature/tint color grading, custom Mask mattes, Blur effects, Speed, and Audio Pitch directly through Media3 Transformer
+            - **Settings-Only Software Updates**: Moved the Software Updates card exclusively into Settings (removed from Home and Bottom Navigation), promoted Templates to the bottom bar for balanced 2+1+2 navigation, and added a quiet update badge dot on the Settings icon
 
             ### Improvements
-            - Real `MediaMetadataRetriever` & `MediaExtractor` metadata inspection for exported videos
-            - Faster GPU-friendly shared-axis navigation transitions and memoized typography/color tokens
-            - Preserved all existing project autosave and DataStore settings keys
-            - `versionCode = 5`, `versionName = 1.4.0`
+            - Added guided one-time clean reinstall recovery inside Updates when upgrading across mismatched APK signing keys (Save APK to Downloads + Uninstall current build)
+            - Dynamic version reporting via `BuildConfig.VERSION_NAME` in export manifests
+            - `versionCode = 6`, `versionName = 1.5.0`
 
             ### Security Updates
+            - Strict signing-certificate comparison against the installed app before triggering Android Package Installer
             - Published `SHA256SUMS.txt` alongside APK builds for Step 5 SHA-256 verification
-            - Zero-permission scoped MediaStore & SAF exports on Android 10+ (API 29+)
 
             ---
 
@@ -144,7 +143,7 @@ jobs:
             2. Enable *Install from unknown sources* in Android Settings → Apps
             3. Open the APK file to install
 
-            > **Upgrading from v1.3.0 or earlier?** If Android reports *"package conflicts with an existing package"*, uninstall the older version once before installing v1.4.0. All future updates will install directly in-place.
+            > **Upgrading from an older build with a different signing key?** Use the built-in **Save APK to Downloads → Uninstall current app** guided flow inside Settings → Software Updates. Once installed, all future releases update in-place.
           generate_release_notes: false
           files: |
             artifacts/AURIScut-debug-apk/AURIScut-debug.apk

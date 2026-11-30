@@ -54,7 +54,7 @@ object Routes {
 private val TopLevelNavRoutes = setOf(
     Routes.HOME,
     Routes.PROJECTS,
-    Routes.UPDATES,
+    Routes.TEMPLATES,
     Routes.SETTINGS
 )
 

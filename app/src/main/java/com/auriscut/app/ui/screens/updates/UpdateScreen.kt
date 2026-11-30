@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.*
@@ -234,8 +235,24 @@ fun UpdateScreen(
                     .padding(horizontal = spacing.lg, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(if (colors.isLight) colors.surface else colors.glassFill)
+                        .border(1.dp, colors.border, RoundedCornerShape(15.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            onBack()
+                        }
+                        .testTag("updates_back_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back to Settings", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Updates", style = typography.displayMedium, color = colors.textPrimary)
+                    Text("Updates", style = typography.headlineMedium, color = colors.textPrimary)
                     Text(
                         text = BuildConfig.GITHUB_REPO_URL.removePrefix("https://"),
                         style = typography.mono.copy(fontSize = 11.sp),
@@ -275,8 +292,8 @@ fun UpdateScreen(
 
             // ── Scrollable Cards ──────────────────────────────────────────────
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = spacing.lg, top = 4.dp, end = spacing.lg, bottom = 116.dp),
+                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+                contentPadding = PaddingValues(start = spacing.lg, top = 4.dp, end = spacing.lg, bottom = 36.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item {
@@ -927,10 +944,10 @@ private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val notes = listOf(
-        "Production-ready Export Complete screen with playable preview, real MediaStore Save to Device, Quick Share, Rename, Media3 Compress & Convert, and Codec Details",
-        "Clean contextual Mobile Video Editor with video thumbnail strips, pinch-to-zoom preview, inline timeline controls, and focused Adjust/Crop/Animation/Stabilize/Mask/Overlay tools",
-        "New clean minimalist AURIScut logo mark and adaptive launcher icons",
-        "Zero-lag transitions and draw-phase ambient animation optimizations"
+        "Direct hand-adjustable preview canvas: drag crop edges, move/pinch/rotate custom masks, transform clips with magnetic center-snap, and drag/scale text overlays",
+        "Custom precision sliders across all tools: Filter Strength, Speed (0.25x–4x), Audio Pitch (-12..+12 st) & custom BPM, Mask parameters, Animation duration/intensity, and Free Scale X/Y",
+        "Preview-to-Export Media3 parity: custom Crop, Transform, Stabilization, Animations, Filter Strength, Color Grading, Mask mattes, Speed, and Audio Pitch baked into exported MP4s",
+        "Software Updates moved exclusively into Settings with a subtle update indicator badge and Templates promoted to the bottom bar"
     )
 
     AurisGlassCard(

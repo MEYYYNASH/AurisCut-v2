@@ -55,26 +55,19 @@ fun TemplatesScreen(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
         ) {
-            Row(
+            Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = spacing.lg, vertical = 10.dp)
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
-                }
-                Column {
-                    Text("Templates", style = typography.headlineMedium, color = colors.textPrimary)
-                    Text("Starter timelines with ratio & animated titles", style = typography.caption, color = colors.textSecondary)
-                }
+                Text("Templates", style = typography.displayMedium, color = colors.textPrimary)
+                Text("Starter timelines with ratio & animated titles", style = typography.caption, color = colors.textSecondary)
             }
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
-                contentPadding = PaddingValues(spacing.lg),
+                contentPadding = PaddingValues(start = spacing.lg, top = 6.dp, end = spacing.lg, bottom = 116.dp),
                 verticalArrangement = Arrangement.spacedBy(spacing.md),
                 horizontalArrangement = Arrangement.spacedBy(spacing.md)
             ) {

@@ -34,6 +34,8 @@ import com.auriscut.app.data.model.FrameRate
 import com.auriscut.app.data.model.Resolution
 import com.auriscut.app.data.repository.AppSettings
 import com.auriscut.app.data.repository.SettingsRepository
+import com.auriscut.app.engine.AppUpdateManager
+import com.auriscut.app.engine.VersionComparison
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
 import kotlinx.coroutines.delay
@@ -58,8 +60,31 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _cacheClearedBanner = MutableStateFlow(false)
     val cacheClearedBanner = _cacheClearedBanner.asStateFlow()
 
+    private val _latestReleaseTag = MutableStateFlow<String?>(null)
+    val latestReleaseTag = _latestReleaseTag.asStateFlow()
+
+    private val _hasUpdateAvailable = MutableStateFlow(false)
+    val hasUpdateAvailable = _hasUpdateAvailable.asStateFlow()
+
     init {
         refreshCacheSize()
+        checkUpdatesQuietly()
+    }
+
+    private fun checkUpdatesQuietly() {
+        viewModelScope.launch {
+            runCatching {
+                val installed = AppUpdateManager.getInstalledAppInfo(getApplication())
+                val releases = AppUpdateManager.fetchReleases()
+                val latest = releases.firstOrNull { !it.isPrerelease } ?: releases.firstOrNull()
+                if (latest != null) {
+                    _latestReleaseTag.value = latest.tagName
+                    _hasUpdateAvailable.value =
+                        AppUpdateManager.compareVersions(latest.versionName, installed.versionName) ==
+                            VersionComparison.UPDATE_AVAILABLE
+                }
+            }
+        }
     }
 
     fun refreshCacheSize() {
@@ -101,6 +126,8 @@ fun SettingsScreen(
     val settings by viewModel.settings.collectAsState()
     val cacheMb by viewModel.cacheMb.collectAsState()
     val cacheCleared by viewModel.cacheClearedBanner.collectAsState()
+    val latestReleaseTag by viewModel.latestReleaseTag.collectAsState()
+    val hasUpdateAvailable by viewModel.hasUpdateAvailable.collectAsState()
 
     Box(Modifier.fillMaxSize()) {
         AmbientGlowBackground()
@@ -290,10 +317,77 @@ fun SettingsScreen(
                     }
                 }
 
-                // ── 4. Storage & Updates ──────────────────────────────────────
-                PopInItem(key = "settings_storage", index = 3) {
+                // ── 4. Software Updates Card (Lives exclusively in Settings) ──
+                PopInItem(key = "settings_updates_card", index = 3) {
+                    AurisGlassCard(
+                        cornerRadius = 24.dp,
+                        borderColor = if (hasUpdateAvailable) colors.accent.copy(alpha = 0.55f) else colors.borderSubtle,
+                        contentPadding = PaddingValues(18.dp),
+                        onClick = {
+                            haptic(AurisHaptics.CLICK)
+                            onNavigateToUpdates()
+                        },
+                        modifier = Modifier.testTag("settings_updates_row")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (hasUpdateAvailable) colors.accentContainer else colors.tealContainer)
+                                    .border(
+                                        1.dp,
+                                        if (hasUpdateAvailable) colors.accent.copy(alpha = 0.45f) else colors.teal.copy(alpha = 0.35f),
+                                        RoundedCornerShape(14.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.SystemUpdate,
+                                    contentDescription = "Software Updates",
+                                    tint = if (hasUpdateAvailable) colors.accentLight else colors.teal,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(13.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Software Updates", style = typography.titleMedium, color = colors.textPrimary)
+                                    val badgeColor = if (hasUpdateAvailable) colors.accent else colors.success
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(badgeColor.copy(alpha = 0.16f))
+                                            .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (hasUpdateAvailable && latestReleaseTag != null) "$latestReleaseTag ready" else "Up to date",
+                                            style = typography.labelSmall,
+                                            color = badgeColor
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Installed v${BuildConfig.VERSION_NAME} · Tap to check releases & install",
+                                    style = typography.caption,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+
+                // ── 5. Storage ────────────────────────────────────────────────
+                PopInItem(key = "settings_storage", index = 4) {
                     AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(16.dp)) {
-                        // Clear cache row
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -332,38 +426,6 @@ fun SettingsScreen(
                             ) {
                                 Text("Clear", style = typography.labelMedium, color = colors.accentLight)
                             }
-                        }
-
-                        SettingsRowDivider()
-
-                        // Software Updates row
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    haptic(AurisHaptics.CLICK)
-                                    onNavigateToUpdates()
-                                }
-                                .padding(horizontal = 8.dp, vertical = 10.dp)
-                                .testTag("settings_updates_row"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(colors.tealContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.SystemUpdate, null, tint = colors.teal, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text("Software Updates", style = typography.titleSmall, color = colors.textPrimary)
-                                Text("Release ${BuildConfig.VERSION_NAME} · ${BuildConfig.GITHUB_REPO}", style = typography.caption, color = colors.textTertiary)
-                            }
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
                         }
                     }
                 }

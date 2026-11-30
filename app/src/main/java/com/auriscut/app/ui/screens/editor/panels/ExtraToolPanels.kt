@@ -145,6 +145,18 @@ internal fun CropPanel(
             .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Drag handles on preview or fine-tune", style = typography.caption, color = colors.teal)
+            PanelPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
+                haptic(AurisHaptics.TICK)
+                left = 0f; top = 0f; right = 0f; bottom = 0f
+                viewModel.updateClipCrop(selectedClip.id, 0f, 0f, 0f, 0f)
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val presets = listOf(
                 "Original" to listOf(0f, 0f, 0f, 0f),
@@ -162,16 +174,16 @@ internal fun CropPanel(
             }
         }
 
-        PanelSlider("Left", left, 0f..0.42f, "${(left * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Left", left, 0f..0.45f, "${(left * 100).roundToInt()}%", colors, typography) {
             left = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
-        PanelSlider("Right", right, 0f..0.42f, "${(right * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Right", right, 0f..0.45f, "${(right * 100).roundToInt()}%", colors, typography) {
             right = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
-        PanelSlider("Top", top, 0f..0.42f, "${(top * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Top", top, 0f..0.45f, "${(top * 100).roundToInt()}%", colors, typography) {
             top = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
-        PanelSlider("Bottom", bottom, 0f..0.42f, "${(bottom * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Bottom", bottom, 0f..0.45f, "${(bottom * 100).roundToInt()}%", colors, typography) {
             bottom = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
     }
@@ -191,6 +203,13 @@ internal fun AnimationPanel(
         return
     }
     val haptic = rememberAurisHaptics()
+    var durationMs by remember(selectedClip.id, selectedClip.clipAnimationDurationMs) {
+        mutableStateOf(selectedClip.clipAnimationDurationMs.toFloat().coerceIn(150f, 3000f))
+    }
+    var intensity by remember(selectedClip.id, selectedClip.clipAnimationIntensity) {
+        mutableStateOf(selectedClip.clipAnimationIntensity.coerceIn(0.1f, 2f))
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -198,7 +217,7 @@ internal fun AnimationPanel(
             .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Clip Entrance Animation (600ms)", style = typography.labelMedium, color = colors.textSecondary)
+        Text("Entrance Animation & Custom Timing", style = typography.labelMedium, color = colors.textSecondary)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(ClipAnimation.entries) { anim ->
                 val active = selectedClip.clipAnimation == anim
@@ -222,11 +241,30 @@ internal fun AnimationPanel(
                 }
             }
         }
-        Text(
-            "Plays smoothly at the start of the selected clip on the live preview stage.",
-            style = typography.caption,
-            color = colors.textTertiary
-        )
+        if (selectedClip.clipAnimation != ClipAnimation.NONE) {
+            PanelSlider(
+                label = "Duration",
+                value = durationMs,
+                range = 150f..3000f,
+                valueText = String.format("%.2fs", durationMs / 1000f),
+                colors = colors,
+                typography = typography
+            ) {
+                durationMs = it
+                viewModel.updateClipAnimationParams(selectedClip.id, it.toLong(), intensity)
+            }
+            PanelSlider(
+                label = "Intensity",
+                value = intensity,
+                range = 0.1f..2.0f,
+                valueText = "${(intensity * 100).roundToInt()}%",
+                colors = colors,
+                typography = typography
+            ) {
+                intensity = it
+                viewModel.updateClipAnimationParams(selectedClip.id, durationMs.toLong(), it)
+            }
+        }
     }
 }
 
@@ -243,29 +281,52 @@ internal fun StabilizePanel(
         PanelEmptyMessage("Select a video clip to configure stabilization", colors, typography)
         return
     }
+    var strength by remember(selectedClip.id, selectedClip.stabilizeStrength, selectedClip.stabilizeLevel) {
+        val initial = if (selectedClip.stabilizeStrength > 0f) selectedClip.stabilizeStrength else when (selectedClip.stabilizeLevel) {
+            StabilizeLevel.OFF -> 0f
+            StabilizeLevel.STANDARD -> 0.35f
+            StabilizeLevel.CINEMA -> 0.70f
+        }
+        mutableStateOf(initial)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = spacing.lg, vertical = spacing.md),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Electronic Stabilization Profile", style = typography.labelMedium, color = colors.textSecondary)
+        Text("Electronic Stabilization", style = typography.labelMedium, color = colors.textSecondary)
         SlidingSegmentedControl(
             items = StabilizeLevel.entries,
             selectedItem = selectedClip.stabilizeLevel,
             labelOf = { it.label },
-            onSelect = { viewModel.updateClipStabilize(selectedClip.id, it) },
+            onSelect = {
+                strength = when (it) {
+                    StabilizeLevel.OFF -> 0f
+                    StabilizeLevel.STANDARD -> 0.35f
+                    StabilizeLevel.CINEMA -> 0.70f
+                }
+                viewModel.updateClipStabilize(selectedClip.id, it)
+            },
             modifier = Modifier.fillMaxWidth()
         )
+        PanelSlider(
+            label = "Strength",
+            value = strength,
+            range = 0f..1f,
+            valueText = "${(strength * 100).roundToInt()}%",
+            colors = colors,
+            typography = typography
+        ) {
+            strength = it
+            viewModel.updateClipStabilizeStrength(selectedClip.id, it)
+        }
         Text(
-            text = when (selectedClip.stabilizeLevel) {
-                StabilizeLevel.OFF -> "Original uncropped framing with zero stabilization margin."
-                StabilizeLevel.STANDARD -> "8% smooth margin crop for handheld walk & pan shots."
-                StabilizeLevel.CINEMA -> "16% locked cinema crop margin for action & high-motion clips."
-            },
-            style = typography.bodySmall,
-            color = colors.textSecondary
+            text = "Custom crop margin: +${(strength * 25f).roundToInt()}% zoom compensation for handheld motion.",
+            style = typography.caption,
+            color = colors.textTertiary
         )
     }
 }
@@ -284,14 +345,37 @@ internal fun MaskPanel(
         return
     }
     val haptic = rememberAurisHaptics()
+    var cx by remember(selectedClip.id, selectedClip.maskCenterX) { mutableStateOf(selectedClip.maskCenterX) }
+    var cy by remember(selectedClip.id, selectedClip.maskCenterY) { mutableStateOf(selectedClip.maskCenterY) }
+    var scale by remember(selectedClip.id, selectedClip.maskScale) { mutableStateOf(selectedClip.maskScale) }
+    var feather by remember(selectedClip.id, selectedClip.maskFeather) { mutableStateOf(selectedClip.maskFeather) }
+    var rotation by remember(selectedClip.id, selectedClip.maskRotation) { mutableStateOf(selectedClip.maskRotation) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = spacing.lg, vertical = spacing.md),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Shape & Framing Mask", style = typography.labelMedium, color = colors.textSecondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (selectedClip.maskShape == MaskShape.NONE) "Shape & Framing Mask" else "Drag & pinch mask on preview",
+                style = typography.caption,
+                color = if (selectedClip.maskShape == MaskShape.NONE) colors.textSecondary else colors.teal
+            )
+            if (selectedClip.maskShape != MaskShape.NONE) {
+                PanelPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
+                    haptic(AurisHaptics.TICK)
+                    cx = 0.5f; cy = 0.5f; scale = 0.78f; feather = 0.25f; rotation = 0f
+                    viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
+                }
+            }
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(MaskShape.entries) { shape ->
                 val active = selectedClip.maskShape == shape
@@ -313,6 +397,23 @@ internal fun MaskPanel(
                         color = if (active) colors.accentLight else colors.textSecondary
                     )
                 }
+            }
+        }
+        if (selectedClip.maskShape != MaskShape.NONE) {
+            PanelSlider("Size", scale, 0.2f..1.5f, "${(scale * 100).roundToInt()}%", colors, typography) {
+                scale = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
+            }
+            PanelSlider("Feather", feather, 0f..1f, "${(feather * 100).roundToInt()}%", colors, typography) {
+                feather = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
+            }
+            PanelSlider("Pos X", cx, 0.05f..0.95f, "${((cx - 0.5f) * 200).roundToInt()}%", colors, typography) {
+                cx = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
+            }
+            PanelSlider("Pos Y", cy, 0.05f..0.95f, "${((cy - 0.5f) * 200).roundToInt()}%", colors, typography) {
+                cy = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
+            }
+            PanelSlider("Rotate", rotation, -180f..180f, "${rotation.roundToInt()}°", colors, typography) {
+                rotation = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
             }
         }
     }

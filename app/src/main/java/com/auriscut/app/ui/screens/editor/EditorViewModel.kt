@@ -755,6 +755,37 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         updateClipContinuous(clipId) { it.copy(transform = transform) }
     }
 
+    fun applyTransformDelta(
+        clipId: String,
+        deltaPosX: Float,
+        deltaPosY: Float,
+        zoomFactor: Float,
+        deltaRotDeg: Float
+    ) {
+        updateClipContinuous(clipId) { clip ->
+            val t = clip.transform
+            var nextX = (t.positionX + deltaPosX).coerceIn(-1.5f, 1.5f)
+            var nextY = (t.positionY + deltaPosY).coerceIn(-1.5f, 1.5f)
+            // Gentle magnetic snap to center when within 2.5%
+            if (abs(nextX) < 0.025f && abs(deltaPosX) < 0.02f) nextX = 0f
+            if (abs(nextY) < 0.025f && abs(deltaPosY) < 0.02f) nextY = 0f
+            val nextScaleX = (t.scaleX * zoomFactor).coerceIn(0.2f, 4.0f)
+            val nextScaleY = (t.scaleY * zoomFactor).coerceIn(0.2f, 4.0f)
+            var nextRot = (t.rotation + deltaRotDeg) % 360f
+            if (nextRot > 180f) nextRot -= 360f
+            if (nextRot < -180f) nextRot += 360f
+            clip.copy(
+                transform = t.copy(
+                    positionX = nextX,
+                    positionY = nextY,
+                    scaleX = nextScaleX,
+                    scaleY = nextScaleY,
+                    rotation = nextRot
+                )
+            )
+        }
+    }
+
     fun rotateClip90(clipId: String) {
         updateClipInProject(clipId, recordUndo = true) { clip ->
             val next = (clip.transform.rotation + 90f) % 360f
@@ -785,14 +816,61 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showBanner("Mask: ${maskShape.label}")
     }
 
+    fun updateClipMaskParams(
+        clipId: String,
+        centerX: Float,
+        centerY: Float,
+        scale: Float,
+        feather: Float,
+        rotation: Float
+    ) {
+        updateClipContinuous(clipId) { clip ->
+            clip.copy(
+                maskCenterX = centerX.coerceIn(0.05f, 0.95f),
+                maskCenterY = centerY.coerceIn(0.05f, 0.95f),
+                maskScale = scale.coerceIn(0.2f, 1.5f),
+                maskFeather = feather.coerceIn(0f, 1f),
+                maskRotation = rotation.coerceIn(-180f, 180f)
+            )
+        }
+    }
+
     fun updateClipStabilize(clipId: String, level: StabilizeLevel) {
-        updateClipInProject(clipId, recordUndo = true) { it.copy(stabilizeLevel = level) }
+        val defaultStrength = when (level) {
+            StabilizeLevel.OFF -> 0f
+            StabilizeLevel.STANDARD -> 0.35f
+            StabilizeLevel.CINEMA -> 0.70f
+        }
+        updateClipInProject(clipId, recordUndo = true) {
+            it.copy(stabilizeLevel = level, stabilizeStrength = defaultStrength)
+        }
         showBanner("Stabilize: ${level.label}")
+    }
+
+    fun updateClipStabilizeStrength(clipId: String, strength: Float) {
+        val clamped = strength.coerceIn(0f, 1f)
+        val level = when {
+            clamped <= 0.02f -> StabilizeLevel.OFF
+            clamped <= 0.55f -> StabilizeLevel.STANDARD
+            else -> StabilizeLevel.CINEMA
+        }
+        updateClipContinuous(clipId) {
+            it.copy(stabilizeLevel = level, stabilizeStrength = clamped)
+        }
     }
 
     fun updateClipAnimation(clipId: String, animation: ClipAnimation) {
         updateClipInProject(clipId, recordUndo = true) { it.copy(clipAnimation = animation) }
         showBanner("Animation: ${animation.label}")
+    }
+
+    fun updateClipAnimationParams(clipId: String, durationMs: Long, intensity: Float) {
+        updateClipContinuous(clipId) {
+            it.copy(
+                clipAnimationDurationMs = durationMs.coerceIn(150L, 3000L),
+                clipAnimationIntensity = intensity.coerceIn(0.1f, 2.0f)
+            )
+        }
     }
 
     fun updateClipCrop(clipId: String, left: Float, top: Float, right: Float, bottom: Float) {
@@ -827,28 +905,40 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateClipPitch(clipId: String, semitones: Float) {
+        updateClipContinuous(clipId) { it.copy(pitchSemitones = semitones.coerceIn(-12f, 12f)) }
+    }
+
     // ── Color Grading ──────────────────────────────────────────────────────────
     fun updateColorGrade(clipId: String, colorGrade: ColorGrade) {
         updateClipContinuous(clipId) { it.copy(colorGrade = colorGrade, colorPreset = ColorPreset.NONE) }
     }
 
+    fun updateFilterIntensity(clipId: String, intensity: Float) {
+        updateClipContinuous(clipId) { it.copy(filterIntensity = intensity.coerceIn(0f, 1f)) }
+    }
+
     fun applyColorPreset(clipId: String, preset: ColorPreset) {
         updateClipInProject(clipId, recordUndo = true) {
-            it.copy(colorGrade = preset.grade, colorPreset = preset)
+            it.copy(
+                colorGrade = preset.grade,
+                colorPreset = preset,
+                filterIntensity = if (preset == ColorPreset.NONE) 1f else it.filterIntensity.coerceAtLeast(0.15f)
+            )
         }
         showBanner("Filter: ${preset.label}")
     }
 
     fun resetColorGrade(clipId: String) {
         updateClipInProject(clipId, recordUndo = true) {
-            it.copy(colorGrade = ColorGrade(), colorPreset = ColorPreset.NONE)
+            it.copy(colorGrade = ColorGrade(), colorPreset = ColorPreset.NONE, filterIntensity = 1f)
         }
         showBanner("Color reset")
     }
 
     fun autoColorClip(clipId: String) {
         val autoGrade = ColorGrade(contrast = 0.16f, saturation = 0.14f, highlights = 0.08f, shadows = 0.12f, sharpen = 0.2f)
-        updateClipInProject(clipId, recordUndo = true) { it.copy(colorGrade = autoGrade, colorPreset = ColorPreset.CRISP) }
+        updateClipInProject(clipId, recordUndo = true) { it.copy(colorGrade = autoGrade, colorPreset = ColorPreset.CRISP, filterIntensity = 1f) }
         showBanner("Auto color applied")
     }
 

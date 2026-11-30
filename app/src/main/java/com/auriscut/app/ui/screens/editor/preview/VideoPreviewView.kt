@@ -11,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
@@ -54,6 +57,7 @@ import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.pow
 
 @Composable
 fun VideoPreviewView(
@@ -64,6 +68,8 @@ fun VideoPreviewView(
     showSafeZones: Boolean,
     isFullscreen: Boolean,
     isComparing: Boolean,
+    activeToolPanel: ToolPanel = ToolPanel.NONE,
+    selectedClip: Clip? = null,
     onPlayPause: () -> Unit,
     onPlaybackTick: (Long) -> Unit,
     onPlaybackEnded: () -> Unit,
@@ -75,6 +81,10 @@ fun VideoPreviewView(
     onCompareStart: () -> Unit,
     onCompareEnd: () -> Unit,
     onImportTap: (() -> Unit)? = null,
+    onTransformGesture: ((clipId: String, deltaPosX: Float, deltaPosY: Float, zoomFactor: Float, deltaRotDeg: Float) -> Unit)? = null,
+    onCropGesture: ((clipId: String, left: Float, top: Float, right: Float, bottom: Float) -> Unit)? = null,
+    onMaskGesture: ((clipId: String, centerX: Float, centerY: Float, scale: Float, feather: Float, rotation: Float) -> Unit)? = null,
+    onSelectTextClip: ((clipId: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val colors = AURIScutTheme.colors
@@ -133,12 +143,13 @@ fun VideoPreviewView(
         }
     }
 
-    LaunchedEffect(isMuted, activeVideoClip?.volume, activeVideoClip?.isMuted, activeVideoClip?.speed) {
+    LaunchedEffect(isMuted, activeVideoClip?.volume, activeVideoClip?.isMuted, activeVideoClip?.speed, activeVideoClip?.pitchSemitones) {
         val clip = activeVideoClip
         val effectiveVol = if (isMuted || clip == null || clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
         exoPlayer.volume = effectiveVol
         if (clip != null) {
-            exoPlayer.setPlaybackSpeed(clip.speed.coerceIn(0.25f, 4f))
+            val pitchFactor = 2.0.pow((clip.pitchSemitones / 12f).toDouble()).toFloat().coerceIn(0.5f, 2f)
+            exoPlayer.playbackParameters = PlaybackParameters(clip.speed.coerceIn(0.25f, 4f), pitchFactor)
         }
     }
 
@@ -214,11 +225,19 @@ fun VideoPreviewView(
                     )
             )
 
-            // Aspect-ratio matched preview card with pinch-to-zoom
+            // Aspect-ratio matched preview card with mode-aware hand gestures
             val stageShape = RoundedCornerShape(18.dp)
+            var stageSize by remember { mutableStateOf(IntSize(1, 1)) }
+            val latestSelectedClip by rememberUpdatedState(selectedClip)
+            val latestActiveVideoClip by rememberUpdatedState(activeVideoClip)
+            val latestToolPanel by rememberUpdatedState(activeToolPanel)
+            val latestTransformGesture by rememberUpdatedState(onTransformGesture)
+            val latestMaskGesture by rememberUpdatedState(onMaskGesture)
+
             Box(
                 modifier = Modifier
                     .aspectRatio(ratioFloat, matchHeightConstraintsFirst = true)
+                    .onSizeChanged { stageSize = it }
                     .clip(stageShape)
                     .background(Color(0xFF07060C))
                     .border(
@@ -233,16 +252,56 @@ fun VideoPreviewView(
                         shape = stageShape
                     )
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoomChange, _ ->
-                            val nextZoom = (previewZoom * zoomChange).coerceIn(1f, 3f)
-                            previewZoom = nextZoom
-                            previewPan = if (nextZoom <= 1.02f) {
-                                Offset.Zero
-                            } else {
-                                Offset(
-                                    (previewPan.x + pan.x).coerceIn(-220f, 220f),
-                                    (previewPan.y + pan.y).coerceIn(-220f, 220f)
-                                )
+                        detectTransformGestures { _, pan, zoomChange, rotationChange ->
+                            val panel = latestToolPanel
+                            val targetClip = latestSelectedClip ?: latestActiveVideoClip
+                            val w = stageSize.width.coerceAtLeast(1).toFloat()
+                            val h = stageSize.height.coerceAtLeast(1).toFloat()
+
+                            when {
+                                // In Crop mode, dedicated handle overlay handles single-finger edge drags
+                                panel == ToolPanel.CROP -> Unit
+
+                                // In Mask mode, drag moves mask center, pinch scales mask, twist rotates mask
+                                panel == ToolPanel.MASK && targetClip != null && targetClip.maskShape != MaskShape.NONE -> {
+                                    val nextCx = (targetClip.maskCenterX + pan.x / w).coerceIn(0.05f, 0.95f)
+                                    val nextCy = (targetClip.maskCenterY + pan.y / h).coerceIn(0.05f, 0.95f)
+                                    val nextScale = (targetClip.maskScale * zoomChange).coerceIn(0.2f, 1.5f)
+                                    val nextRot = (targetClip.maskRotation + rotationChange).coerceIn(-180f, 180f)
+                                    latestMaskGesture?.invoke(
+                                        targetClip.id,
+                                        nextCx,
+                                        nextCy,
+                                        nextScale,
+                                        targetClip.maskFeather,
+                                        nextRot
+                                    )
+                                }
+
+                                // In Transform / Overlay / Keyframes mode, gestures directly manipulate the clip
+                                (panel == ToolPanel.TRANSFORM || panel == ToolPanel.OVERLAY || panel == ToolPanel.KEYFRAMES) && targetClip != null -> {
+                                    latestTransformGesture?.invoke(
+                                        targetClip.id,
+                                        pan.x / 180f,
+                                        pan.y / 180f,
+                                        zoomChange,
+                                        rotationChange
+                                    )
+                                }
+
+                                // Default mode: viewport pinch-to-zoom without accidentally moving clips
+                                else -> {
+                                    val nextZoom = (previewZoom * zoomChange).coerceIn(1f, 3f)
+                                    previewZoom = nextZoom
+                                    previewPan = if (nextZoom <= 1.02f) {
+                                        Offset.Zero
+                                    } else {
+                                        Offset(
+                                            (previewPan.x + pan.x).coerceIn(-220f, 220f),
+                                            (previewPan.y + pan.y).coerceIn(-220f, 220f)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -251,23 +310,34 @@ fun VideoPreviewView(
             ) {
                 if (activeVideoClip != null) {
                     val clipLocalMs = (playheadMs - activeVideoClip.startTimeMs).coerceAtLeast(0L)
-                    val animProgress = (clipLocalMs.toFloat() / 600f).coerceIn(0f, 1f)
+                    val animDurMs = activeVideoClip.clipAnimationDurationMs.coerceIn(150L, 3000L).toFloat()
+                    val animProgress = (clipLocalMs.toFloat() / animDurMs).coerceIn(0f, 1f)
                     val animEase = 1f - (1f - animProgress) * (1f - animProgress)
+                    val animAmp = activeVideoClip.clipAnimationIntensity.coerceIn(0.1f, 2.0f)
 
-                    val cropScale = remember(activeVideoClip.transform) {
-                        val tr = activeVideoClip.transform
-                        val visibleW = (1f - tr.cropLeft - tr.cropRight).coerceAtLeast(0.15f)
-                        val visibleH = (1f - tr.cropTop - tr.cropBottom).coerceAtLeast(0.15f)
-                        maxOf(1f / visibleW, 1f / visibleH).coerceAtMost(3f)
+                    val cropScale = remember(activeVideoClip.transform, activeToolPanel) {
+                        if (activeToolPanel == ToolPanel.CROP) {
+                            1f
+                        } else {
+                            val tr = activeVideoClip.transform
+                            val visibleW = (1f - tr.cropLeft - tr.cropRight).coerceAtLeast(0.15f)
+                            val visibleH = (1f - tr.cropTop - tr.cropBottom).coerceAtLeast(0.15f)
+                            maxOf(1f / visibleW, 1f / visibleH).coerceAtMost(3f)
+                        }
                     }
-                    val cropOffsetX = (activeVideoClip.transform.cropRight - activeVideoClip.transform.cropLeft) * 140f
-                    val cropOffsetY = (activeVideoClip.transform.cropBottom - activeVideoClip.transform.cropTop) * 140f
-                    val stabFactor = if (isComparing) 1f else activeVideoClip.stabilizeLevel.cropFactor
+                    val cropOffsetX = if (activeToolPanel == ToolPanel.CROP) 0f else (activeVideoClip.transform.cropRight - activeVideoClip.transform.cropLeft) * 140f
+                    val cropOffsetY = if (activeToolPanel == ToolPanel.CROP) 0f else (activeVideoClip.transform.cropBottom - activeVideoClip.transform.cropTop) * 140f
+                    val stabFactor = if (isComparing) {
+                        1f
+                    } else if (activeVideoClip.stabilizeStrength > 0.01f) {
+                        1f + activeVideoClip.stabilizeStrength * 0.25f
+                    } else {
+                        activeVideoClip.stabilizeLevel.cropFactor
+                    }
 
                     val maskClipShape = when {
                         isComparing -> RectangleShape
-                        activeVideoClip.maskShape == MaskShape.CIRCLE -> CircleShape
-                        activeVideoClip.maskShape == MaskShape.ROUNDED -> RoundedCornerShape(36.dp)
+                        activeVideoClip.maskShape == MaskShape.ROUNDED -> RoundedCornerShape((12f + activeVideoClip.maskFeather * 64f).dp)
                         else -> RectangleShape
                     }
 
@@ -292,18 +362,20 @@ fun VideoPreviewView(
 
                                 when (activeVideoClip.clipAnimation) {
                                     ClipAnimation.NONE -> Unit
-                                    ClipAnimation.FADE_IN -> a *= animEase
+                                    ClipAnimation.FADE_IN -> a *= (1f - (1f - animEase) * animAmp.coerceAtMost(1f))
                                     ClipAnimation.ZOOM_IN -> {
-                                        val z = 0.72f + 0.28f * animEase
-                                        sX *= z; sY *= z
+                                        val delta = 0.28f * animAmp
+                                        val z = (1f - delta) + delta * animEase
+                                        sX *= z.coerceAtLeast(0.15f); sY *= z.coerceAtLeast(0.15f)
                                     }
                                     ClipAnimation.ZOOM_OUT -> {
-                                        val z = 1.28f - 0.28f * animEase
+                                        val delta = 0.28f * animAmp
+                                        val z = (1f + delta) - delta * animEase
                                         sX *= z; sY *= z
                                     }
-                                    ClipAnimation.SLIDE_UP -> tY += (1f - animEase) * 140f
-                                    ClipAnimation.SLIDE_LEFT -> tX += (1f - animEase) * 140f
-                                    ClipAnimation.SWING -> rot += kotlin.math.sin(animEase * Math.PI).toFloat() * 6f
+                                    ClipAnimation.SLIDE_UP -> tY += (1f - animEase) * 140f * animAmp
+                                    ClipAnimation.SLIDE_LEFT -> tX += (1f - animEase) * 140f * animAmp
+                                    ClipAnimation.SWING -> rot += kotlin.math.sin(animEase * Math.PI).toFloat() * 8f * animAmp
                                 }
                             }
                             translationX = tX
@@ -315,9 +387,9 @@ fun VideoPreviewView(
                         }
 
                     if (activeVideoClip.type == ClipType.IMAGE) {
-                        val colorFilter = remember(activeVideoClip.colorGrade, activeVideoClip.colorPreset, isComparing) {
+                        val colorFilter = remember(activeVideoClip.colorGrade, activeVideoClip.colorPreset, activeVideoClip.filterIntensity, isComparing) {
                             if (!isComparing && (!activeVideoClip.colorGrade.isDefault() || activeVideoClip.colorPreset != ColorPreset.NONE)) {
-                                buildLiveColorFilter(activeVideoClip.colorGrade, activeVideoClip.colorPreset)
+                                buildLiveColorFilter(activeVideoClip.colorGrade, activeVideoClip.colorPreset, activeVideoClip.filterIntensity)
                             } else null
                         }
 
@@ -350,37 +422,22 @@ fun VideoPreviewView(
                         )
                     }
 
-                    // Live Mask Overlays (Cinema 2.39 letterbox, Split H, Vignette)
-                    if (!isComparing) {
-                        when (activeVideoClip.maskShape) {
-                            MaskShape.CINEMA_BAR -> {
-                                Canvas(Modifier.fillMaxSize()) {
-                                    val barH = size.height * 0.14f
-                                    drawRect(Color.Black, topLeft = Offset.Zero, size = Size(size.width, barH))
-                                    drawRect(Color.Black, topLeft = Offset(0f, size.height - barH), size = Size(size.width, barH))
-                                }
-                            }
-                            MaskShape.SPLIT_H -> {
-                                Canvas(Modifier.fillMaxSize()) {
-                                    drawRect(Color.Black, topLeft = Offset(0f, size.height * 0.5f), size = Size(size.width, size.height * 0.5f))
-                                }
-                            }
-                            MaskShape.HEART_VIGNETTE -> {
-                                Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
-                                    )
-                                )
-                            }
-                            else -> Unit
-                        }
+                    // Live Custom Mask Overlays (responds to manual X/Y, Scale, Feather & Rotation!)
+                    if (!isComparing && activeVideoClip.maskShape != MaskShape.NONE) {
+                        LiveCustomMaskOverlay(
+                            clip = activeVideoClip,
+                            showGuide = activeToolPanel == ToolPanel.MASK,
+                            accentColor = colors.teal,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
 
-                    // Live Filter Look & Color Grade Overlay (renders visibly live on video & image clips)
+                    // Live Filter Look & Color Grade Overlay (scaled by custom filterIntensity!)
                     if (!isComparing && (!activeVideoClip.colorGrade.isDefault() || activeVideoClip.colorPreset != ColorPreset.NONE)) {
                         LiveFilterLookOverlay(
                             preset = activeVideoClip.colorPreset,
                             grade = activeVideoClip.colorGrade,
+                            intensity = activeVideoClip.filterIntensity,
                             isImageClip = activeVideoClip.type == ClipType.IMAGE,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -484,6 +541,7 @@ fun VideoPreviewView(
                         }
                     }
 
+                    val isThisTextSelected = selectedClip?.id == textClip.id
                     Box(
                         modifier = Modifier
                             .align(if (isCaption) Alignment.BottomCenter else Alignment.Center)
@@ -496,11 +554,27 @@ fun VideoPreviewView(
                                 rotationZ = evalText.rotation
                                 alpha = evalText.opacity
                             }
+                            .pointerInput(textClip.id) {
+                                detectTransformGestures { _, pan, zoom, rotation ->
+                                    onSelectTextClip?.invoke(textClip.id)
+                                    onTransformGesture?.invoke(
+                                        textClip.id,
+                                        pan.x / 150f,
+                                        pan.y / 150f,
+                                        zoom,
+                                        rotation
+                                    )
+                                }
+                            }
                             .clip(RoundedCornerShape(10.dp))
                             .background(Color(td.backgroundColor))
                             .border(
-                                width = if (td.wordHighlightEnabled) 1.dp else 0.dp,
-                                color = if (td.wordHighlightEnabled) colors.accent.copy(alpha = 0.45f) else Color.Transparent,
+                                width = if (isThisTextSelected) 1.5.dp else if (td.wordHighlightEnabled) 1.dp else 0.dp,
+                                color = when {
+                                    isThisTextSelected -> colors.teal
+                                    td.wordHighlightEnabled -> colors.accent.copy(alpha = 0.45f)
+                                    else -> Color.Transparent
+                                },
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -509,6 +583,7 @@ fun VideoPreviewView(
                             text = styledText,
                             color = Color(td.color),
                             fontSize = (td.fontSize * 0.62f).sp,
+                            letterSpacing = td.letterSpacing.sp,
                             lineHeight = (td.fontSize * 0.85f).sp,
                             fontWeight = if (td.fontWeight >= 700) FontWeight.Bold else FontWeight.Medium,
                             textAlign = when (td.alignment) {
@@ -517,6 +592,45 @@ fun VideoPreviewView(
                                 TextAlignment.RIGHT -> TextAlign.End
                             }
                         )
+                    }
+                }
+
+                // Interactive On-Canvas Crop Box Overlay (drag corners/edges directly by hand!)
+                if (activeToolPanel == ToolPanel.CROP && activeVideoClip != null && onCropGesture != null) {
+                    InteractiveCropOverlay(
+                        clip = activeVideoClip,
+                        accentColor = colors.teal,
+                        onCropChange = { l, t, r, b -> onCropGesture(activeVideoClip.id, l, t, r, b) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                // Subtle center-snap crosshairs when directly transforming a clip on canvas
+                if ((activeToolPanel == ToolPanel.TRANSFORM || activeToolPanel == ToolPanel.OVERLAY) && selectedClip != null) {
+                    val isCenteredX = abs(selectedClip.transform.positionX) < 0.015f
+                    val isCenteredY = abs(selectedClip.transform.positionY) < 0.015f
+                    if (isCenteredX || isCenteredY) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                            if (isCenteredX) {
+                                drawLine(
+                                    color = colors.teal.copy(alpha = 0.7f),
+                                    start = Offset(size.width / 2f, 0f),
+                                    end = Offset(size.width / 2f, size.height),
+                                    strokeWidth = 1.5f,
+                                    pathEffect = dash
+                                )
+                            }
+                            if (isCenteredY) {
+                                drawLine(
+                                    color = colors.teal.copy(alpha = 0.7f),
+                                    start = Offset(0f, size.height / 2f),
+                                    end = Offset(size.width, size.height / 2f),
+                                    strokeWidth = 1.5f,
+                                    pathEffect = dash
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -539,7 +653,14 @@ fun VideoPreviewView(
                     }
                 }
 
-                // Active Look / Compare Pill in Top-Left
+                // Active Mode / Look / Compare Pill in Top-Left
+                val activeGestureHint = when (activeToolPanel) {
+                    ToolPanel.CROP -> "DRAG CROP HANDLES"
+                    ToolPanel.MASK -> "DRAG · PINCH MASK"
+                    ToolPanel.TRANSFORM, ToolPanel.OVERLAY -> "DRAG · PINCH · ROTATE"
+                    ToolPanel.TEXT, ToolPanel.CAPTIONS -> "DRAG TEXT ON STAGE"
+                    else -> null
+                }
                 if (isComparing) {
                     Text(
                         text = "ORIGINAL",
@@ -553,9 +674,21 @@ fun VideoPreviewView(
                             .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                             .padding(horizontal = 7.dp, vertical = 3.dp)
                     )
+                } else if (activeGestureHint != null && activeVideoClip != null) {
+                    Text(
+                        text = activeGestureHint,
+                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.teal.copy(alpha = 0.82f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
                 } else if (activeVideoClip != null && activeVideoClip.colorPreset != ColorPreset.NONE) {
                     Text(
-                        text = activeVideoClip.colorPreset.label.uppercase(),
+                        text = "${activeVideoClip.colorPreset.label.uppercase()} ${(activeVideoClip.filterIntensity * 100).toInt()}%",
                         style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                         color = Color.White,
                         modifier = Modifier
@@ -767,100 +900,311 @@ fun VideoPreviewView(
 }
 
 @Composable
+private fun InteractiveCropOverlay(
+    clip: Clip,
+    accentColor: Color,
+    onCropChange: (left: Float, top: Float, right: Float, bottom: Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val latestClip by rememberUpdatedState(clip)
+    val latestCallback by rememberUpdatedState(onCropChange)
+    var activeEdge by remember { mutableStateOf<String?>(null) }
+
+    Canvas(
+        modifier = modifier.pointerInput(clip.id) {
+            detectDragGestures(
+                onDragStart = { start ->
+                    val w = size.width.coerceAtLeast(1).toFloat()
+                    val h = size.height.coerceAtLeast(1).toFloat()
+                    val tr = latestClip.transform
+                    val lPx = tr.cropLeft * w
+                    val rPx = (1f - tr.cropRight) * w
+                    val tPx = tr.cropTop * h
+                    val bPx = (1f - tr.cropBottom) * h
+                    val nearL = abs(start.x - lPx) < 60f
+                    val nearR = abs(start.x - rPx) < 60f
+                    val nearT = abs(start.y - tPx) < 60f
+                    val nearB = abs(start.y - bPx) < 60f
+                    activeEdge = when {
+                        nearL && nearT -> "TL"
+                        nearR && nearT -> "TR"
+                        nearL && nearB -> "BL"
+                        nearR && nearB -> "BR"
+                        nearL -> "L"
+                        nearR -> "R"
+                        nearT -> "T"
+                        nearB -> "B"
+                        else -> "MOVE"
+                    }
+                },
+                onDragEnd = { activeEdge = null },
+                onDragCancel = { activeEdge = null },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    val w = size.width.coerceAtLeast(1).toFloat()
+                    val h = size.height.coerceAtLeast(1).toFloat()
+                    val dx = dragAmount.x / w
+                    val dy = dragAmount.y / h
+                    val tr = latestClip.transform
+                    var l = tr.cropLeft
+                    var r = tr.cropRight
+                    var t = tr.cropTop
+                    var b = tr.cropBottom
+
+                    when (activeEdge) {
+                        "L" -> l = (l + dx).coerceIn(0f, (0.85f - r).coerceAtMost(0.45f))
+                        "R" -> r = (r - dx).coerceIn(0f, (0.85f - l).coerceAtMost(0.45f))
+                        "T" -> t = (t + dy).coerceIn(0f, (0.85f - b).coerceAtMost(0.45f))
+                        "B" -> b = (b - dy).coerceIn(0f, (0.85f - t).coerceAtMost(0.45f))
+                        "TL" -> {
+                            l = (l + dx).coerceIn(0f, (0.85f - r).coerceAtMost(0.45f))
+                            t = (t + dy).coerceIn(0f, (0.85f - b).coerceAtMost(0.45f))
+                        }
+                        "TR" -> {
+                            r = (r - dx).coerceIn(0f, (0.85f - l).coerceAtMost(0.45f))
+                            t = (t + dy).coerceIn(0f, (0.85f - b).coerceAtMost(0.45f))
+                        }
+                        "BL" -> {
+                            l = (l + dx).coerceIn(0f, (0.85f - r).coerceAtMost(0.45f))
+                            b = (b - dy).coerceIn(0f, (0.85f - t).coerceAtMost(0.45f))
+                        }
+                        "BR" -> {
+                            r = (r - dx).coerceIn(0f, (0.85f - l).coerceAtMost(0.45f))
+                            b = (b - dy).coerceIn(0f, (0.85f - t).coerceAtMost(0.45f))
+                        }
+                        "MOVE" -> {
+                            val clampedDx = dx.coerceIn(-l, r)
+                            val clampedDy = dy.coerceIn(-t, b)
+                            l = (l + clampedDx).coerceIn(0f, 0.45f)
+                            r = (r - clampedDx).coerceIn(0f, 0.45f)
+                            t = (t + clampedDy).coerceIn(0f, 0.45f)
+                            b = (b - clampedDy).coerceIn(0f, 0.45f)
+                        }
+                    }
+                    latestCallback(l, t, r, b)
+                }
+            )
+        }
+    ) {
+        val tr = clip.transform
+        val left = tr.cropLeft * size.width
+        val right = (1f - tr.cropRight) * size.width
+        val top = tr.cropTop * size.height
+        val bottom = (1f - tr.cropBottom) * size.height
+        val cropW = (right - left).coerceAtLeast(10f)
+        val cropH = (bottom - top).coerceAtLeast(10f)
+        val scrim = Color.Black.copy(alpha = 0.58f)
+
+        // Dimmed outside regions
+        drawRect(scrim, Offset.Zero, Size(size.width, top))
+        drawRect(scrim, Offset(0f, bottom), Size(size.width, size.height - bottom))
+        drawRect(scrim, Offset(0f, top), Size(left, cropH))
+        drawRect(scrim, Offset(right, top), Size(size.width - right, cropH))
+
+        // Rule of thirds grid
+        val gridColor = Color.White.copy(alpha = 0.35f)
+        for (i in 1..2) {
+            val gx = left + cropW * (i / 3f)
+            val gy = top + cropH * (i / 3f)
+            drawLine(gridColor, Offset(gx, top), Offset(gx, bottom), strokeWidth = 1f)
+            drawLine(gridColor, Offset(left, gy), Offset(right, gy), strokeWidth = 1f)
+        }
+
+        // Crop frame border
+        drawRect(
+            color = accentColor,
+            topLeft = Offset(left, top),
+            size = Size(cropW, cropH),
+            style = Stroke(width = 2.dp.toPx())
+        )
+
+        // Tactile L-corner handles
+        val len = 18.dp.toPx()
+        val stroke = 3.5.dp.toPx()
+        // TL
+        drawLine(Color.White, Offset(left, top), Offset(left + len, top), strokeWidth = stroke)
+        drawLine(Color.White, Offset(left, top), Offset(left, top + len), strokeWidth = stroke)
+        // TR
+        drawLine(Color.White, Offset(right, top), Offset(right - len, top), strokeWidth = stroke)
+        drawLine(Color.White, Offset(right, top), Offset(right, top + len), strokeWidth = stroke)
+        // BL
+        drawLine(Color.White, Offset(left, bottom), Offset(left + len, bottom), strokeWidth = stroke)
+        drawLine(Color.White, Offset(left, bottom), Offset(left, bottom - len), strokeWidth = stroke)
+        // BR
+        drawLine(Color.White, Offset(right, bottom), Offset(right - len, bottom), strokeWidth = stroke)
+        drawLine(Color.White, Offset(right, bottom), Offset(right, bottom - len), strokeWidth = stroke)
+    }
+}
+
+@Composable
+private fun LiveCustomMaskOverlay(
+    clip: Clip,
+    showGuide: Boolean,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val cx = clip.maskCenterX.coerceIn(0.05f, 0.95f)
+    val cy = clip.maskCenterY.coerceIn(0.05f, 0.95f)
+    val sc = clip.maskScale.coerceIn(0.2f, 1.5f)
+    val feath = clip.maskFeather.coerceIn(0f, 1f)
+    val rot = clip.maskRotation
+
+    Canvas(modifier = modifier.graphicsLayer { rotationZ = rot }) {
+        val center = Offset(size.width * cx, size.height * cy)
+        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+
+        when (clip.maskShape) {
+            MaskShape.CIRCLE -> {
+                val radius = (size.minDimension * 0.45f * sc).coerceAtLeast(16f)
+                val outerRadius = radius + (size.minDimension * 0.25f * feath)
+                val maskBrush = Brush.radialGradient(
+                    0.0f to Color.Transparent,
+                    (radius / outerRadius.coerceAtLeast(radius + 1f)).coerceIn(0.05f, 0.98f) to Color.Transparent,
+                    1.0f to Color.Black.copy(alpha = 0.92f),
+                    center = center,
+                    radius = outerRadius.coerceAtLeast(radius + 1f)
+                )
+                drawRect(brush = maskBrush)
+                if (showGuide) {
+                    drawCircle(accentColor, radius = radius, center = center, style = Stroke(2.dp.toPx(), pathEffect = dash))
+                    drawCircle(accentColor, radius = 5.dp.toPx(), center = center)
+                }
+            }
+            MaskShape.CINEMA_BAR -> {
+                val openHeight = (size.height * 0.72f * sc).coerceIn(size.height * 0.2f, size.height * 0.96f)
+                val topH = (center.y - openHeight / 2f).coerceIn(0f, size.height)
+                val botY = (center.y + openHeight / 2f).coerceIn(0f, size.height)
+                drawRect(Color.Black, topLeft = Offset.Zero, size = Size(size.width, topH))
+                drawRect(Color.Black, topLeft = Offset(0f, botY), size = Size(size.width, (size.height - botY).coerceAtLeast(0f)))
+                if (showGuide) {
+                    drawLine(accentColor, Offset(0f, topH), Offset(size.width, topH), strokeWidth = 2.dp.toPx(), pathEffect = dash)
+                    drawLine(accentColor, Offset(0f, botY), Offset(size.width, botY), strokeWidth = 2.dp.toPx(), pathEffect = dash)
+                }
+            }
+            MaskShape.SPLIT_H -> {
+                val splitY = center.y.coerceIn(0f, size.height)
+                val featherPx = size.height * 0.25f * feath
+                if (featherPx > 2f) {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black),
+                            startY = (splitY - featherPx).coerceAtLeast(0f),
+                            endY = (splitY + featherPx).coerceAtMost(size.height)
+                        ),
+                        topLeft = Offset(0f, (splitY - featherPx).coerceAtLeast(0f)),
+                        size = Size(size.width, size.height)
+                    )
+                } else {
+                    drawRect(Color.Black, topLeft = Offset(0f, splitY), size = Size(size.width, (size.height - splitY).coerceAtLeast(0f)))
+                }
+                if (showGuide) {
+                    drawLine(accentColor, Offset(0f, splitY), Offset(size.width, splitY), strokeWidth = 2.dp.toPx(), pathEffect = dash)
+                    drawCircle(accentColor, radius = 5.dp.toPx(), center = Offset(size.width / 2f, splitY))
+                }
+            }
+            MaskShape.HEART_VIGNETTE -> {
+                val r = (size.maxDimension * 0.65f * sc).coerceAtLeast(40f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0f to Color.Transparent,
+                        (0.35f * (1f - feath * 0.5f)).coerceIn(0.1f, 0.7f) to Color.Transparent,
+                        1f to Color.Black.copy(alpha = (0.72f + feath * 0.24f).coerceAtMost(0.95f)),
+                        center = center,
+                        radius = r
+                    )
+                )
+                if (showGuide) {
+                    drawCircle(accentColor, radius = r * 0.55f, center = center, style = Stroke(2.dp.toPx(), pathEffect = dash))
+                }
+            }
+            MaskShape.ROUNDED -> {
+                if (showGuide) {
+                    drawRect(accentColor, style = Stroke(2.dp.toPx(), pathEffect = dash))
+                }
+            }
+            MaskShape.NONE -> Unit
+        }
+    }
+}
+
+@Composable
 private fun LiveFilterLookOverlay(
     preset: ColorPreset,
     grade: ColorGrade,
+    intensity: Float = 1f,
     isImageClip: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val k = intensity.coerceIn(0f, 1f)
     Box(modifier = modifier) {
-        // Curated preset look washes so all 6 looks transform video previews visibly in real time
-        when (preset) {
-            ColorPreset.VIVID -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color(0x28FF3D9A),
-                                    Color(0x1E00E5FF)
-                                )
-                            )
-                        )
-                )
-            }
-            ColorPreset.CINEMATIC -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                listOf(
-                                    Color(0x360C3E4A), // Teal shadows
-                                    Color(0x26FF8C2E)  // Orange highlights
-                                )
-                            )
-                        )
-                )
-            }
-            ColorPreset.WARM -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0x36FF9E2C))
-                )
-            }
-            ColorPreset.COOL -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0x362490FF))
-                )
-            }
-            ColorPreset.VINTAGE -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0x38D6A56B),
-                                    Color(0x2A4E3359)
-                                )
-                            )
-                        )
-                )
-            }
-            ColorPreset.BW -> {
-                if (!isImageClip) {
-                    // Desaturated silvery monochrome cinema sheen over TextureView
+        // Curated preset look washes scaled by user's custom Filter Intensity
+        if (k > 0.01f) {
+            when (preset) {
+                ColorPreset.VIVID -> {
                     Box(
                         Modifier
                             .fillMaxSize()
-                            .background(Color(0x661C1C22))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFFFF3D9A).copy(alpha = 0.16f * k),
+                                        Color(0xFF00E5FF).copy(alpha = 0.12f * k)
+                                    )
+                                )
+                            )
                     )
                 }
+                ColorPreset.CINEMATIC -> {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color(0xFF0C3E4A).copy(alpha = 0.22f * k),
+                                        Color(0xFFFF8C2E).copy(alpha = 0.15f * k)
+                                    )
+                                )
+                            )
+                    )
+                }
+                ColorPreset.WARM -> {
+                    Box(Modifier.fillMaxSize().background(Color(0xFFFF9E2C).copy(alpha = 0.22f * k)))
+                }
+                ColorPreset.COOL -> {
+                    Box(Modifier.fillMaxSize().background(Color(0xFF2490FF).copy(alpha = 0.22f * k)))
+                }
+                ColorPreset.VINTAGE -> {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFFD6A56B).copy(alpha = 0.22f * k),
+                                        Color(0xFF4E3359).copy(alpha = 0.17f * k)
+                                    )
+                                )
+                            )
+                    )
+                }
+                ColorPreset.BW -> {
+                    if (!isImageClip) {
+                        Box(Modifier.fillMaxSize().background(Color(0xFF1C1C22).copy(alpha = 0.40f * k)))
+                    }
+                }
+                ColorPreset.MOODY -> {
+                    Box(Modifier.fillMaxSize().background(Color(0xFF161428).copy(alpha = 0.25f * k)))
+                }
+                ColorPreset.CRISP -> {
+                    Box(Modifier.fillMaxSize().background(Color(0xFFE8F4FF).copy(alpha = 0.08f * k)))
+                }
+                ColorPreset.NONE -> Unit
             }
-            ColorPreset.MOODY -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0x40161428))
-                )
-            }
-            ColorPreset.CRISP -> {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color(0x14E8F4FF))
-                )
-            }
-            ColorPreset.NONE -> Unit
         }
 
         // Custom slider fine-grade overlays
-        val bright = (grade.brightness + grade.exposure * 0.5f).coerceIn(-1f, 1f)
+        val bright = ((grade.brightness + grade.exposure * 0.5f) * k).coerceIn(-1f, 1f)
         if (bright > 0.02f) {
             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = (bright * 0.34f).coerceIn(0f, 0.42f))))
         } else if (bright < -0.02f) {
@@ -879,7 +1223,7 @@ private fun LiveFilterLookOverlay(
         }
 
         if (grade.fade > 0.04f) {
-            Box(Modifier.fillMaxSize().background(Color(0xFF2B2838).copy(alpha = (grade.fade * 0.35f).coerceIn(0f, 0.38f))))
+            Box(Modifier.fillMaxSize().background(Color(0xFF2B2838).copy(alpha = (grade.fade * 0.35f * k).coerceIn(0f, 0.38f))))
         }
 
         if (grade.vignette > 0.05f) {
@@ -890,7 +1234,7 @@ private fun LiveFilterLookOverlay(
                         Brush.radialGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = (grade.vignette * 0.72f).coerceIn(0f, 0.82f))
+                                Color.Black.copy(alpha = (grade.vignette * 0.72f * k).coerceIn(0f, 0.82f))
                             )
                         )
                     )
@@ -899,15 +1243,16 @@ private fun LiveFilterLookOverlay(
     }
 }
 
-private fun buildLiveColorFilter(grade: ColorGrade, preset: ColorPreset): ColorFilter {
-    val sat = if (preset == ColorPreset.BW) 0f else (1f + grade.saturation).coerceIn(0f, 2.2f)
+private fun buildLiveColorFilter(grade: ColorGrade, preset: ColorPreset, intensity: Float = 1f): ColorFilter {
+    val k = intensity.coerceIn(0f, 1f)
+    val sat = if (preset == ColorPreset.BW) (1f - k).coerceIn(0f, 1f) else (1f + grade.saturation * k).coerceIn(0f, 2.2f)
     val cm = ColorMatrix().apply {
         setToSaturation(sat)
     }
-    val contrast = (1f + grade.contrast * 0.6f).coerceIn(0.4f, 1.8f)
-    val translate = (grade.brightness * 60f) + ((-0.5f * contrast + 0.5f) * 255f)
-    val warmR = (1f + grade.temperature * 0.18f).coerceIn(0.75f, 1.25f)
-    val coolB = (1f - grade.temperature * 0.18f).coerceIn(0.75f, 1.25f)
+    val contrast = (1f + grade.contrast * 0.6f * k).coerceIn(0.4f, 1.8f)
+    val translate = (grade.brightness * 60f * k) + ((-0.5f * contrast + 0.5f) * 255f)
+    val warmR = (1f + grade.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
+    val coolB = (1f - grade.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
 
     val adjust = ColorMatrix(
         floatArrayOf(

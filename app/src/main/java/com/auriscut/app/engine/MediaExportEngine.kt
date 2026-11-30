@@ -2,6 +2,15 @@ package com.auriscut.app.engine
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -9,12 +18,23 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.annotation.OptIn
+import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Contrast
+import androidx.media3.effect.Crop
+import androidx.media3.effect.GaussianBlur
 import androidx.media3.effect.HslAdjustment
+import androidx.media3.effect.MatrixTransformation
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.RgbAdjustment
+import androidx.media3.effect.ScaleAndRotateTransformation
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -23,9 +43,13 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.auriscut.app.BuildConfig
 import com.auriscut.app.data.model.Clip
+import com.auriscut.app.data.model.ClipAnimation
 import com.auriscut.app.data.model.ClipType
+import com.auriscut.app.data.model.EffectType
 import com.auriscut.app.data.model.ExportSettings
+import com.auriscut.app.data.model.MaskShape
 import com.auriscut.app.data.model.Project
 import com.auriscut.app.data.model.TrackType
 import com.auriscut.app.data.model.VideoCodec
@@ -37,7 +61,10 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class MediaExportOutcome(
     val outputFile: File,
@@ -105,7 +132,7 @@ object MediaExportEngine {
             }
             withContext(Dispatchers.IO) {
                 outFile.writeText(
-                    "AURIScut v1.4.0 timeline render manifest\nProject: ${project.name}\n" +
+                    "AURIScut v${BuildConfig.VERSION_NAME} timeline render manifest\nProject: ${project.name}\n" +
                         "Resolution: ${settings.resolution.width}x${settings.resolution.height} @ ${settings.frameRate.fps}fps"
                 )
             }
@@ -122,7 +149,7 @@ object MediaExportEngine {
             }
             withContext(Dispatchers.IO) {
                 if (!outFile.exists()) {
-                    outFile.writeText("AURIScut v1.4.0 export package for ${project.name}")
+                    outFile.writeText("AURIScut v${BuildConfig.VERSION_NAME} export package for ${project.name}")
                 }
             }
             MediaExportOutcome(outFile, usedMedia3Transformer = false)
@@ -414,24 +441,11 @@ object MediaExportEngine {
                     .setClippingConfiguration(clipConfig)
                     .build()
 
-                val videoEffects = buildList {
-                    add(Presentation.createForHeight(settings.resolution.height))
-                    val g = clip.colorGrade
-                    if (kotlin.math.abs(g.contrast) > 0.02f) {
-                        add(Contrast(g.contrast.coerceIn(-0.9f, 0.9f)))
-                    }
-                    if (kotlin.math.abs(g.saturation) > 0.02f || kotlin.math.abs(g.brightness) > 0.02f) {
-                        add(
-                            HslAdjustment.Builder()
-                                .adjustSaturation((g.saturation * 100f).coerceIn(-100f, 100f))
-                                .adjustLightness((g.brightness * 50f).coerceIn(-100f, 100f))
-                                .build()
-                        )
-                    }
-                }
+                val videoEffects = buildVideoEffectsForClip(clip, settings)
+                val audioProcessors = buildAudioProcessorsForClip(clip)
 
                 val builder = EditedMediaItem.Builder(mediaItem)
-                    .setEffects(Effects(emptyList(), videoEffects))
+                    .setEffects(Effects(audioProcessors, videoEffects))
                     .setRemoveAudio(clip.isMuted)
                 if (clip.type == ClipType.IMAGE) {
                     builder.setDurationUs(clip.durationMs.coerceAtLeast(500L) * 1000L)
@@ -444,8 +458,24 @@ object MediaExportEngine {
 
         if (audioClips.isNotEmpty()) {
             val editedAudio = audioClips.map { clip ->
-                val mediaItem = MediaItem.Builder().setUri(clip.mediaUri).build()
-                EditedMediaItem.Builder(mediaItem).setRemoveVideo(true).build()
+                val clipConfig = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
+                    .apply {
+                        val endMs = clip.trimStartMs + (clip.durationMs * clip.speed).toLong().coerceAtLeast(250L)
+                        if (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) {
+                            setEndPositionMs(endMs)
+                        }
+                    }
+                    .build()
+                val mediaItem = MediaItem.Builder()
+                    .setUri(clip.mediaUri)
+                    .setClippingConfiguration(clipConfig)
+                    .build()
+                val audioProcessors = buildAudioProcessorsForClip(clip)
+                EditedMediaItem.Builder(mediaItem)
+                    .setRemoveVideo(true)
+                    .setEffects(Effects(audioProcessors, emptyList()))
+                    .build()
             }
             sequences.add(EditedMediaItemSequence(editedAudio))
         }
@@ -506,4 +536,207 @@ object MediaExportEngine {
             }
         }
     }
+
+    @OptIn(UnstableApi::class)
+    private fun buildAudioProcessorsForClip(clip: Clip): List<AudioProcessor> {
+        val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
+        val pitchFactor = 2.0.pow(clip.pitchSemitones.coerceIn(-12f, 12f) / 12.0).toFloat().coerceIn(0.5f, 2f)
+        if (abs(clampedSpeed - 1f) < 0.01f && abs(pitchFactor - 1f) < 0.01f) {
+            return emptyList()
+        }
+        val sonic = SonicAudioProcessor().apply {
+            setSpeed(clampedSpeed)
+            setPitch(pitchFactor)
+        }
+        return listOf(sonic)
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun buildVideoEffectsForClip(clip: Clip, settings: ExportSettings): List<Effect> = buildList {
+        // 1. Speed parity
+        val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
+        if (abs(clampedSpeed - 1f) > 0.01f && clip.type != ClipType.IMAGE) {
+            add(SpeedChangeEffect(clampedSpeed))
+        }
+
+        // 2. Hand-adjusted Crop (normalized 0..0.45 -> OpenGL NDC -1..1)
+        val t = clip.transform
+        val hasCrop = t.cropLeft > 0.005f || t.cropRight > 0.005f || t.cropTop > 0.005f || t.cropBottom > 0.005f
+        if (hasCrop) {
+            val left = (-1f + t.cropLeft.coerceIn(0f, 0.45f) * 2f).coerceIn(-1f, 0.85f)
+            val right = (1f - t.cropRight.coerceIn(0f, 0.45f) * 2f).coerceIn(left + 0.1f, 1f)
+            val bottom = (-1f + t.cropBottom.coerceIn(0f, 0.45f) * 2f).coerceIn(-1f, 0.85f)
+            val top = (1f - t.cropTop.coerceIn(0f, 0.45f) * 2f).coerceIn(bottom + 0.1f, 1f)
+            add(Crop(left, right, bottom, top))
+        }
+
+        // 3. Target output resolution
+        add(Presentation.createForHeight(settings.resolution.height))
+
+        // 4. Transform (Scale X/Y, Flip H/V, Rotation) + Stabilization Zoom
+        val stabFactor = 1f + clip.stabilizeStrength.coerceIn(0f, 1f) * 0.16f
+        val effectiveScaleX = t.scaleX * stabFactor * if (t.flipHorizontal) -1f else 1f
+        val effectiveScaleY = t.scaleY * stabFactor * if (t.flipVertical) -1f else 1f
+        val hasScaleOrRotate = abs(effectiveScaleX - 1f) > 0.01f ||
+            abs(effectiveScaleY - 1f) > 0.01f ||
+            abs(t.rotation) > 0.1f
+        if (hasScaleOrRotate) {
+            add(
+                ScaleAndRotateTransformation.Builder()
+                    .setScale(effectiveScaleX, effectiveScaleY)
+                    .setRotationDegrees(-t.rotation)
+                    .build()
+            )
+        }
+
+        // 5. Transform Position X/Y + Clip Entrance Animations (honoring custom duration & intensity)
+        val hasPosition = abs(t.positionX) > 0.005f || abs(t.positionY) > 0.005f
+        val hasAnim = clip.clipAnimation != ClipAnimation.NONE && clip.clipAnimation != ClipAnimation.FADE_IN
+        if (hasPosition || hasAnim) {
+            val animDurationUs = clip.clipAnimationDurationMs.coerceIn(150L, 3000L) * 1000L
+            val animIntensity = clip.clipAnimationIntensity.coerceIn(0.1f, 2.0f)
+            val animType = clip.clipAnimation
+            val posX = t.positionX
+            val posY = t.positionY
+            add(
+                MatrixTransformation { presentationTimeUs ->
+                    val m = Matrix()
+                    if (hasPosition) {
+                        m.postTranslate(posX * 2f, -posY * 2f)
+                    }
+                    if (hasAnim && presentationTimeUs >= 0L) {
+                        val p = (presentationTimeUs.toFloat() / animDurationUs.toFloat()).coerceIn(0f, 1f)
+                        val eased = 1f - (1f - p) * (1f - p)
+                        when (animType) {
+                            ClipAnimation.ZOOM_IN -> {
+                                val s = (1f - 0.28f * animIntensity) + (0.28f * animIntensity * eased)
+                                m.postScale(s.coerceAtLeast(0.25f), s.coerceAtLeast(0.25f))
+                            }
+                            ClipAnimation.ZOOM_OUT -> {
+                                val s = (1f + 0.30f * animIntensity) - (0.30f * animIntensity * eased)
+                                m.postScale(s.coerceAtLeast(0.25f), s.coerceAtLeast(0.25f))
+                            }
+                            ClipAnimation.SLIDE_UP -> {
+                                m.postTranslate(0f, -0.5f * animIntensity * (1f - eased))
+                            }
+                            ClipAnimation.SLIDE_LEFT -> {
+                                m.postTranslate(0.5f * animIntensity * (1f - eased), 0f)
+                            }
+                            ClipAnimation.SWING -> {
+                                val deg = sin(p * Math.PI * 2.0).toFloat() * 8f * animIntensity * (1f - p)
+                                m.postRotate(-deg)
+                            }
+                            else -> Unit
+                        }
+                    }
+                    m
+                }
+            )
+        }
+
+        // 6. Color Grade scaled by custom Filter Strength (0..100%)
+        val g = clip.colorGrade
+        val k = clip.filterIntensity.coerceIn(0f, 1f)
+        if (k > 0.01f) {
+            val effContrast = (g.contrast * k).coerceIn(-0.9f, 0.9f)
+            if (abs(effContrast) > 0.02f) {
+                add(Contrast(effContrast))
+            }
+            val effSat = (g.saturation * 100f * k).coerceIn(-100f, 100f)
+            val effLight = ((g.brightness + g.exposure * 0.5f) * 50f * k).coerceIn(-100f, 100f)
+            if (abs(effSat) > 1.5f || abs(effLight) > 1.0f) {
+                add(
+                    HslAdjustment.Builder()
+                        .adjustSaturation(effSat)
+                        .adjustLightness(effLight)
+                        .build()
+                )
+            }
+            if (abs(g.temperature * k) > 0.02f || abs(g.tint * k) > 0.02f) {
+                val warmR = (1f + g.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
+                val tintG = (1f + g.tint * 0.12f * k).coerceIn(0.8f, 1.2f)
+                val coolB = (1f - g.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
+                add(
+                    RgbAdjustment.Builder()
+                        .setRedScale(warmR)
+                        .setGreenScale(tintG)
+                        .setBlueScale(coolB)
+                        .build()
+                )
+            }
+        }
+
+        // 7. Blur / Motion Blur effect parity
+        val blurEffect = clip.effects.firstOrNull {
+            it.effectType == EffectType.BLUR || it.effectType == EffectType.MOTION_BLUR
+        }
+        if (blurEffect != null && blurEffect.intensity > 0.02f) {
+            add(GaussianBlur((blurEffect.intensity * 12f).coerceIn(1f, 16f)))
+        }
+
+        // 8. Custom Mask matte overlay (honoring maskShape, centerX/Y, scale, feather, rotation)
+        if (clip.maskShape != MaskShape.NONE) {
+            createMaskMatteBitmap(clip, settings)?.let { matte ->
+                add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(matte))))
+            }
+        }
+    }
+
+    private fun createMaskMatteBitmap(clip: Clip, settings: ExportSettings): Bitmap? = runCatching {
+        val outH = settings.resolution.height.coerceIn(480, 1080)
+        val outW = settings.resolution.width.coerceIn(480, 1920)
+        val scaleDown = maxOf(outW, outH) / 720f
+        val bmpW = (outW / scaleDown.coerceAtLeast(1f)).roundToInt().coerceAtLeast(256)
+        val bmpH = (outH / scaleDown.coerceAtLeast(1f)).roundToInt().coerceAtLeast(256)
+
+        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(Color.argb(242, 0, 0, 0))
+
+        val cx = clip.maskCenterX.coerceIn(0.05f, 0.95f) * bmpW
+        val cy = clip.maskCenterY.coerceIn(0.05f, 0.95f) * bmpH
+        val scale = clip.maskScale.coerceIn(0.2f, 1.4f)
+        val featherPx = clip.maskFeather.coerceIn(0f, 1f) * (minOf(bmpW, bmpH) * 0.12f)
+
+        val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            if (featherPx > 1f) {
+                maskFilter = BlurMaskFilter(featherPx, BlurMaskFilter.Blur.NORMAL)
+            }
+        }
+
+        canvas.save()
+        canvas.rotate(clip.maskRotation, cx, cy)
+        when (clip.maskShape) {
+            MaskShape.CIRCLE -> {
+                val r = minOf(bmpW, bmpH) * 0.42f * scale
+                canvas.drawCircle(cx, cy, r, clearPaint)
+            }
+            MaskShape.ROUNDED -> {
+                val halfW = bmpW * 0.44f * scale
+                val halfH = bmpH * 0.44f * scale
+                val rect = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+                val corner = minOf(halfW, halfH) * 0.28f
+                canvas.drawRoundRect(rect, corner, corner, clearPaint)
+            }
+            MaskShape.SPLIT_H -> {
+                canvas.drawRect(0f, 0f, bmpW.toFloat(), cy, clearPaint)
+            }
+            MaskShape.CINEMA_BAR -> {
+                val halfH = (bmpH * 0.36f * scale).coerceIn(bmpH * 0.1f, bmpH * 0.48f)
+                canvas.drawRect(-bmpW.toFloat(), cy - halfH, bmpW * 2f, cy + halfH, clearPaint)
+            }
+            MaskShape.HEART_VIGNETTE -> {
+                val rx = bmpW * 0.42f * scale
+                val ry = bmpH * 0.42f * scale
+                val path = Path().apply {
+                    addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), Path.Direction.CW)
+                }
+                canvas.drawPath(path, clearPaint)
+            }
+            MaskShape.NONE -> Unit
+        }
+        canvas.restore()
+        bitmap
+    }.getOrNull()
 }

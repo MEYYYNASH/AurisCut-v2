@@ -116,45 +116,6 @@ fun HomeScreen(
                 )
             }
 
-            // ── Update Available Banner (when detected) ───────────────────────
-            if (uiState.hasUpdateAvailable && uiState.latestReleaseTag != null) {
-                item {
-                    PopInItem(key = "update_banner", index = 0) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = spacing.lg)
-                                .clip(RoundedCornerShape(18.dp))
-                                .background(colors.accentContainer.copy(alpha = 0.85f))
-                                .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-                                .clickable(onClick = onNavigateToUpdates)
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accent.copy(alpha = 0.22f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Outlined.SystemUpdate, null, tint = colors.accentLight, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "Release ${uiState.latestReleaseTag} ready",
-                                    style = typography.labelLarge,
-                                    color = colors.textPrimary
-                                )
-                                Text("Tap to review notes & update", style = typography.caption, color = colors.textSecondary)
-                            }
-                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.accentLight, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
-
             // ── 4 Quick Tools ─────────────────────────────────────────────────
             item {
                 QuickActionTilesRow(

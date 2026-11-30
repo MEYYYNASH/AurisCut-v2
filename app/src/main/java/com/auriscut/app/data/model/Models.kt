@@ -61,6 +61,7 @@ data class Clip(
     val transform: Transform = Transform(),
     val colorGrade: ColorGrade = ColorGrade(),
     val colorPreset: ColorPreset = ColorPreset.NONE,
+    val filterIntensity: Float = 1f,
     val effects: List<EffectItem> = emptyList(),
     val keyframes: List<Keyframe> = emptyList(),
     val blendMode: BlendMode = BlendMode.NORMAL,
@@ -69,8 +70,17 @@ data class Clip(
     val textData: TextClipData? = null,
     val waveform: List<Float> = emptyList(),
     val maskShape: MaskShape = MaskShape.NONE,
+    val maskScale: Float = 0.78f,
+    val maskCenterX: Float = 0.5f,
+    val maskCenterY: Float = 0.5f,
+    val maskFeather: Float = 0.25f,
+    val maskRotation: Float = 0f,
     val stabilizeLevel: StabilizeLevel = StabilizeLevel.OFF,
-    val clipAnimation: ClipAnimation = ClipAnimation.NONE
+    val stabilizeStrength: Float = 0f,
+    val clipAnimation: ClipAnimation = ClipAnimation.NONE,
+    val clipAnimationDurationMs: Long = 600L,
+    val clipAnimationIntensity: Float = 1f,
+    val pitchSemitones: Float = 0f
 )
 
 enum class MaskShape(val label: String) {

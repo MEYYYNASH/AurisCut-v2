@@ -245,7 +245,7 @@ fun EditorScreen(
                 )
             }
 
-            // ── Large Centered Video Preview with Zoom & Live Looks ───────────
+            // ── Large Centered Video Preview with Direct Hand Manipulation ────
             VideoPreviewView(
                 project = uiState.project,
                 playheadMs = uiState.timelineState.playheadMs,
@@ -254,6 +254,8 @@ fun EditorScreen(
                 showSafeZones = uiState.timelineState.showSafeZones,
                 isFullscreen = uiState.isFullscreenPreview,
                 isComparing = uiState.isComparingOriginal,
+                activeToolPanel = uiState.activeToolPanel,
+                selectedClip = uiState.selectedClip,
                 onPlayPause = { viewModel.togglePlayback() },
                 onPlaybackTick = { viewModel.seekTo(it) },
                 onPlaybackEnded = { viewModel.pausePlayback() },
@@ -265,6 +267,18 @@ fun EditorScreen(
                 onCompareStart = { viewModel.setComparingOriginal(true) },
                 onCompareEnd = { viewModel.setComparingOriginal(false) },
                 onImportTap = { pickVideoLauncher.launch("video/*") },
+                onTransformGesture = { clipId, dx, dy, zoom, rot ->
+                    viewModel.applyTransformDelta(clipId, dx, dy, zoom, rot)
+                },
+                onCropGesture = { clipId, l, t, r, b ->
+                    viewModel.updateClipCrop(clipId, l, t, r, b)
+                },
+                onMaskGesture = { clipId, cx, cy, sc, feath, rot ->
+                    viewModel.updateClipMaskParams(clipId, cx, cy, sc, feath, rot)
+                },
+                onSelectTextClip = { clipId ->
+                    viewModel.selectClip(clipId)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(if (uiState.isFullscreenPreview) 1f else if (uiState.activeToolPanel != ToolPanel.NONE) 0.36f else 0.45f)
