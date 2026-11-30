@@ -6,15 +6,12 @@ import android.net.Uri
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.*
@@ -25,16 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,8 +39,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auriscut.app.BuildConfig
-import com.auriscut.app.R
 import com.auriscut.app.engine.*
+import com.auriscut.app.ui.components.*
+import com.auriscut.app.ui.theme.AURIScutTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,14 +51,14 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 // ══════════════════════════════════════════════════════════════════════════════
-// DOMAIN / VIEW-MODEL  (unchanged logic – real GitHub API + APK install flow)
+// DOMAIN / VIEW-MODEL (Real GitHub Releases API + APK Download + Validation)
 // ══════════════════════════════════════════════════════════════════════════════
 
 enum class UpdateWorkflowStage(val stepNumber: Int, val label: String) {
     CHECKING(1, "Checking Latest Release"),
     COMPARED(2, "Version Detected"),
     DOWNLOADING(4, "Downloading APK"),
-    VALIDATING(5, "Validating Package"),
+    VALIDATING(5, "Verifying SHA-256 & Certificate"),
     READY_TO_INSTALL(6, "Ready to Install"),
     ERROR(0, "Action Needed")
 }
@@ -91,7 +88,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
     private var downloadJob: Job? = null
 
-    init { checkLatestRelease() }
+    init {
+        checkLatestRelease()
+    }
 
     fun refreshInstallPermission() {
         _uiState.update { it.copy(canInstallPackages = AppUpdateManager.canRequestPackageInstalls(getApplication())) }
@@ -105,9 +104,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 val all = AppUpdateManager.fetchReleases()
                 val latest = all.firstOrNull { !it.isPrerelease } ?: all.firstOrNull()
                 val history = if (latest != null) all.filter { it.id != latest.id } else emptyList()
-                val comparison = if (latest != null)
+                val comparison = if (latest != null) {
                     AppUpdateManager.compareVersions(latest.versionName, installed.versionName)
-                else VersionComparison.UP_TO_DATE
+                } else VersionComparison.UP_TO_DATE
                 val recommended = latest?.let { AppUpdateManager.selectBestApkAsset(it, installed) }
                 _uiState.update {
                     it.copy(
@@ -124,7 +123,10 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 }
             } catch (e: Exception) {
                 _uiState.update {
-                    it.copy(stage = UpdateWorkflowStage.ERROR, error = "Failed to fetch releases: ${e.message ?: "Network error"}")
+                    it.copy(
+                        stage = UpdateWorkflowStage.ERROR,
+                        error = "Failed to fetch releases: ${e.message ?: "Network error"}"
+                    )
                 }
             }
         }
@@ -139,7 +141,9 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                     selectedAsset = asset,
                     stage = UpdateWorkflowStage.DOWNLOADING,
                     downloadProgress = DownloadProgress(0L, asset.sizeBytes, 0L),
-                    downloadedFile = null, validation = null, error = null
+                    downloadedFile = null,
+                    validation = null,
+                    error = null
                 )
             }
             try {
@@ -148,8 +152,11 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _uiState.update { it.copy(stage = UpdateWorkflowStage.VALIDATING, downloadedFile = file) }
                 val result = AppUpdateManager.validateDownloadedApk(
-                    context = getApplication(), apkFile = file, release = release,
-                    asset = asset, installed = _uiState.value.installedInfo
+                    context = getApplication(),
+                    apkFile = file,
+                    release = release,
+                    asset = asset,
+                    installed = _uiState.value.installedInfo
                 )
                 _uiState.update {
                     it.copy(
@@ -171,132 +178,6 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// DESIGN TOKENS  (glassmorphism dark)
-// ══════════════════════════════════════════════════════════════════════════════
-
-private val BgDeep         = Color(0xFF07070F)
-private val GlassFill      = Color(0x0FFFFFFF)   // 6 % white
-private val GlassBorder    = Color(0x24FFFFFF)   // 14 % white
-private val GlassHighlight = Color(0x14FFFFFF)   // inner top shine
-private val MutedText      = Color(0xFF9A98B8)
-private val VioletAcc      = Color(0xFF8B7CFF)
-private val VioletDark     = Color(0xFF6F5BFF)
-private val VioletEnd      = Color(0xFF9A7BFF)
-private val TealAcc        = Color(0xFF38E1C6)
-private val SuccessGreen   = Color(0xFF4BE3B0)
-private val GradBrush      = Brush.horizontalGradient(listOf(Color(0xFF8B7CFF), Color(0xFF38E1C6)))
-private val PrimaryBrush   = Brush.horizontalGradient(listOf(Color(0xFF6F5BFF), Color(0xFF9A7BFF)))
-private val LogoBrush      = Brush.linearGradient(
-    listOf(Color(0xFF38E1C6), Color(0xFF8B7CFF), Color(0xFFC04CFF)),
-    start = Offset(0f, 0f), end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY)
-)
-
-// ── Shared glass card ─────────────────────────────────────────────────────────
-@Composable
-private fun GlassCard(
-    modifier: Modifier = Modifier,
-    radius: Int = 26,
-    innerPadding: Int = 20,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(radius.dp))
-            .background(GlassFill)
-            .border(1.dp, GlassBorder, RoundedCornerShape(radius.dp))
-            .padding(innerPadding.dp),
-        content = content
-    )
-}
-
-// ── Glow background ───────────────────────────────────────────────────────────
-@Composable
-private fun GlowBackground() {
-    Box(Modifier.fillMaxSize().background(BgDeep)) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            glowBlob(Color(0x886A4CFF), Offset(size.width * 0.05f, size.height * 0.07f), size.width * 0.80f)
-            glowBlob(Color(0x6612B8A6), Offset(size.width * 1.00f, size.height * 0.42f), size.width * 0.70f)
-            glowBlob(Color(0x66C04CFF), Offset(size.width * 0.05f, size.height * 0.90f), size.width * 0.70f)
-        }
-    }
-}
-
-private fun DrawScope.glowBlob(color: Color, center: Offset, radius: Float) {
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(color, Color.Transparent),
-            center = center, radius = radius
-        ),
-        radius = radius, center = center
-    )
-}
-
-// ── Primary gradient button ───────────────────────────────────────────────────
-@Composable
-private fun PrimaryButton(
-    text: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    leadingIcon: ImageVector? = null,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (isPressed) 0.98f else 1f, label = "btnScale")
-
-    Box(
-        modifier = modifier
-            .height(52.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .then(if (enabled) Modifier.background(PrimaryBrush) else Modifier.background(Color(0x33FFFFFF)))
-            .scale(scale)
-            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled) { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (leadingIcon != null) {
-                Icon(leadingIcon, null, tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-            Text(
-                text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                color = if (enabled) Color.White else MutedText
-            )
-        }
-    }
-}
-
-@Composable
-private fun GlassButton(
-    text: String,
-    modifier: Modifier = Modifier,
-    leadingIcon: ImageVector? = null,
-    onClick: () -> Unit
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (isPressed) 0.98f else 1f, label = "glassBtnScale")
-
-    Box(
-        modifier = modifier
-            .height(52.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(GlassFill)
-            .border(1.dp, GlassBorder, RoundedCornerShape(18.dp))
-            .scale(scale)
-            .clickable(interactionSource = interactionSource, indication = null) { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (leadingIcon != null) {
-                Icon(leadingIcon, null, tint = Color(0xFFEEEEF4), modifier = Modifier.size(16.dp))
-            }
-            Text(text, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFFEEEEF4))
-        }
-    }
-}
-
-// ══════════════════════════════════════════════════════════════════════════════
 // MAIN SCREEN
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -305,389 +186,458 @@ fun UpdateScreen(
     onBack: () -> Unit,
     viewModel: UpdateViewModel = viewModel()
 ) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val spacing = AURIScutTheme.spacing
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val haptic = rememberAurisHaptics()
 
     LaunchedEffect(Unit) { viewModel.refreshInstallPermission() }
 
     Box(Modifier.fillMaxSize()) {
-        GlowBackground()
+        AmbientGlowBackground()
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
         ) {
             // ── Header ────────────────────────────────────────────────────────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = spacing.lg, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = MutedText)
-                }
-                Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Updates", style = typography.displayMedium, color = colors.textPrimary)
                     Text(
-                        "Updates",
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        color = Color(0xFFEEEEF4)
-                    )
-                    Text(
-                        BuildConfig.GITHUB_REPO_URL.removePrefix("https://"),
-                        fontSize = 12.sp,
-                        color = MutedText,
+                        text = BuildConfig.GITHUB_REPO_URL.removePrefix("https://"),
+                        style = typography.mono.copy(fontSize = 11.sp),
+                        color = colors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                // Glass refresh button
-                val refreshInteraction = remember { MutableInteractionSource() }
-                val refreshPressed by refreshInteraction.collectIsPressedAsState()
-                val refreshScale by animateFloatAsState(if (refreshPressed) 0.92f else 1f, label = "refreshScale")
+
+                // Glass Refresh button
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .scale(refreshScale)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(GlassFill)
-                        .border(1.dp, GlassBorder, RoundedCornerShape(14.dp))
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(if (colors.isLight) colors.surface else colors.glassFill)
+                        .border(1.dp, colors.border, RoundedCornerShape(15.dp))
                         .clickable(
-                            interactionSource = refreshInteraction,
-                            indication = null,
                             enabled = uiState.stage != UpdateWorkflowStage.CHECKING && uiState.stage != UpdateWorkflowStage.DOWNLOADING
-                        ) { viewModel.checkLatestRelease() },
+                        ) {
+                            haptic(AurisHaptics.CLICK)
+                            viewModel.checkLatestRelease()
+                        }
+                        .testTag("updates_refresh_button"),
                     contentAlignment = Alignment.Center
                 ) {
                     if (uiState.stage == UpdateWorkflowStage.CHECKING) {
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
-                            color = VioletAcc,
-                            modifier = Modifier.size(20.dp)
+                            color = colors.accent,
+                            modifier = Modifier.size(18.dp)
                         )
                     } else {
-                        Icon(Icons.Outlined.Refresh, "Refresh", tint = Color(0xFFEEEEF4), modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.Refresh, "Refresh releases", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
                     }
                 }
             }
 
-            // ── Content ───────────────────────────────────────────────────────
+            // ── Scrollable Cards ──────────────────────────────────────────────
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(start = spacing.lg, top = 4.dp, end = spacing.lg, bottom = 116.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                item { AppStatusCard(uiState, viewModel, context, clipboard) }
-                item { WorkflowStepperCard(uiState) }
+                item {
+                    PopInItem(key = "update_ring_hero", index = 0) {
+                        ProgressRingHeroCard(uiState, viewModel, context)
+                    }
+                }
+
+                item {
+                    PopInItem(key = "update_checklist", index = 1) {
+                        UpdateChecklistCard(uiState)
+                    }
+                }
+
                 uiState.selectedAsset?.let { asset ->
-                    item { DownloadFileCard(uiState, asset, viewModel, context) }
+                    item {
+                        PopInItem(key = "update_download_${asset.name}", index = 2) {
+                            DownloadFileCard(uiState, asset, viewModel, context)
+                        }
+                    }
                 }
+
                 uiState.latestRelease?.let { release ->
-                    item { ReleaseNotesCard(release) }
+                    item {
+                        PopInItem(key = "update_notes_${release.id}", index = 3) {
+                            ReleaseNotesCard(release)
+                        }
+                    }
                 }
+
                 if (uiState.previousReleases.isNotEmpty()) {
                     item {
                         Text(
-                            "Previous releases",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MutedText,
-                            modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+                            text = "Previous Releases",
+                            style = typography.labelLarge,
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(top = 6.dp, start = 4.dp)
                         )
                     }
-                    items(uiState.previousReleases, key = { it.id }) { past ->
-                        PreviousReleaseRow(past, context)
+                    itemsIndexed(uiState.previousReleases, key = { _, r -> r.id }) { idx, past ->
+                        PopInItem(key = "past_${past.id}", index = idx) {
+                            PreviousReleaseRow(past, context)
+                        }
                     }
                 }
-                item { Spacer(Modifier.height(96.dp)) }
             }
         }
     }
 }
 
-// ══════════════════════════════════════════════════════════════════════════════
-// CARDS
-// ══════════════════════════════════════════════════════════════════════════════
+private fun completedStepsCount(uiState: UpdateUiState): Int = when (uiState.stage) {
+    UpdateWorkflowStage.CHECKING         -> 0
+    UpdateWorkflowStage.COMPARED         -> if (uiState.latestRelease != null) 3 else 1
+    UpdateWorkflowStage.DOWNLOADING      -> 3
+    UpdateWorkflowStage.VALIDATING       -> 4
+    UpdateWorkflowStage.READY_TO_INSTALL -> if (uiState.validation?.isReadyToInstall == true) 5 else 4
+    UpdateWorkflowStage.ERROR            -> 0
+}
 
+private fun overallRingProgress(uiState: UpdateUiState): Float = when (uiState.stage) {
+    UpdateWorkflowStage.CHECKING         -> 0.14f
+    UpdateWorkflowStage.COMPARED         -> if (uiState.latestRelease != null) 3f / 6f else 1f / 6f
+    UpdateWorkflowStage.DOWNLOADING      -> (3f + uiState.downloadProgress.fraction) / 6f
+    UpdateWorkflowStage.VALIDATING       -> 4.7f / 6f
+    UpdateWorkflowStage.READY_TO_INSTALL -> if (uiState.validation?.isReadyToInstall == true) 1f else 5f / 6f
+    UpdateWorkflowStage.ERROR            -> 0.08f
+}
+
+// ── Progress Ring Hero Card ───────────────────────────────────────────────────
 @Composable
-private fun AppStatusCard(
+private fun ProgressRingHeroCard(
     uiState: UpdateUiState,
     viewModel: UpdateViewModel,
-    context: android.content.Context,
-    clipboard: androidx.compose.ui.platform.ClipboardManager
+    context: android.content.Context
 ) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val reducedMotion = AURIScutTheme.reducedMotion
+
     val isChecking = uiState.stage == UpdateWorkflowStage.CHECKING
-    val hasUpdate  = uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE
-    val pillColor  = when {
-        isChecking -> VioletAcc
-        hasUpdate  -> VioletAcc
-        uiState.stage == UpdateWorkflowStage.ERROR -> Color(0xFFFF4757)
-        else       -> SuccessGreen
+    val hasUpdate = uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE
+
+    val pillColor = when {
+        isChecking -> colors.accent
+        hasUpdate -> colors.accent
+        uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> colors.success
+        uiState.stage == UpdateWorkflowStage.ERROR -> colors.error
+        else -> colors.success
     }
-    val pillText   = when {
+    val pillText = when {
         isChecking -> "Checking…"
-        hasUpdate  -> "Update available"
+        uiState.stage == UpdateWorkflowStage.DOWNLOADING -> "Downloading"
+        uiState.stage == UpdateWorkflowStage.VALIDATING -> "Verifying"
+        uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> "Ready to install"
+        hasUpdate -> "Update available"
         uiState.stage == UpdateWorkflowStage.ERROR -> "Check failed"
-        else       -> "Up to date"
+        else -> "Up to date"
     }
 
-    GlassCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // Gradient logo tile
+    val targetProgress = overallRingProgress(uiState)
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(if (reducedMotion) 0 else 550, easing = FastOutSlowInEasing),
+        label = "ringProgress"
+    )
+    val spinAngle = if (isChecking && !reducedMotion) {
+        val inf = rememberInfiniteTransition(label = "ringSpin")
+        val a by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart),
+            label = "spinA"
+        )
+        a
+    } else -90f
+
+    AurisGlassCard(cornerRadius = 26.dp, contentPadding = PaddingValues(20.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Animated Progress Ring
             Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(LogoBrush),
+                modifier = Modifier.size(92.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    "A",
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White
-                )
-            }
+                Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+                    val strokePx = 7.dp.toPx()
+                    val diameter = size.minDimension - strokePx
+                    val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                    val arcSize = Size(diameter, diameter)
 
-            Spacer(Modifier.width(14.dp))
+                    // Track ring
+                    drawArc(
+                        color = colors.borderSubtle,
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
 
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "AURIScut",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFFEEEEF4)
-                )
-                Text(
-                    "v${uiState.installedInfo.versionName} · installed 30 Nov 2026",
-                    fontSize = 12.sp,
-                    color = MutedText
-                )
-                if (uiState.latestRelease != null && hasUpdate) {
+                    // Gradient sweep
+                    drawArc(
+                        brush = Brush.sweepGradient(
+                            colors = listOf(colors.accent, colors.teal, colors.accentLight, colors.accent)
+                        ),
+                        startAngle = if (isChecking) spinAngle else -90f,
+                        sweepAngle = if (isChecking) 110f else (360f * animatedProgress).coerceAtLeast(10f),
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val centerText = when (uiState.stage) {
+                        UpdateWorkflowStage.DOWNLOADING -> "${(uiState.downloadProgress.fraction * 100).toInt()}%"
+                        else -> "${completedStepsCount(uiState)}/6"
+                    }
                     Text(
-                        "Latest: ${uiState.latestRelease!!.tagName}",
-                        fontSize = 12.sp,
-                        color = VioletAcc
+                        text = centerText,
+                        style = typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary
+                    )
+                    Text(
+                        text = if (uiState.stage == UpdateWorkflowStage.DOWNLOADING) "APK" else "steps",
+                        style = typography.caption.copy(fontSize = 10.sp),
+                        color = colors.textTertiary
                     )
                 }
             }
 
-            // Status pill
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(pillColor.copy(alpha = 0.15f))
-                    .border(1.dp, pillColor.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-            ) {
-                Text(pillText, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = pillColor)
+            Spacer(Modifier.width(16.dp))
+
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("AURIScut", style = typography.headlineSmall, color = colors.textPrimary)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pillColor.copy(alpha = 0.16f))
+                            .border(1.dp, pillColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    ) {
+                        Text(pillText, style = typography.labelSmall, color = pillColor)
+                    }
+                }
+                Text(
+                    text = "Installed v${uiState.installedInfo.versionName}",
+                    style = typography.mono,
+                    color = colors.textSecondary
+                )
+                uiState.latestRelease?.let { latest ->
+                    Text(
+                        text = "Latest release ${latest.tagName} · ${latest.formattedDate}",
+                        style = typography.caption,
+                        color = if (hasUpdate) colors.accentLight else colors.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
         if (uiState.error != null) {
             Spacer(Modifier.height(10.dp))
-            Text(uiState.error!!, fontSize = 13.sp, color = Color(0xFFFF4757))
+            Text(uiState.error!!, style = typography.bodySmall, color = colors.error)
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassButton(
+            AurisGlassButton(
                 text = "GitHub",
                 leadingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
-                modifier = Modifier.weight(1f)
-            ) {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.GITHUB_REPO_URL)))
-            }
-            PrimaryButton(
-                text = if (isChecking) "Checking…" else "Check now",
+                onClick = {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.GITHUB_REPO_URL)))
+                },
                 modifier = Modifier.weight(1f),
-                enabled = !isChecking && uiState.stage != UpdateWorkflowStage.DOWNLOADING
-            ) { viewModel.checkLatestRelease() }
+                height = 46.dp
+            )
+            AurisGradientButton(
+                text = if (isChecking) "Checking…" else "Check now",
+                onClick = { viewModel.checkLatestRelease() },
+                enabled = !isChecking && uiState.stage != UpdateWorkflowStage.DOWNLOADING,
+                modifier = Modifier.weight(1f).testTag("updates_check_now_button"),
+                height = 46.dp
+            )
         }
     }
 }
 
-// ── 6-step workflow stepper ───────────────────────────────────────────────────
-
+// ── 6-Step Checklist Card ─────────────────────────────────────────────────────
 private enum class StepState { DONE, ACTIVE, PENDING }
 
 @Composable
-private fun WorkflowStepperCard(uiState: UpdateUiState) {
-    val steps = listOf(
-        "Check latest release",
-        "Version detection",
-        "Release notes",
-        "Download APK",
-        "Validate (SHA-256 & cert)",
-        "Install update"
-    )
-    val completedUpTo = when (uiState.stage) {
-        UpdateWorkflowStage.CHECKING        -> 0
-        UpdateWorkflowStage.COMPARED        -> 3
-        UpdateWorkflowStage.DOWNLOADING     -> 3
-        UpdateWorkflowStage.VALIDATING      -> 4
-        UpdateWorkflowStage.READY_TO_INSTALL -> if (uiState.validation?.isReadyToInstall == true) 5 else 4
-        UpdateWorkflowStage.ERROR           -> 0
-    }
-    val activeStep = when (uiState.stage) {
-        UpdateWorkflowStage.CHECKING        -> 1
-        UpdateWorkflowStage.DOWNLOADING     -> 4
-        UpdateWorkflowStage.VALIDATING      -> 5
-        UpdateWorkflowStage.READY_TO_INSTALL -> 6
-        else                                -> -1
-    }
-    val doneCount = completedUpTo.coerceAtLeast(0)
-    val progress = doneCount / 6f
+private fun UpdateChecklistCard(uiState: UpdateUiState) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
 
-    GlassCard {
+    val steps = listOf(
+        "Check release" to "Query GitHub Releases API",
+        "Detect version" to "Compare semantic versions against v${uiState.installedInfo.versionName}",
+        "Release notes" to "Parse changelog sections & assets",
+        "Download APK" to "Stream release package to secure cache",
+        "Verify SHA-256 & certificate" to "Validate file integrity & signing cert",
+        "Install" to "Launch Android package installer"
+    )
+
+    val completedUpTo = completedStepsCount(uiState)
+    val activeStep = when (uiState.stage) {
+        UpdateWorkflowStage.CHECKING         -> 1
+        UpdateWorkflowStage.DOWNLOADING      -> 4
+        UpdateWorkflowStage.VALIDATING       -> 5
+        UpdateWorkflowStage.READY_TO_INSTALL -> 6
+        else                                 -> -1
+    }
+
+    AurisGlassCard(cornerRadius = 26.dp, contentPadding = PaddingValues(20.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "Update progress",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFEEEEF4)
-            )
-            Text(
-                "$doneCount of 6",
-                fontSize = 13.sp,
-                color = MutedText
-            )
+            Text("Release Pipeline", style = typography.titleLarge, color = colors.textPrimary)
+            Text("$completedUpTo of 6 done", style = typography.mono, color = colors.accentLight)
         }
 
         Spacer(Modifier.height(16.dp))
 
-        steps.forEachIndexed { idx, label ->
+        steps.forEachIndexed { idx, (title, detail) ->
             val num = idx + 1
             val state = when {
-                num <= completedUpTo && uiState.latestRelease != null -> StepState.DONE
+                num <= completedUpTo && (uiState.latestRelease != null || num == 1) -> StepState.DONE
                 num == activeStep -> StepState.ACTIVE
                 else -> StepState.PENDING
             }
-            StepRow(num, label, state, isLast = idx == steps.lastIndex)
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // 8dp progress bar
-        val animatedProgress by animateFloatAsState(progress, tween(400), label = "prog")
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(Color(0x14FFFFFF))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(animatedProgress)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(GradBrush)
+            ChecklistStepRow(
+                num = num,
+                title = title,
+                detail = detail,
+                state = state,
+                isLast = idx == steps.lastIndex
             )
         }
-
-        Spacer(Modifier.height(8.dp))
-        val statusText = when (uiState.stage) {
-            UpdateWorkflowStage.CHECKING        -> "Checking GitHub…"
-            UpdateWorkflowStage.COMPARED        -> if (uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE) "Update ready to download" else "Up to date"
-            UpdateWorkflowStage.DOWNLOADING     -> "Downloading…"
-            UpdateWorkflowStage.VALIDATING      -> "Verifying integrity…"
-            UpdateWorkflowStage.READY_TO_INSTALL -> "Verified and ready to install"
-            UpdateWorkflowStage.ERROR           -> uiState.error ?: "Error"
-        }
-        Text(
-            statusText,
-            fontSize = 12.sp,
-            color = when (uiState.stage) {
-                UpdateWorkflowStage.READY_TO_INSTALL -> SuccessGreen
-                UpdateWorkflowStage.ERROR -> Color(0xFFFF4757)
-                UpdateWorkflowStage.CHECKING, UpdateWorkflowStage.DOWNLOADING, UpdateWorkflowStage.VALIDATING -> VioletAcc
-                else -> MutedText
-            }
-        )
     }
 }
 
 @Composable
-private fun StepRow(num: Int, label: String, state: StepState, isLast: Boolean) {
-    val infiniteTransition = rememberInfiniteTransition(label = "stepPulse$num")
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.5f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(850), RepeatMode.Reverse),
-        label = "pa$num"
+private fun ChecklistStepRow(
+    num: Int,
+    title: String,
+    detail: String,
+    state: StepState,
+    isLast: Boolean
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val reducedMotion = AURIScutTheme.reducedMotion
+
+    val checkScale by animateFloatAsState(
+        targetValue = if (state == StepState.DONE) 1f else 0.7f,
+        animationSpec = if (reducedMotion) tween(0) else spring(
+            dampingRatio = 0.5f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "chkScale$num"
     )
+
+    val pulseAlpha = if (state == StepState.ACTIVE && !reducedMotion) {
+        val inf = rememberInfiniteTransition(label = "pulse$num")
+        val a by inf.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(800), RepeatMode.Reverse),
+            label = "pa$num"
+        )
+        a
+    } else 1f
 
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top
     ) {
-        // Circle + connector line
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             when (state) {
                 StepState.DONE -> {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(24.dp)
+                            .scale(checkScale)
                             .clip(CircleShape)
-                            .background(SuccessGreen.copy(alpha = 0.18f))
-                            .border(1.dp, SuccessGreen.copy(alpha = 0.5f), CircleShape),
+                            .background(colors.success.copy(alpha = 0.20f))
+                            .border(1.5.dp, colors.success, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.Check, null, tint = SuccessGreen, modifier = Modifier.size(13.dp))
+                        Icon(Icons.Outlined.Check, null, tint = colors.success, modifier = Modifier.size(14.dp))
                     }
                 }
                 StepState.ACTIVE -> {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(24.dp)
                             .graphicsLayer { alpha = pulseAlpha }
                             .clip(CircleShape)
-                            .background(VioletAcc.copy(alpha = 0.15f))
-                            .border(2.dp, VioletAcc, CircleShape),
+                            .background(colors.accent.copy(alpha = 0.18f))
+                            .border(1.5.dp, colors.accent, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(
                             strokeWidth = 2.dp,
-                            color = VioletAcc,
-                            modifier = Modifier.size(12.dp)
+                            color = colors.accent,
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
                 StepState.PENDING -> {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
-                            .background(Color(0x1AFFFFFF)),
+                            .background(colors.surfaceHighest)
+                            .border(1.dp, colors.borderSubtle, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            "$num",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MutedText
-                        )
+                        Text("$num", style = typography.mono.copy(fontSize = 10.sp), color = colors.textTertiary)
                     }
                 }
             }
+
             if (!isLast) {
                 Box(
                     modifier = Modifier
                         .width(2.dp)
-                        .height(22.dp)
+                        .height(26.dp)
                         .background(
-                            if (state == StepState.DONE) SuccessGreen.copy(alpha = 0.4f)
-                            else Color(0x14FFFFFF)
+                            if (state == StepState.DONE) colors.success.copy(alpha = 0.5f)
+                            else colors.borderSubtle
                         )
                 )
             }
@@ -695,20 +645,28 @@ private fun StepRow(num: Int, label: String, state: StepState, isLast: Boolean) 
 
         Spacer(Modifier.width(12.dp))
 
-        Text(
-            text = label,
-            fontSize = 14.sp,
-            color = when (state) {
-                StepState.DONE    -> Color(0xFFEEEEF4)
-                StepState.ACTIVE  -> VioletAcc
-                StepState.PENDING -> MutedText
-            },
-            modifier = Modifier.padding(top = 2.dp)
-        )
+        Column(modifier = Modifier.padding(bottom = if (isLast) 0.dp else 8.dp)) {
+            Text(
+                text = title,
+                style = typography.titleSmall.copy(
+                    fontWeight = if (state == StepState.PENDING) FontWeight.Medium else FontWeight.SemiBold
+                ),
+                color = when (state) {
+                    StepState.DONE -> colors.textPrimary
+                    StepState.ACTIVE -> colors.accentLight
+                    StepState.PENDING -> colors.textSecondary
+                }
+            )
+            Text(
+                text = detail,
+                style = typography.caption,
+                color = colors.textTertiary
+            )
+        }
     }
 }
 
-// ── File download card ────────────────────────────────────────────────────────
+// ── Download & Validation Card ────────────────────────────────────────────────
 @Composable
 private fun DownloadFileCard(
     uiState: UpdateUiState,
@@ -716,26 +674,28 @@ private fun DownloadFileCard(
     viewModel: UpdateViewModel,
     context: android.content.Context
 ) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
     val animatedProgress by animateFloatAsState(
-        uiState.downloadProgress.fraction, tween(300), label = "dlFraction"
+        uiState.downloadProgress.fraction, tween(280), label = "dlFraction"
     )
 
-    GlassCard {
+    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(VioletAcc.copy(alpha = 0.12f))
-                    .border(1.dp, VioletAcc.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.accentContainer)
+                    .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Android, null, tint = VioletAcc, modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.Android, null, tint = colors.accentLight, modifier = Modifier.size(22.dp))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(asset.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFEEEEF4), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(AppUpdateManager.formatBytes(asset.sizeBytes), fontSize = 12.sp, color = MutedText)
+                Text(asset.name, style = typography.titleSmall, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(AppUpdateManager.formatBytes(asset.sizeBytes), style = typography.mono, color = colors.textSecondary)
             }
         }
 
@@ -746,43 +706,51 @@ private fun DownloadFileCard(
                 UpdateWorkflowStage.DOWNLOADING -> {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(
-                            modifier = Modifier.fillMaxWidth().height(8.dp)
-                                .clip(RoundedCornerShape(4.dp)).background(Color(0x14FFFFFF))
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape)
+                                .background(colors.surfaceHighest)
                         ) {
                             Box(
-                                modifier = Modifier.fillMaxHeight().fillMaxWidth(animatedProgress)
-                                    .clip(RoundedCornerShape(4.dp)).background(GradBrush)
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(animatedProgress)
+                                    .clip(CircleShape)
+                                    .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
                             )
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
                                 "${AppUpdateManager.formatBytes(uiState.downloadProgress.bytesDownloaded)} / ${AppUpdateManager.formatBytes(uiState.downloadProgress.totalBytes)}",
-                                fontSize = 11.sp, color = MutedText
+                                style = typography.mono,
+                                color = colors.textSecondary
                             )
                             Text(
                                 "${AppUpdateManager.formatBytes(uiState.downloadProgress.speedBytesPerSec)}/s",
-                                fontSize = 11.sp, color = TealAcc
+                                style = typography.mono,
+                                color = colors.teal
                             )
                         }
-                        GlassButton("Cancel", modifier = Modifier.fillMaxWidth()) { viewModel.cancelDownload() }
+                        AurisGlassButton("Cancel", onClick = { viewModel.cancelDownload() }, modifier = Modifier.fillMaxWidth(), height = 44.dp)
                     }
                 }
                 UpdateWorkflowStage.VALIDATING -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, color = VioletAcc, modifier = Modifier.size(18.dp))
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = colors.accent, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("Verifying SHA-256 & certificate…", fontSize = 13.sp, color = MutedText)
+                        Text("Verifying SHA-256 & signing certificate…", style = typography.bodySmall, color = colors.textSecondary)
                     }
                 }
                 UpdateWorkflowStage.READY_TO_INSTALL -> {
                     val v = uiState.validation
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (v != null) {
-                            ValidationRow("File size verified",         v.sizeMatches)
+                            ValidationRow("File size verified", v.sizeMatches)
                             ValidationRow(
                                 when (v.checksumStatus) {
-                                    ChecksumStatus.VERIFIED     -> "SHA-256 matches release checksum"
-                                    ChecksumStatus.MISMATCH     -> "SHA-256 MISMATCH — do not install"
+                                    ChecksumStatus.VERIFIED -> "SHA-256 matches release checksum"
+                                    ChecksumStatus.MISMATCH -> "SHA-256 MISMATCH — do not install"
                                     ChecksumStatus.NOT_PUBLISHED -> "SHA-256: ${v.sha256Hex.take(16)}…"
                                 },
                                 v.checksumStatus != ChecksumStatus.MISMATCH
@@ -795,29 +763,34 @@ private fun DownloadFileCard(
                         }
                         Spacer(Modifier.height(4.dp))
                         if (!uiState.canInstallPackages) {
-                            PrimaryButton("Allow install permission", modifier = Modifier.fillMaxWidth()) {
-                                AppUpdateManager.openInstallPermissionSettings(context)
-                            }
-                        } else {
-                            PrimaryButton(
-                                "Install update",
-                                leadingIcon = Icons.Outlined.InstallMobile,
+                            AurisGradientButton(
+                                text = "Allow install permission",
+                                onClick = { AppUpdateManager.openInstallPermissionSettings(context) },
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = v?.isReadyToInstall == true
-                            ) {
-                                uiState.downloadedFile?.let { AppUpdateManager.installApk(context, it) }
-                            }
+                                height = 46.dp
+                            )
+                        } else {
+                            AurisGradientButton(
+                                text = "Install update",
+                                leadingIcon = Icons.Outlined.InstallMobile,
+                                enabled = v?.isReadyToInstall == true,
+                                onClick = { uiState.downloadedFile?.let { AppUpdateManager.installApk(context, it) } },
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 46.dp
+                            )
                         }
                     }
                 }
                 else -> {
-                    PrimaryButton(
-                        text = if (uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE)
+                    AurisGradientButton(
+                        text = if (uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE) {
                             "Download ${uiState.latestRelease?.tagName ?: ""} APK"
-                        else "Download ${asset.name}",
+                        } else "Download ${asset.name}",
                         leadingIcon = Icons.Outlined.FileDownload,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { viewModel.selectAndDownloadAsset(asset) }
+                        onClick = { viewModel.selectAndDownloadAsset(asset) },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 46.dp
+                    )
                 }
             }
         }
@@ -826,56 +799,55 @@ private fun DownloadFileCard(
 
 @Composable
 private fun ValidationRow(label: String, passed: Boolean) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             if (passed) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
             null,
-            tint = if (passed) SuccessGreen else Color(0xFFFF4757),
+            tint = if (passed) colors.success else colors.error,
             modifier = Modifier.size(15.dp)
         )
         Spacer(Modifier.width(7.dp))
-        Text(label, fontSize = 12.sp, color = if (passed) Color(0xFFEEEEF4) else Color(0xFFFF4757))
+        Text(label, style = typography.caption, color = if (passed) colors.textPrimary else colors.error)
     }
 }
 
-// ── Release notes card ────────────────────────────────────────────────────────
 @Composable
 private fun ReleaseNotesCard(release: GitHubRelease) {
-    GlassCard {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+
+    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "What's new in ${release.tagName}",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFEEEEF4)
-            )
-            Text(release.formattedDate, fontSize = 11.sp, color = MutedText)
+            Text("What's new in ${release.tagName}", style = typography.titleLarge, color = colors.textPrimary)
+            Text(release.formattedDate, style = typography.caption, color = colors.textTertiary)
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         if (release.notes.hasAnySection()) {
             if (release.notes.whatsNew.isNotEmpty()) {
-                NoteSection("What's new",    Icons.Outlined.NewReleases,            VioletAcc,    release.notes.whatsNew)
+                NoteSection("What's new", Icons.Outlined.NewReleases, colors.accentLight, release.notes.whatsNew)
             }
             if (release.notes.bugFixes.isNotEmpty()) {
-                NoteSection("Bug fixes",    Icons.Outlined.BugReport,              TealAcc,       release.notes.bugFixes)
+                NoteSection("Bug fixes", Icons.Outlined.BugReport, colors.teal, release.notes.bugFixes)
             }
             if (release.notes.improvements.isNotEmpty()) {
-                NoteSection("Improvements", Icons.AutoMirrored.Outlined.TrendingUp, Color(0xFF54A0FF), release.notes.improvements)
+                NoteSection("Improvements", Icons.AutoMirrored.Outlined.TrendingUp, colors.info, release.notes.improvements)
             }
             if (release.notes.securityUpdates.isNotEmpty()) {
-                NoteSection("Security",     Icons.Outlined.Security,               Color(0xFFFFB930), release.notes.securityUpdates)
+                NoteSection("Security", Icons.Outlined.Security, colors.warning, release.notes.securityUpdates)
             }
         } else {
             Text(
                 release.notes.rawBody.ifBlank { "No release notes provided." },
-                fontSize = 13.sp,
-                color = MutedText
+                style = typography.bodySmall,
+                color = colors.textSecondary
             )
         }
     }
@@ -883,56 +855,72 @@ private fun ReleaseNotesCard(release: GitHubRelease) {
 
 @Composable
 private fun NoteSection(title: String, icon: ImageVector, accent: Color, items: List<String>) {
-    Spacer(Modifier.height(10.dp))
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = accent, modifier = Modifier.size(14.dp))
         Spacer(Modifier.width(6.dp))
-        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = accent)
+        Text(title, style = typography.labelLarge, color = accent)
     }
     Spacer(Modifier.height(4.dp))
     items.forEach { bullet ->
-        Row(modifier = Modifier.padding(start = 20.dp, top = 3.dp)) {
+        Row(modifier = Modifier.padding(start = 18.dp, top = 3.dp)) {
             Box(
                 modifier = Modifier
-                    .padding(top = 5.dp)
+                    .padding(top = 6.dp)
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(Brush.radialGradient(listOf(VioletAcc, TealAcc)))
+                    .background(Brush.radialGradient(listOf(colors.accent, colors.teal)))
             )
             Spacer(Modifier.width(8.dp))
-            Text(bullet, fontSize = 13.sp, color = Color(0xFFCCCCDD))
+            Text(bullet, style = typography.bodySmall, color = colors.textSecondary)
         }
     }
 }
 
-// ── Previous release row ──────────────────────────────────────────────────────
 @Composable
 private fun PreviousReleaseRow(release: GitHubRelease, context: android.content.Context) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
     var expanded by remember { mutableStateOf(false) }
-    GlassCard(radius = 18, innerPadding = 14) {
+
+    AurisGlassCard(
+        cornerRadius = 20.dp,
+        contentPadding = PaddingValues(15.dp),
+        onClick = { expanded = !expanded }
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("${release.name} (${release.tagName})", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFFEEEEF4))
-                Text(release.formattedDate, fontSize = 11.sp, color = MutedText)
+                Text("${release.name} (${release.tagName})", style = typography.titleSmall, color = colors.textPrimary)
+                Text(release.formattedDate, style = typography.caption, color = colors.textTertiary)
             }
-            Text("${release.assets.size} files", fontSize = 11.sp, color = VioletAcc)
+            Text("${release.assets.size} files", style = typography.mono, color = colors.accentLight)
             Spacer(Modifier.width(6.dp))
             Icon(
                 if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                null, tint = MutedText, modifier = Modifier.size(18.dp)
+                null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(18.dp)
             )
         }
         AnimatedVisibility(visible = expanded) {
-            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (release.notes.rawBody.isNotBlank()) {
-                    Text(release.notes.rawBody, fontSize = 12.sp, color = MutedText)
+                    Text(release.notes.rawBody, style = typography.bodySmall, color = colors.textSecondary)
                 }
-                GlassButton("View on GitHub", leadingIcon = Icons.AutoMirrored.Outlined.OpenInNew) {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
-                }
+                AurisGlassButton(
+                    text = "View on GitHub",
+                    leadingIcon = Icons.AutoMirrored.Outlined.OpenInNew,
+                    onClick = {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 42.dp
+                )
             }
         }
     }

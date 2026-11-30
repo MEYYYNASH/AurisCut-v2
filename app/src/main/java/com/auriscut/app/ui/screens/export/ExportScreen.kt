@@ -2,18 +2,29 @@ package com.auriscut.app.ui.screens.export
 
 import android.app.Application
 import android.content.Intent
-import android.os.Environment
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -21,12 +32,13 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.ProjectRepository
+import com.auriscut.app.engine.MediaExportEngine
+import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.io.File
 
-// ── ViewModel ──────────────────────────────────────────────────────────────────
 data class ExportUiState(
     val settings: ExportSettings = ExportSettings(),
     val projectName: String = "AURIScut Project",
@@ -35,7 +47,7 @@ data class ExportUiState(
     val isExporting: Boolean = false,
     val progress: Float = 0f,
     val isDone: Boolean = false,
-    val isSimulatedPreviewExport: Boolean = true,
+    val usedMedia3Transformer: Boolean = false,
     val error: String? = null,
     val outputPath: String? = null
 )
@@ -76,7 +88,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
             "Shorts" -> current.copy(resolution = Resolution.HD_1080, frameRate = FrameRate.FPS_60, format = ExportFormat.MP4, codec = VideoCodec.H264, quality = ExportQuality.HIGH)
             "TikTok" -> current.copy(resolution = Resolution.HD_1080, frameRate = FrameRate.FPS_30, format = ExportFormat.MP4, codec = VideoCodec.H264, quality = ExportQuality.HIGH)
             "Instagram" -> current.copy(resolution = Resolution.HD_1080, frameRate = FrameRate.FPS_30, format = ExportFormat.MP4, codec = VideoCodec.H264, quality = ExportQuality.STANDARD)
-            "Facebook" -> current.copy(resolution = Resolution.HD_720, frameRate = FrameRate.FPS_30, format = ExportFormat.MP4, codec = VideoCodec.H264, quality = ExportQuality.STANDARD)
+            "4K Master" -> current.copy(resolution = Resolution.UHD_4K, frameRate = FrameRate.FPS_60, format = ExportFormat.MP4, codec = VideoCodec.H265, quality = ExportQuality.HIGH)
             else -> current
         }
         _uiState.update { it.copy(settings = updated) }
@@ -85,26 +97,29 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     fun startExport(projectId: String) {
         exportJob?.cancel()
         exportJob = viewModelScope.launch {
+            val project = repository.getProject(projectId) ?: Project(id = projectId, name = _uiState.value.projectName)
             val settings = _uiState.value.settings
             _uiState.update { it.copy(isExporting = true, progress = 0f, isDone = false, error = null) }
-
-            val exportsDir = File(getApplication<Application>().getExternalFilesDir(Environment.DIRECTORY_MOVIES), "AURIScut").apply { mkdirs() }
-            val outFile = File(exportsDir, "${settings.fileName.ifBlank { "AURIScut_export" }}_${System.currentTimeMillis()}.${settings.format.ext}")
-
-            // Simulated progress pass (full multitrack Media3 Transformer composition is on the roadmap)
-            for (i in 1..100) {
-                delay(35)
-                _uiState.update { it.copy(progress = i / 100f) }
-            }
-            if (!outFile.exists()) {
-                outFile.writeText("AURIScut export metadata placeholder for project $projectId")
-            }
-            _uiState.update {
-                it.copy(
-                    isExporting = false,
-                    isDone = true,
-                    outputPath = outFile.absolutePath
+            try {
+                val outcome = MediaExportEngine.exportProject(
+                    context = getApplication(),
+                    project = project,
+                    settings = settings,
+                    onProgress = { p -> _uiState.update { it.copy(progress = p) } }
                 )
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        isDone = true,
+                        progress = 1f,
+                        usedMedia3Transformer = outcome.usedMedia3Transformer,
+                        outputPath = outcome.outputFile.absolutePath
+                    )
+                }
+            } catch (_: CancellationException) {
+                _uiState.update { it.copy(isExporting = false, progress = 0f) }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(isExporting = false, error = "Export failed: ${e.message}") }
             }
         }
     }
@@ -115,7 +130,6 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     }
 }
 
-// ── Screen ─────────────────────────────────────────────────────────────────────
 @Composable
 fun ExportScreen(
     projectId: String,
@@ -132,56 +146,59 @@ fun ExportScreen(
         viewModel.loadProjectSummary(projectId)
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().background(colors.background).statusBarsPadding()
-    ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, "Back", tint = colors.textSecondary)
-            }
-            Column {
-                Text("Export", style = typography.headlineMedium, color = colors.textPrimary)
-                Text("${uiState.projectName} · ${uiState.clipCount} clips", style = typography.caption, color = colors.textTertiary)
-            }
-        }
-        HorizontalDivider(color = colors.borderSubtle)
+    Box(Modifier.fillMaxSize()) {
+        AmbientGlowBackground()
 
-        if (uiState.isExporting || uiState.isDone) {
-            ExportProgressView(
-                uiState = uiState,
-                onCancel = { viewModel.cancelExport() },
-                onShare = {
-                    val path = uiState.outputPath ?: return@ExportProgressView
-                    val file = File(path)
-                    if (file.exists()) {
-                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = uiState.settings.format.mimeType
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
+                }
+                Column {
+                    Text("Export", style = typography.headlineMedium, color = colors.textPrimary)
+                    Text("${uiState.projectName} · ${uiState.clipCount} clips", style = typography.caption, color = colors.textSecondary)
+                }
+            }
+
+            if (uiState.isExporting || uiState.isDone) {
+                ExportProgressView(
+                    uiState = uiState,
+                    onCancel = { viewModel.cancelExport() },
+                    onShare = {
+                        val path = uiState.outputPath ?: return@ExportProgressView
+                        val file = File(path)
+                        if (file.exists()) {
+                            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = uiState.settings.format.mimeType
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Export"))
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share Export"))
                     }
-                },
-                colors = colors,
-                typography = typography,
-                spacing = spacing
-            )
-        } else {
-            ExportSettingsView(
-                settings = uiState.settings,
-                durationMs = uiState.durationMs,
-                onSettingsChange = { viewModel.updateSettings(it) },
-                onPresetClick = { viewModel.applySocialPreset(it) },
-                onExport = { viewModel.startExport(projectId) },
-                colors = colors,
-                typography = typography,
-                spacing = spacing
-            )
+                )
+            } else {
+                ExportSettingsView(
+                    settings = uiState.settings,
+                    durationMs = uiState.durationMs,
+                    error = uiState.error,
+                    onSettingsChange = { viewModel.updateSettings(it) },
+                    onPresetClick = { viewModel.applySocialPreset(it) },
+                    onExport = { viewModel.startExport(projectId) }
+                )
+            }
         }
     }
 }
@@ -190,139 +207,110 @@ fun ExportScreen(
 private fun ExportSettingsView(
     settings: ExportSettings,
     durationMs: Long,
+    error: String?,
     onSettingsChange: (ExportSettings) -> Unit,
     onPresetClick: (String) -> Unit,
-    onExport: () -> Unit,
-    colors: AURISColorScheme,
-    typography: AURISTypography,
-    spacing: AURISSpacing
+    onExport: () -> Unit
 ) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val spacing = AURIScutTheme.spacing
+
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(spacing.lg),
-        verticalArrangement = Arrangement.spacedBy(spacing.lg)
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Resolution
-        ExportSection("Resolution", colors, typography) {
-            ExportChipRow(
-                items = Resolution.entries.map { it.label },
-                selected = settings.resolution.label,
-                onSelect = { label ->
-                    Resolution.entries.find { it.label == label }?.let {
-                        onSettingsChange(settings.copy(resolution = it))
-                    }
-                },
-                colors = colors, typography = typography
-            )
+        if (error != null) {
+            Text(error, style = typography.bodySmall, color = colors.error)
         }
 
-        // Frame Rate
-        ExportSection("Frame Rate", colors, typography) {
-            ExportChipRow(
-                items = FrameRate.entries.map { it.label },
-                selected = settings.frameRate.label,
-                onSelect = { label ->
-                    FrameRate.entries.find { it.label == label }?.let {
-                        onSettingsChange(settings.copy(frameRate = it))
-                    }
-                },
-                colors = colors, typography = typography
-            )
-        }
-
-        // Format
-        ExportSection("Format", colors, typography) {
-            ExportChipRow(
-                items = ExportFormat.entries.map { it.name },
-                selected = settings.format.name,
-                onSelect = { name ->
-                    ExportFormat.entries.find { it.name == name }?.let {
-                        onSettingsChange(settings.copy(format = it))
-                    }
-                },
-                colors = colors, typography = typography
-            )
-        }
-
-        // Quality
-        ExportSection("Quality", colors, typography) {
-            ExportChipRow(
-                items = ExportQuality.entries.map { it.label },
-                selected = settings.quality.label,
-                onSelect = { label ->
-                    ExportQuality.entries.find { it.label == label }?.let {
-                        onSettingsChange(settings.copy(quality = it))
-                    }
-                },
-                colors = colors, typography = typography
-            )
-        }
-
-        // Codec
-        ExportSection("Codec", colors, typography) {
-            ExportChipRow(
-                items = VideoCodec.entries.map { it.label },
-                selected = settings.codec.label,
-                onSelect = { label ->
-                    VideoCodec.entries.find { it.label == label }?.let {
-                        onSettingsChange(settings.copy(codec = it))
-                    }
-                },
-                colors = colors, typography = typography
-            )
-        }
-
-        // Export Presets
-        ExportSection("Presets", colors, typography) {
-            val presets = listOf("YouTube", "Shorts", "TikTok", "Instagram", "Facebook")
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                presets.forEach { preset ->
-                    OutlinedButton(
-                        onClick = { onPresetClick(preset) },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
-                        border = BorderStroke(1.dp, colors.border),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Text(preset, style = typography.labelSmall, color = colors.textSecondary)
-                    }
+        // Social Quick Presets
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("YouTube", "Shorts", "TikTok", "Instagram", "4K Master").forEach { preset ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (colors.isLight) colors.surface else colors.glassFill)
+                        .border(1.dp, colors.border, RoundedCornerShape(999.dp))
+                        .clickable { onPresetClick(preset) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(preset, style = typography.labelMedium, color = colors.textPrimary)
                 }
             }
         }
 
-        // Summary
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(colors.surfaceElevated)
-                .border(1.dp, colors.border, RoundedCornerShape(12.dp))
-                .padding(spacing.md)
-        ) {
-            Column {
-                ExportSummaryRow("Resolution", "${settings.resolution.width}x${settings.resolution.height}", colors, typography)
-                ExportSummaryRow("Frame Rate", settings.frameRate.label, colors, typography)
-                ExportSummaryRow("Format", settings.format.name, colors, typography)
-                ExportSummaryRow("Codec", settings.codec.label, colors, typography)
-                ExportSummaryRow("Quality", settings.quality.label, colors, typography)
-                ExportSummaryRow("Est. Size", "~${estimateSize(settings, durationMs)} MB", colors, typography)
-            }
+        AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+            Text("Resolution", style = typography.labelLarge, color = colors.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            SlidingSegmentedControl(
+                items = Resolution.entries,
+                selectedItem = settings.resolution,
+                labelOf = { it.label },
+                onSelect = { onSettingsChange(settings.copy(resolution = it)) }
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Text("Frame Rate", style = typography.labelLarge, color = colors.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            SlidingSegmentedControl(
+                items = FrameRate.entries,
+                selectedItem = settings.frameRate,
+                labelOf = { "${it.fps}" },
+                onSelect = { onSettingsChange(settings.copy(frameRate = it)) }
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Text("Format", style = typography.labelLarge, color = colors.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            SlidingSegmentedControl(
+                items = ExportFormat.entries,
+                selectedItem = settings.format,
+                labelOf = { it.name },
+                onSelect = { onSettingsChange(settings.copy(format = it)) }
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Text("Quality", style = typography.labelLarge, color = colors.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            SlidingSegmentedControl(
+                items = ExportQuality.entries,
+                selectedItem = settings.quality,
+                labelOf = { it.label },
+                onSelect = { onSettingsChange(settings.copy(quality = it)) }
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Text("Codec", style = typography.labelLarge, color = colors.textSecondary)
+            Spacer(Modifier.height(6.dp))
+            SlidingSegmentedControl(
+                items = VideoCodec.entries,
+                selectedItem = settings.codec,
+                labelOf = { it.name },
+                onSelect = { onSettingsChange(settings.copy(codec = it)) }
+            )
         }
 
-        // Export button
-        Button(
-            onClick = onExport,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Icon(Icons.Outlined.FileDownload, null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Export Video", style = typography.titleMedium)
+        AurisGlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(16.dp)) {
+            ExportSummaryRow("Output", "${settings.resolution.width} × ${settings.resolution.height} · ${settings.frameRate.fps}fps")
+            ExportSummaryRow("Container / Codec", "${settings.format.name} · ${settings.codec.label}")
+            ExportSummaryRow("Engine", "Media3 Transformer")
+            ExportSummaryRow("Est. File Size", "~${estimateSize(settings, durationMs)} MB")
         }
+
+        AurisGradientButton(
+            text = "Export Video",
+            leadingIcon = Icons.Outlined.FileDownload,
+            onClick = onExport,
+            modifier = Modifier.fillMaxWidth().testTag("export_start_button"),
+            height = 54.dp
+        )
     }
 }
 
@@ -330,96 +318,116 @@ private fun ExportSettingsView(
 private fun ExportProgressView(
     uiState: ExportUiState,
     onCancel: () -> Unit,
-    onShare: () -> Unit,
-    colors: AURISColorScheme,
-    typography: AURISTypography,
-    spacing: AURISSpacing
+    onShare: () -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(spacing.xxxl)
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val reducedMotion = AURIScutTheme.reducedMotion
+    val animProgress by animateFloatAsState(
+        targetValue = uiState.progress,
+        animationSpec = tween(if (reducedMotion) 0 else 180, easing = FastOutSlowInEasing),
+        label = "expProg"
+    )
+
+    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        AurisGlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 28.dp,
+            contentPadding = PaddingValues(28.dp)
         ) {
-            if (uiState.isDone) {
-                Icon(Icons.Outlined.CheckCircle, null, tint = colors.success, modifier = Modifier.size(64.dp))
-                Spacer(Modifier.height(16.dp))
-                Text("Export Complete!", style = typography.headlineMedium, color = colors.textPrimary)
-                Spacer(Modifier.height(8.dp))
-                Text(uiState.outputPath ?: "", style = typography.bodySmall, color = colors.textTertiary)
-                Spacer(Modifier.height(20.dp))
-                Button(
-                    onClick = onShare,
-                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Outlined.Share, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Share", style = typography.labelLarge)
-                }
-            } else {
-                CircularProgressIndicator(
-                    progress = { uiState.progress },
-                    color = colors.accent,
-                    modifier = Modifier.size(80.dp),
-                    strokeWidth = 6.dp
-                )
-                Spacer(Modifier.height(16.dp))
-                Text("Exporting…", style = typography.headlineSmall, color = colors.textPrimary)
-                Spacer(Modifier.height(4.dp))
-                Text("${(uiState.progress * 100).toInt()}%", style = typography.headlineMedium, color = colors.accent)
-                Spacer(Modifier.height(24.dp))
-                OutlinedButton(
-                    onClick = onCancel,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error),
-                    border = BorderStroke(1.dp, colors.error.copy(0.5f)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Cancel")
-                }
-            }
-        }
-    }
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
-@Composable
-private fun ExportSection(title: String, colors: AURISColorScheme, typography: AURISTypography, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = typography.labelLarge, color = colors.textSecondary)
-        content()
-    }
-}
-
-@Composable
-private fun ExportChipRow(items: List<String>, selected: String, onSelect: (String) -> Unit, colors: AURISColorScheme, typography: AURISTypography) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items.forEach { item ->
-            val isSelected = item == selected
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) colors.accentContainer else colors.surface)
-                    .border(1.dp, if (isSelected) colors.accent else colors.border, RoundedCornerShape(8.dp))
-                    .clickable { onSelect(item) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(item, style = typography.labelMedium, color = if (isSelected) colors.accentLight else colors.textSecondary)
+                if (uiState.isDone) {
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .clip(CircleShape)
+                            .background(colors.success.copy(alpha = 0.18f))
+                            .border(2.dp, colors.success, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Outlined.Check, null, tint = colors.success, modifier = Modifier.size(36.dp))
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Text("Export Complete", style = typography.headlineMedium, color = colors.textPrimary)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = uiState.outputPath?.substringAfterLast('/') ?: "",
+                        style = typography.mono,
+                        color = colors.textSecondary
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    AurisGradientButton(
+                        text = "Share Video",
+                        leadingIcon = Icons.Outlined.Share,
+                        onClick = onShare,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 50.dp
+                    )
+                } else {
+                    Box(modifier = Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+                        Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                            val strokePx = 8.dp.toPx()
+                            val d = size.minDimension - strokePx
+                            val tl = Offset((size.width - d) / 2f, (size.height - d) / 2f)
+                            drawArc(
+                                color = colors.borderSubtle,
+                                startAngle = 0f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = tl,
+                                size = Size(d, d),
+                                style = Stroke(strokePx, cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                brush = Brush.sweepGradient(listOf(colors.accent, colors.teal, colors.accent)),
+                                startAngle = -90f,
+                                sweepAngle = (360f * animProgress).coerceAtLeast(8f),
+                                useCenter = false,
+                                topLeft = tl,
+                                size = Size(d, d),
+                                style = Stroke(strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                        Text(
+                            text = "${(animProgress * 100).toInt()}%",
+                            style = typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Text("Rendering with Media3…", style = typography.titleLarge, color = colors.textPrimary)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "${uiState.settings.resolution.label} · ${uiState.settings.frameRate.fps}fps · ${uiState.settings.codec.label}",
+                        style = typography.mono,
+                        color = colors.textSecondary
+                    )
+                    Spacer(Modifier.height(22.dp))
+                    AurisGlassButton(
+                        text = "Cancel",
+                        onClick = onCancel,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 46.dp
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ExportSummaryRow(label: String, value: String, colors: AURISColorScheme, typography: AURISTypography) {
+private fun ExportSummaryRow(label: String, value: String) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(label, style = typography.bodySmall, color = colors.textTertiary)
-        Text(value, style = typography.bodySmall, color = colors.textPrimary)
+        Text(value, style = typography.mono, color = colors.textPrimary)
     }
 }
 

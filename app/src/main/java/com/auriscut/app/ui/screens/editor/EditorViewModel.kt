@@ -7,8 +7,10 @@ import androidx.lifecycle.viewModelScope
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.ProjectRepository
 import com.auriscut.app.data.repository.SettingsRepository
+import com.auriscut.app.engine.MediaExportEngine
 import com.auriscut.app.engine.MediaManager
 import com.auriscut.app.engine.SubtitleParser
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -31,7 +33,9 @@ data class EditorUiState(
     val error: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val hasCopiedKeyframes: Boolean = false
+    val hasCopiedKeyframes: Boolean = false,
+    val exportProgress: Float? = null,
+    val isQuickExporting: Boolean = false
 )
 
 enum class SaveStatus { SAVED, SAVING, UNSAVED }
@@ -47,11 +51,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val redoStack = ArrayDeque<Project>()
     private var copiedKeyframes: List<Keyframe> = emptyList()
     private var lastSnapshotTimestamp = 0L
+    private var panelOpenSnapshot: Project? = null
+    private var autosaveEnabled: Boolean = true
+    private var quickExportJob: Job? = null
 
     fun loadProject(projectId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val defaults = settingsRepo.settings.first()
+            autosaveEnabled = defaults.autosaveEnabled
             var project = repository.getProject(projectId)
                 ?: repository.createProject(
                     name = "Untitled Project",
@@ -269,14 +277,48 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ── Tool Panel & Selection ─────────────────────────────────────────────────
     fun openToolPanel(panel: ToolPanel) {
-        _uiState.update {
-            it.copy(activeToolPanel = if (it.activeToolPanel == panel) ToolPanel.NONE else panel)
+        val current = _uiState.value.activeToolPanel
+        if (current == panel) {
+            applyToolPanel()
+            return
+        }
+        panelOpenSnapshot = _uiState.value.project
+        _uiState.update { it.copy(activeToolPanel = panel) }
+    }
+
+    fun applyToolPanel() {
+        panelOpenSnapshot = null
+        _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE) }
+        autoSave()
+    }
+
+    fun cancelToolPanel() {
+        val snapshot = panelOpenSnapshot
+        panelOpenSnapshot = null
+        if (snapshot != null) {
+            val duration = ProjectRepository.computeProjectDuration(snapshot.tracks)
+            val sel = _uiState.value.selectedClip?.id?.let { id ->
+                snapshot.tracks.flatMap { it.clips }.find { it.id == id }
+            }
+            _uiState.update {
+                it.copy(
+                    project = snapshot,
+                    selectedClip = sel,
+                    activeToolPanel = ToolPanel.NONE,
+                    timelineState = it.timelineState.copy(
+                        durationMs = duration,
+                        selectedClipId = sel?.id
+                    )
+                )
+            }
+            autoSave()
+            showBanner("Changes discarded")
+        } else {
+            _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE) }
         }
     }
 
-    fun closeToolPanel() {
-        _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE) }
-    }
+    fun closeToolPanel() = applyToolPanel()
 
     fun selectClip(clipId: String?) {
         val project = _uiState.value.project ?: return
@@ -957,6 +999,142 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showBanner("Marker added")
     }
 
+    // ── Beat Sync (Audio Peak Detection -> Beat Markers) ───────────────────────
+    fun syncBeatsForProject(bpmFallback: Int = 120) {
+        val project = _uiState.value.project ?: return
+        val audioOrSelected = _uiState.value.selectedClip?.takeIf { it.waveform.isNotEmpty() }
+            ?: project.tracks.flatMap { it.clips }.firstOrNull { it.waveform.isNotEmpty() }
+
+        val newMarkers = mutableListOf<TimelineMarker>()
+        if (audioOrSelected != null && audioOrSelected.waveform.size >= 8 && audioOrSelected.durationMs > 0L) {
+            val peaks = audioOrSelected.waveform
+            val avg = peaks.average().toFloat()
+            val threshold = (avg * 1.22f).coerceIn(0.35f, 0.88f)
+            var lastBeatMs = -500L
+            peaks.forEachIndexed { idx, amp ->
+                val isLocalMax = (idx == 0 || amp >= peaks[idx - 1]) &&
+                    (idx == peaks.lastIndex || amp >= peaks[idx + 1])
+                if (amp >= threshold && isLocalMax) {
+                    val tMs = audioOrSelected.startTimeMs + ((idx.toFloat() / peaks.size) * audioOrSelected.durationMs).toLong()
+                    if (tMs - lastBeatMs >= 320L) {
+                        newMarkers.add(TimelineMarker(timeMs = tMs, label = "Beat ${newMarkers.size + 1}", isBeatMarker = true))
+                        lastBeatMs = tMs
+                    }
+                }
+            }
+        }
+
+        // If clip had uniform audio or no audio clip yet, generate steady BPM grid across project duration
+        if (newMarkers.isEmpty()) {
+            val intervalMs = (60_000L / bpmFallback.coerceIn(60, 180)).coerceAtLeast(350L)
+            val totalMs = project.duration.coerceAtLeast(6_000L)
+            var cursor = 0L
+            var idx = 1
+            while (cursor <= totalMs && idx <= 32) {
+                newMarkers.add(TimelineMarker(timeMs = cursor, label = "Beat $idx", isBeatMarker = true))
+                cursor += intervalMs
+                idx++
+            }
+        }
+
+        val nonBeat = project.markers.filterNot { it.isBeatMarker }
+        commitProjectChange(project.copy(markers = (nonBeat + newMarkers).sortedBy { it.timeMs }))
+        showBanner("Beat Sync: ${newMarkers.size} beats marked")
+    }
+
+    // ── Auto Captions with Word-by-Word Highlight ──────────────────────────────
+    fun generateAutoCaptions(scriptInput: String = "") {
+        val project = _uiState.value.project ?: return
+        val subTrackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+        if (subTrackIdx < 0) return
+
+        val lines = if (scriptInput.isNotBlank()) {
+            scriptInput.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        } else {
+            listOf(
+                "Welcome back to the studio",
+                "Every cut feels effortless in AURIScut",
+                "Watch each word highlight right on beat"
+            )
+        }
+
+        val totalMs = project.duration.coerceAtLeast(lines.size * 2400L)
+        val segDur = (totalMs / lines.size).coerceIn(1800L, 4500L)
+        var cursor = 0L
+
+        val captionClips = lines.map { line ->
+            val clip = Clip(
+                id = UUID.randomUUID().toString(),
+                label = "Sub: ${line.take(18)}",
+                type = ClipType.TEXT,
+                startTimeMs = cursor,
+                durationMs = segDur,
+                sourceDurationMs = segDur,
+                textData = TextClipData(
+                    text = line,
+                    fontSize = 20f,
+                    fontWeight = 800,
+                    color = 0xFFFFFFFF,
+                    backgroundColor = 0x990A0814,
+                    wordHighlightEnabled = true
+                )
+            )
+            cursor += segDur
+            clip
+        }
+
+        val updatedTracks = project.tracks.toMutableList()
+        updatedTracks[subTrackIdx] = updatedTracks[subTrackIdx].copy(
+            clips = captionClips
+        )
+        commitProjectChange(project.copy(tracks = updatedTracks), selectedClipId = captionClips.firstOrNull()?.id)
+        showBanner("Generated ${captionClips.size} auto-caption cues")
+    }
+
+    fun toggleCaptionWordHighlight(clipId: String, enabled: Boolean) {
+        updateClipInProject(clipId, recordUndo = true) { clip ->
+            val td = clip.textData ?: return@updateClipInProject clip
+            clip.copy(textData = td.copy(wordHighlightEnabled = enabled))
+        }
+        showBanner(if (enabled) "Word-by-word highlight ON" else "Word-by-word highlight OFF")
+    }
+
+    // ── Quick Export (Top Bar Progress Fill backed by Media3 Transformer) ──────
+    fun startQuickExport() {
+        val project = _uiState.value.project ?: return
+        if (_uiState.value.isQuickExporting) return
+        quickExportJob?.cancel()
+        quickExportJob = viewModelScope.launch {
+            _uiState.update { it.copy(isQuickExporting = true, exportProgress = 0.02f) }
+            try {
+                val settings = ExportSettings(
+                    resolution = project.resolution,
+                    frameRate = project.frameRate,
+                    fileName = project.name.replace(" ", "_")
+                )
+                val outcome = MediaExportEngine.exportProject(
+                    context = getApplication(),
+                    project = project,
+                    settings = settings,
+                    onProgress = { p -> _uiState.update { it.copy(exportProgress = p) } }
+                )
+                _uiState.update { it.copy(exportProgress = 1f) }
+                showBanner("Exported ${outcome.outputFile.name.take(24)}")
+                delay(900)
+            } catch (e: Exception) {
+                showBanner("Export failed: ${e.message ?: "error"}")
+            } finally {
+                _uiState.update { it.copy(isQuickExporting = false, exportProgress = null) }
+            }
+        }
+    }
+
+    fun cancelQuickExport() {
+        quickExportJob?.cancel()
+        _uiState.update { it.copy(isQuickExporting = false, exportProgress = null) }
+        showBanner("Export canceled")
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────
     private fun findClip(clipId: String): Clip? =
         _uiState.value.project?.tracks?.flatMap { it.clips }?.find { it.id == clipId }
@@ -971,6 +1149,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun autoSave() {
         viewModelScope.launch {
+            if (!autosaveEnabled) {
+                _uiState.update { it.copy(saveStatus = SaveStatus.UNSAVED) }
+                return@launch
+            }
             _uiState.update { it.copy(saveStatus = SaveStatus.SAVING) }
             val project = _uiState.value.project ?: return@launch
             repository.saveProject(project)

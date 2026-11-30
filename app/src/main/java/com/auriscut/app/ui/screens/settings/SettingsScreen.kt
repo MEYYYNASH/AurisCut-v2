@@ -1,28 +1,42 @@
 package com.auriscut.app.ui.screens.settings
 
 import android.app.Application
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auriscut.app.BuildConfig
+import com.auriscut.app.data.model.AppTheme
 import com.auriscut.app.data.model.AspectRatio
 import com.auriscut.app.data.model.FrameRate
 import com.auriscut.app.data.model.Resolution
 import com.auriscut.app.data.repository.AppSettings
 import com.auriscut.app.data.repository.SettingsRepository
+import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +55,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _cacheMb = MutableStateFlow(0f)
     val cacheMb = _cacheMb.asStateFlow()
 
+    private val _cacheClearedBanner = MutableStateFlow(false)
+    val cacheClearedBanner = _cacheClearedBanner.asStateFlow()
+
     init {
         refreshCacheSize()
     }
@@ -52,6 +69,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun clearCache() {
         repo.clearCache()
         refreshCacheSize()
+        viewModelScope.launch {
+            _cacheClearedBanner.value = true
+            delay(2000)
+            _cacheClearedBanner.value = false
+        }
     }
 
     fun setAspectRatio(ratio: AspectRatio) = viewModelScope.launch { repo.setDefaultAspectRatio(ratio) }
@@ -61,6 +83,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setAutosave(enabled: Boolean) = viewModelScope.launch { repo.setAutosave(enabled) }
     fun setHaptics(enabled: Boolean) = viewModelScope.launch { repo.setHaptics(enabled) }
     fun setSafeZones(enabled: Boolean) = viewModelScope.launch { repo.setSafeZones(enabled) }
+    fun setAppTheme(theme: AppTheme) = viewModelScope.launch { repo.setAppTheme(theme) }
+    fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { repo.setReducedMotion(enabled) }
 }
 
 @Composable
@@ -72,192 +96,407 @@ fun SettingsScreen(
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val spacing = AURIScutTheme.spacing
+    val haptic = rememberAurisHaptics()
 
     val settings by viewModel.settings.collectAsState()
     val cacheMb by viewModel.cacheMb.collectAsState()
+    val cacheCleared by viewModel.cacheClearedBanner.collectAsState()
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textSecondary) }
-            Text("Settings", style = typography.headlineMedium, color = colors.textPrimary)
-        }
-        HorizontalDivider(color = colors.borderSubtle)
+    Box(Modifier.fillMaxSize()) {
+        AmbientGlowBackground()
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .statusBarsPadding()
         ) {
-            Text("PROJECT DEFAULTS", style = typography.labelMedium, color = colors.textTertiary)
-
-            // Default Aspect Ratio
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Default Aspect Ratio", style = typography.titleSmall, color = colors.textPrimary)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    AspectRatio.entries.forEach { ratio ->
-                        FilterChip(
-                            selected = settings.defaultAspectRatio == ratio,
-                            onClick = { viewModel.setAspectRatio(ratio) },
-                            label = { Text(ratio.label, style = typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.accentContainer,
-                                selectedLabelColor = colors.accentLight,
-                                labelColor = colors.textSecondary
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Default Resolution
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Default Resolution", style = typography.titleSmall, color = colors.textPrimary)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Resolution.entries.forEach { res ->
-                        FilterChip(
-                            selected = settings.defaultResolution == res,
-                            onClick = { viewModel.setResolution(res) },
-                            label = { Text(res.label, style = typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.accentContainer,
-                                selectedLabelColor = colors.accentLight,
-                                labelColor = colors.textSecondary
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Default FPS
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Default Frame Rate", style = typography.titleSmall, color = colors.textPrimary)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60).forEach { fps ->
-                        FilterChip(
-                            selected = settings.defaultFrameRate == fps,
-                            onClick = { viewModel.setFrameRate(fps) },
-                            label = { Text(fps.label, style = typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = colors.accentContainer,
-                                selectedLabelColor = colors.accentLight,
-                                labelColor = colors.textSecondary
-                            )
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = colors.borderSubtle)
-            Text("EDITOR BEHAVIOR", style = typography.labelMedium, color = colors.textTertiary)
-
-            SettingSwitch("Timeline Snapping", "Snap clips to edges, playhead & markers", settings.snappingEnabled, { viewModel.setSnapping(it) }, colors, typography)
-            SettingSwitch("Autosave Projects", "Save project timeline automatically after edits", settings.autosaveEnabled, { viewModel.setAutosave(it) }, colors, typography)
-            SettingSwitch("Haptic Feedback", "Tactile response when snapping or scrubbing", settings.hapticFeedback, { viewModel.setHaptics(it) }, colors, typography)
-            SettingSwitch("Show Safe Area Guides", "Display social media overlay margins in preview", settings.showSafeZones, { viewModel.setSafeZones(it) }, colors, typography)
-
-            HorizontalDivider(color = colors.borderSubtle)
-            Text("STORAGE & APP", style = typography.labelMedium, color = colors.textTertiary)
-
+            // Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                    .clickable { viewModel.clearCache() }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = spacing.lg, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Icon(Icons.Outlined.CleaningServices, null, tint = colors.accentLight)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Clear Temporary Cache", style = typography.titleSmall, color = colors.textPrimary)
-                    Text(String.format("%.2f MB used", cacheMb), style = typography.caption, color = colors.textTertiary)
-                }
-                Text("Clear", style = typography.labelMedium, color = colors.accentLight)
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.accentContainer)
-                    .border(1.dp, colors.accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                    .clickable(onClick = onNavigateToUpdates)
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.SystemUpdate, null, tint = colors.accentLight)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Software Updates & Releases", style = typography.titleSmall, color = colors.textPrimary)
-                    Text("Check GitHub for new APK releases & changelog", style = typography.caption, color = colors.textSecondary)
-                }
-                Icon(Icons.Outlined.ChevronRight, null, tint = colors.accentLight)
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(colors.surface)
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Outlined.Info, null, tint = colors.textSecondary)
-                Spacer(Modifier.width(12.dp))
                 Column {
-                    Text("AURIScut Video Editor", style = typography.titleSmall, color = colors.textPrimary)
-                    Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.GITHUB_REPO})", style = typography.caption, color = colors.textTertiary)
+                    Text("Settings", style = typography.displayMedium, color = colors.textPrimary)
+                    Text("Studio defaults, themes & motion", style = typography.caption, color = colors.textSecondary)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.accentContainer)
+                        .border(1.dp, colors.accent.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        style = typography.mono,
+                        color = colors.accentLight
+                    )
                 }
             }
 
-            Spacer(Modifier.height(96.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.lg)
+                    .padding(top = 6.dp, bottom = 116.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                // ── 1. Themes (Aurora, Daylight, Ember) ───────────────────────
+                PopInItem(key = "settings_theme", index = 0) {
+                    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+                        SectionHeading("Appearance", "Cross-fades smoothly across the studio")
+                        Spacer(Modifier.height(14.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ThemeSwatchCard(
+                                theme = AppTheme.AURORA,
+                                bgColor = AURISColors.AuroraBg,
+                                primaryColor = AURISColors.AuroraAccent,
+                                secondaryColor = AURISColors.AuroraTeal,
+                                selected = settings.appTheme == AppTheme.AURORA,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.AURORA)
+                                },
+                                modifier = Modifier.weight(1f).testTag("theme_aurora")
+                            )
+                            ThemeSwatchCard(
+                                theme = AppTheme.DAYLIGHT,
+                                bgColor = AURISColors.DaylightBg,
+                                primaryColor = AURISColors.DaylightAccent,
+                                secondaryColor = AURISColors.DaylightSecondary,
+                                selected = settings.appTheme == AppTheme.DAYLIGHT,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.DAYLIGHT)
+                                },
+                                modifier = Modifier.weight(1f).testTag("theme_daylight")
+                            )
+                            ThemeSwatchCard(
+                                theme = AppTheme.EMBER,
+                                bgColor = AURISColors.EmberBg,
+                                primaryColor = AURISColors.EmberAccent,
+                                secondaryColor = AURISColors.EmberSecondary,
+                                selected = settings.appTheme == AppTheme.EMBER,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.EMBER)
+                                },
+                                modifier = Modifier.weight(1f).testTag("theme_ember")
+                            )
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        HorizontalDivider(color = colors.borderSubtle)
+                        Spacer(Modifier.height(12.dp))
+
+                        SettingToggleRow(
+                            title = "Reduced Motion",
+                            subtitle = "Calm glow, shimmer & spring animations",
+                            checked = settings.reducedMotion,
+                            onCheckedChange = { viewModel.setReducedMotion(it) },
+                            tag = "toggle_reduced_motion"
+                        )
+                    }
+                }
+
+                // ── 2. Project Defaults (Sliding Segmented Controls) ──────────
+                PopInItem(key = "settings_defaults", index = 1) {
+                    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+                        SectionHeading("Project Defaults", "Applied to every new timeline")
+
+                        Spacer(Modifier.height(14.dp))
+                        Text("Aspect Ratio", style = typography.labelLarge, color = colors.textSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        SlidingSegmentedControl(
+                            items = AspectRatio.entries,
+                            selectedItem = settings.defaultAspectRatio,
+                            labelOf = { it.label },
+                            onSelect = { viewModel.setAspectRatio(it) },
+                            scrollable = true,
+                            modifier = Modifier.testTag("settings_aspect_ratio")
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+                        Text("Resolution", style = typography.labelLarge, color = colors.textSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        SlidingSegmentedControl(
+                            items = Resolution.entries,
+                            selectedItem = settings.defaultResolution,
+                            labelOf = { it.label },
+                            onSelect = { viewModel.setResolution(it) },
+                            modifier = Modifier.testTag("settings_resolution")
+                        )
+
+                        Spacer(Modifier.height(14.dp))
+                        Text("Frame Rate", style = typography.labelLarge, color = colors.textSecondary)
+                        Spacer(Modifier.height(6.dp))
+                        SlidingSegmentedControl(
+                            items = listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60),
+                            selectedItem = if (settings.defaultFrameRate in listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60)) {
+                                settings.defaultFrameRate
+                            } else FrameRate.FPS_30,
+                            labelOf = { it.label },
+                            onSelect = { viewModel.setFrameRate(it) },
+                            modifier = Modifier.testTag("settings_frame_rate")
+                        )
+                    }
+                }
+
+                // ── 3. Editor Behavior (Bouncy Toggles) ───────────────────────
+                PopInItem(key = "settings_behavior", index = 2) {
+                    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+                        SectionHeading("Editor Behavior", "Precision & tactile workspace controls")
+                        Spacer(Modifier.height(14.dp))
+
+                        SettingToggleRow(
+                            title = "Timeline Snapping",
+                            subtitle = "Magnetic snap to clip edges, playhead & beats",
+                            checked = settings.snappingEnabled,
+                            onCheckedChange = { viewModel.setSnapping(it) },
+                            tag = "toggle_snapping"
+                        )
+                        SettingsRowDivider()
+                        SettingToggleRow(
+                            title = "Autosave Projects",
+                            subtitle = "Save timeline edits continuously in background",
+                            checked = settings.autosaveEnabled,
+                            onCheckedChange = { viewModel.setAutosave(it) },
+                            tag = "toggle_autosave"
+                        )
+                        SettingsRowDivider()
+                        SettingToggleRow(
+                            title = "Haptic Feedback",
+                            subtitle = "Tactile ticks on snapping, scrubbing & toggles",
+                            checked = settings.hapticFeedback,
+                            onCheckedChange = { viewModel.setHaptics(it) },
+                            tag = "toggle_haptics"
+                        )
+                        SettingsRowDivider()
+                        SettingToggleRow(
+                            title = "Safe Area Guides",
+                            subtitle = "Show 90% action & 80% title safe overlays",
+                            checked = settings.showSafeZones,
+                            onCheckedChange = { viewModel.setSafeZones(it) },
+                            tag = "toggle_safe_zones"
+                        )
+                    }
+                }
+
+                // ── 4. Storage & Updates ──────────────────────────────────────
+                PopInItem(key = "settings_storage", index = 3) {
+                    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(16.dp)) {
+                        // Clear cache row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.clearCache()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("settings_clear_cache"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.accentContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.CleaningServices, null, tint = colors.accentLight, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Clear Cache", style = typography.titleSmall, color = colors.textPrimary)
+                                Text(
+                                    text = if (cacheCleared) "Cache cleared" else String.format("%.2f MB temporary files", cacheMb),
+                                    style = typography.caption,
+                                    color = if (cacheCleared) colors.success else colors.textTertiary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.accentContainer)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Clear", style = typography.labelMedium, color = colors.accentLight)
+                            }
+                        }
+
+                        SettingsRowDivider()
+
+                        // Software Updates row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    haptic(AurisHaptics.CLICK)
+                                    onNavigateToUpdates()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .testTag("settings_updates_row"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.tealContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.SystemUpdate, null, tint = colors.teal, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("Software Updates", style = typography.titleSmall, color = colors.textPrimary)
+                                Text("Release ${BuildConfig.VERSION_NAME} · ${BuildConfig.GITHUB_REPO}", style = typography.caption, color = colors.textTertiary)
+                            }
+                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun SettingSwitch(
+private fun ThemeSwatchCard(
+    theme: AppTheme,
+    bgColor: Color,
+    primaryColor: Color,
+    secondaryColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val reducedMotion = AURIScutTheme.reducedMotion
+
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.accent else colors.borderSubtle,
+        animationSpec = tween(if (reducedMotion) 0 else 280),
+        label = "swatchBorder"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.03f else 1f,
+        animationSpec = if (reducedMotion) tween(0) else spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium),
+        label = "swatchScale"
+    )
+
+    Column(
+        modifier = modifier
+            .scale(scale)
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) colors.accentContainer.copy(alpha = 0.55f) else colors.surfaceHighest.copy(alpha = 0.55f))
+            .border(if (selected) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Mini theme canvas preview
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(bgColor)
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                .padding(7.dp)
+        ) {
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(primaryColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(secondaryColor)
+                )
+            }
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(primaryColor, secondaryColor))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(9.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            text = theme.label,
+            style = typography.labelLarge.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+            color = if (selected) colors.textPrimary else colors.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun SectionHeading(title: String, subtitle: String) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    Column {
+        Text(title, style = typography.titleLarge, color = colors.textPrimary)
+        Text(subtitle, style = typography.caption, color = colors.textTertiary)
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    colors: AURISColorScheme,
-    typography: AURISTypography
+    tag: String
 ) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, style = typography.titleSmall, color = colors.textPrimary)
             Text(subtitle, style = typography.caption, color = colors.textTertiary)
         }
-        Switch(
+        AurisBouncySwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = colors.textPrimary,
-                checkedTrackColor = colors.accent
-            )
+            modifier = Modifier.testTag(tag)
         )
     }
+}
+
+@Composable
+private fun SettingsRowDivider() {
+    Spacer(Modifier.height(8.dp))
+    HorizontalDivider(color = AURIScutTheme.colors.borderSubtle)
+    Spacer(Modifier.height(8.dp))
 }

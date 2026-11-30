@@ -235,7 +235,8 @@ data class TextClipData(
     val lineHeight: Float = 1.2f,
     val animation: TextAnimation = TextAnimation.NONE,
     val isVertical: Boolean = false,
-    val isCurved: Boolean = false
+    val isCurved: Boolean = false,
+    val wordHighlightEnabled: Boolean = false
 )
 
 enum class TextAlignment { LEFT, CENTER, RIGHT }
@@ -343,7 +344,15 @@ data class TimelineState(
 
 // ── Tool Panel ─────────────────────────────────────────────────────────────────
 enum class ToolPanel {
-    MEDIA, AUDIO, TEXT, CAPTIONS, STICKERS, EFFECTS, TRANSITIONS, FILTERS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
+    TRIM, SPEED, FILTERS, TEXT, AUDIO, CAPTIONS,
+    MEDIA, STICKERS, EFFECTS, TRANSITIONS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
+}
+
+// ── App Theme ──────────────────────────────────────────────────────────────────
+enum class AppTheme(val label: String, val subtitle: String, val isLight: Boolean) {
+    AURORA("Aurora", "Near-black · Violet & Teal", false),
+    DAYLIGHT("Daylight", "Light · White, Violet & Pink", true),
+    EMBER("Ember", "Warm Dark · Orange & Pink", false)
 }
 
 // ── Templates ──────────────────────────────────────────────────────────────────

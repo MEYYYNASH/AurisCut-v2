@@ -1,5 +1,10 @@
 package com.auriscut.app.ui.screens.editor.panels
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -12,13 +17,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.auriscut.app.data.model.*
+import com.auriscut.app.ui.components.AurisBouncySwitch
+import com.auriscut.app.ui.components.AurisHaptics
+import com.auriscut.app.ui.components.SlidingSegmentedControl
+import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.screens.editor.EditorViewModel
+import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 @Composable
 fun ToolPanelContent(
@@ -27,7 +43,8 @@ fun ToolPanelContent(
     hasCopiedKeyframes: Boolean,
     isComparingOriginal: Boolean,
     isRecordingVoiceover: Boolean,
-    onClose: () -> Unit,
+    onApply: () -> Unit,
+    onCancel: () -> Unit,
     onPickVideo: () -> Unit,
     onPickOverlayVideo: () -> Unit,
     onPickPhoto: () -> Unit,
@@ -40,12 +57,54 @@ fun ToolPanelContent(
     spacing: AURISSpacing,
     modifier: Modifier = Modifier
 ) {
+    val haptic = rememberAurisHaptics()
+    val sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+
+    val title = when (panel) {
+        ToolPanel.TRIM        -> "Trim"
+        ToolPanel.SPEED       -> "Speed"
+        ToolPanel.FILTERS     -> "Filters"
+        ToolPanel.TEXT        -> "Text"
+        ToolPanel.AUDIO       -> "Audio"
+        ToolPanel.CAPTIONS    -> "Captions"
+        ToolPanel.MEDIA       -> "Import Media"
+        ToolPanel.EFFECTS     -> "Effects"
+        ToolPanel.TRANSITIONS -> "Transitions"
+        ToolPanel.TRANSFORM   -> "Transform"
+        ToolPanel.KEYFRAMES   -> "Keyframes"
+        ToolPanel.STICKERS    -> "Stickers"
+        ToolPanel.AI_STUDIO   -> "AI Studio"
+        ToolPanel.NONE        -> ""
+    }
+
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-            .background(colors.surfaceElevated)
+            .clip(sheetShape)
+            .background(if (colors.isLight) colors.surface else colors.surfaceElevated)
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(colors.accent.copy(alpha = 0.42f), colors.borderSubtle)
+                ),
+                shape = sheetShape
+            )
     ) {
-        // Header bar with drag handle & close button
+        // Subtle drag handle
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(colors.border)
+            )
+        }
+
+        // Slide-up sheet header with Cancel / Title / Apply
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -53,44 +112,244 @@ fun ToolPanelContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            TextButton(
+                onClick = { haptic(AurisHaptics.TICK); onCancel() },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .height(34.dp)
+                    .testTag("tool_panel_cancel_button")
+            ) {
+                Text("Cancel", style = typography.labelLarge, color = colors.textSecondary)
+            }
+
             Text(
-                text = panel.name.replace("_", " ").lowercase().replaceFirstChar { it.uppercase() },
-                style = typography.labelLarge,
-                color = colors.textSecondary
+                text = title,
+                style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
             )
+
             Box(
                 modifier = Modifier
-                    .size(34.dp, 4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(colors.border)
-            )
-            IconButton(onClick = onClose, modifier = Modifier.size(24.dp)) {
-                Icon(Icons.Outlined.Close, "Close Panel", tint = colors.textTertiary, modifier = Modifier.size(16.dp))
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
+                    .clickable {
+                        haptic(AurisHaptics.CLICK)
+                        onApply()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .testTag("tool_panel_apply_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Apply",
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White
+                )
             }
         }
 
-        HorizontalDivider(color = colors.borderSubtle)
+        HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
 
-        when (panel) {
-            ToolPanel.FILTERS     -> ColorAdjustPanel(selectedClip, isComparingOriginal, viewModel, colors, typography, spacing)
-            ToolPanel.EFFECTS     -> EffectsPanel(selectedClip, viewModel, colors, typography, spacing)
-            ToolPanel.TEXT        -> TextPanel(selectedClip, viewModel, colors, typography, spacing)
-            ToolPanel.AUDIO       -> AudioPanel(selectedClip, isRecordingVoiceover, onPickAudio, onToggleVoiceoverRecord, viewModel, colors, typography, spacing)
-            ToolPanel.TRANSITIONS -> TransitionsPanel(selectedClip, viewModel, colors, typography, spacing)
-            ToolPanel.TRANSFORM   -> TransformPanel(selectedClip, viewModel, colors, typography, spacing)
-            ToolPanel.KEYFRAMES   -> KeyframesPanel(selectedClip, hasCopiedKeyframes, viewModel, colors, typography, spacing)
-            ToolPanel.AI_STUDIO   -> AIStudioPanel(colors, typography, spacing)
-            ToolPanel.MEDIA       -> MediaPanel(onPickVideo, onPickOverlayVideo, onPickPhoto, onPickAudio, colors, typography, spacing)
-            ToolPanel.CAPTIONS    -> CaptionsPanel(onPickSrtFile, viewModel, colors, typography, spacing)
-            ToolPanel.STICKERS    -> StickersPanel(viewModel, colors, typography, spacing)
-            ToolPanel.NONE        -> {}
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            when (panel) {
+                ToolPanel.TRIM        -> TrimPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.SPEED       -> SpeedPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.FILTERS     -> FiltersPanel(selectedClip, isComparingOriginal, viewModel, colors, typography, spacing)
+                ToolPanel.TEXT        -> TextPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.AUDIO       -> AudioPanel(selectedClip, isRecordingVoiceover, onPickAudio, onToggleVoiceoverRecord, viewModel, colors, typography, spacing)
+                ToolPanel.CAPTIONS    -> CaptionsPanel(selectedClip, onPickSrtFile, viewModel, colors, typography, spacing)
+                ToolPanel.MEDIA       -> MediaPanel(onPickVideo, onPickOverlayVideo, onPickPhoto, onPickAudio, colors, typography, spacing)
+                ToolPanel.EFFECTS     -> EffectsPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.TRANSITIONS -> TransitionsPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.TRANSFORM   -> TransformPanel(selectedClip, viewModel, colors, typography, spacing)
+                ToolPanel.KEYFRAMES   -> KeyframesPanel(selectedClip, hasCopiedKeyframes, viewModel, colors, typography, spacing)
+                ToolPanel.STICKERS    -> StickersPanel(viewModel, colors, typography, spacing)
+                ToolPanel.AI_STUDIO   -> AIStudioPanel(viewModel, colors, typography, spacing)
+                ToolPanel.NONE        -> Unit
+            }
         }
     }
 }
 
-// ── Color Adjust & Filter Presets Panel ────────────────────────────────────────
+// ── 1. Trim Panel ──────────────────────────────────────────────────────────────
 @Composable
-private fun ColorAdjustPanel(
+private fun TrimPanel(
+    selectedClip: Clip?,
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography,
+    spacing: AURISSpacing
+) {
+    if (selectedClip == null) {
+        EmptySelectionMessage("Select a clip on the timeline to trim", colors, typography)
+        return
+    }
+
+    val haptic = rememberAurisHaptics()
+    val sourceMs = selectedClip.sourceDurationMs.coerceAtLeast(selectedClip.durationMs).coerceAtLeast(500L)
+    var inMs by remember(selectedClip.id, selectedClip.trimStartMs) {
+        mutableStateOf(selectedClip.trimStartMs.coerceIn(0L, (sourceMs - 250L).coerceAtLeast(0L)).toFloat())
+    }
+    var outMs by remember(selectedClip.id, selectedClip.trimStartMs, selectedClip.durationMs) {
+        mutableStateOf((selectedClip.trimStartMs + selectedClip.durationMs).coerceIn(250L, sourceMs).toFloat())
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Duration badge + quick split/reset actions
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Duration", style = typography.labelMedium, color = colors.textSecondary)
+                Text(
+                    text = formatTimecode((outMs - inMs).roundToLong().coerceAtLeast(250L)),
+                    style = typography.mono,
+                    color = colors.accentLight,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.accentContainer)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                SmallActionPill("Split", Icons.Outlined.ContentCut, colors, typography, highlighted = true) {
+                    haptic(AurisHaptics.CLICK)
+                    viewModel.splitClipAtPlayhead()
+                }
+                SmallActionPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
+                    haptic(AurisHaptics.TICK)
+                    inMs = 0f
+                    outMs = sourceMs.toFloat()
+                    viewModel.trimClipEdges(selectedClip.id, selectedClip.startTimeMs, sourceMs, 0L, 0L, commit = true)
+                }
+            }
+        }
+
+        CompactSlider(
+            label = "Trim In",
+            value = inMs,
+            range = 0f..(outMs - 250f).coerceAtLeast(1f),
+            valueText = formatTimecode(inMs.roundToLong()),
+            colors = colors,
+            typography = typography
+        ) { newIn ->
+            inMs = newIn
+            val dur = (outMs - newIn).roundToLong().coerceAtLeast(250L)
+            val trimEnd = (sourceMs - newIn.roundToLong() - dur).coerceAtLeast(0L)
+            viewModel.trimClipEdges(selectedClip.id, selectedClip.startTimeMs, dur, newIn.roundToLong(), trimEnd, commit = false)
+        }
+
+        CompactSlider(
+            label = "Trim Out",
+            value = outMs,
+            range = (inMs + 250f).coerceAtMost(sourceMs.toFloat())..sourceMs.toFloat().coerceAtLeast(inMs + 251f),
+            valueText = formatTimecode(outMs.roundToLong()),
+            colors = colors,
+            typography = typography
+        ) { newOut ->
+            outMs = newOut
+            val dur = (newOut - inMs).roundToLong().coerceAtLeast(250L)
+            val trimEnd = (sourceMs - inMs.roundToLong() - dur).coerceAtLeast(0L)
+            viewModel.trimClipEdges(selectedClip.id, selectedClip.startTimeMs, dur, inMs.roundToLong(), trimEnd, commit = false)
+        }
+    }
+}
+
+// ── 2. Speed Panel (0.5x – 2x) ─────────────────────────────────────────────────
+@Composable
+private fun SpeedPanel(
+    selectedClip: Clip?,
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography,
+    spacing: AURISSpacing
+) {
+    if (selectedClip == null) {
+        EmptySelectionMessage("Select a clip to adjust playback speed", colors, typography)
+        return
+    }
+
+    val presets = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+    var speedVal by remember(selectedClip.id, selectedClip.speed) {
+        mutableStateOf(selectedClip.speed.coerceIn(0.5f, 2.0f))
+    }
+    val nearestPreset = presets.minByOrNull { kotlin.math.abs(it - speedVal) } ?: 1.0f
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SlidingSegmentedControl(
+            items = presets,
+            selectedItem = nearestPreset,
+            labelOf = { spd ->
+                if (spd == 1.0f) "1x"
+                else if (spd == 2.0f) "2x"
+                else "${spd}x"
+            },
+            onSelect = { spd ->
+                speedVal = spd
+                viewModel.updateClipSpeed(selectedClip.id, spd)
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        CompactSlider(
+            label = "Fine Speed",
+            value = speedVal,
+            range = 0.5f..2.0f,
+            valueText = String.format("%.2fx", speedVal),
+            colors = colors,
+            typography = typography
+        ) { newSpd ->
+            speedVal = newSpd
+            viewModel.updateClipSpeed(selectedClip.id, newSpd)
+        }
+
+        if (selectedClip.type == ClipType.VIDEO) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Reverse Playback", style = typography.titleSmall, color = colors.textPrimary)
+                    Text("Plays clip backwards on export", style = typography.caption, color = colors.textTertiary)
+                }
+                AurisBouncySwitch(
+                    checked = selectedClip.isReversed,
+                    onCheckedChange = { viewModel.toggleClipReverse(selectedClip.id) }
+                )
+            }
+        }
+    }
+}
+
+// ── 3. Filters Panel (6 Curated Live Looks + Collapsible Fine Adjust) ──────────
+private data class LookSwatch(
+    val preset: ColorPreset,
+    val title: String,
+    val colors: List<Color>
+)
+
+@Composable
+private fun FiltersPanel(
     selectedClip: Clip?,
     isComparing: Boolean,
     viewModel: EditorViewModel,
@@ -99,169 +358,176 @@ private fun ColorAdjustPanel(
     spacing: AURISSpacing
 ) {
     if (selectedClip == null) {
-        EmptySelectionMessage("Select a video or image clip to adjust color", colors, typography)
+        EmptySelectionMessage("Select a video or photo clip to apply looks", colors, typography)
         return
     }
 
+    val haptic = rememberAurisHaptics()
     var grade by remember(selectedClip.id, selectedClip.colorGrade) { mutableStateOf(selectedClip.colorGrade) }
+    var showFineAdjust by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Preset filters row
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ColorPreset.entries) { preset ->
-                val active = selectedClip.colorPreset == preset
-                FilterChip(
-                    selected = active,
-                    onClick = { viewModel.applyColorPreset(selectedClip.id, preset) },
-                    label = { Text(preset.label, style = typography.labelSmall) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = colors.accentContainer,
-                        selectedLabelColor = colors.accentLight
-                    )
-                )
-            }
-        }
-
-        // Quick actions row: Auto Color, Reset, Compare
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallActionPill("Auto Color", Icons.Outlined.AutoFixHigh, colors, typography) {
-                viewModel.autoColorClip(selectedClip.id)
-            }
-            SmallActionPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
-                viewModel.resetColorGrade(selectedClip.id)
-            }
-            SmallActionPill(
-                label = if (isComparing) "Comparing" else "Compare",
-                icon = Icons.Outlined.Compare,
-                colors = colors,
-                typography = typography,
-                highlighted = isComparing
-            ) {
-                viewModel.setComparingOriginal(!isComparing)
-            }
-        }
-
-        // Color adjustment sliders
-        CompactSlider("Brightness", grade.brightness, -1f..1f, colors, typography) {
-            grade = grade.copy(brightness = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Contrast", grade.contrast, -1f..1f, colors, typography) {
-            grade = grade.copy(contrast = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Saturation", grade.saturation, -1f..1f, colors, typography) {
-            grade = grade.copy(saturation = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Exposure", grade.exposure, -1f..1f, colors, typography) {
-            grade = grade.copy(exposure = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Temp", grade.temperature, -1f..1f, colors, typography) {
-            grade = grade.copy(temperature = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Tint", grade.tint, -1f..1f, colors, typography) {
-            grade = grade.copy(tint = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Highlights", grade.highlights, -1f..1f, colors, typography) {
-            grade = grade.copy(highlights = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Shadows", grade.shadows, -1f..1f, colors, typography) {
-            grade = grade.copy(shadows = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Sharpen", grade.sharpen, 0f..1f, colors, typography) {
-            grade = grade.copy(sharpen = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Fade", grade.fade, 0f..1f, colors, typography) {
-            grade = grade.copy(fade = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Vignette", grade.vignette, 0f..1f, colors, typography) {
-            grade = grade.copy(vignette = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-        CompactSlider("Grain", grade.grain, 0f..1f, colors, typography) {
-            grade = grade.copy(grain = it); viewModel.updateColorGrade(selectedClip.id, grade)
-        }
-    }
-}
-
-// ── Effects & Speed Panel ──────────────────────────────────────────────────────
-@Composable
-private fun EffectsPanel(
-    selectedClip: Clip?,
-    viewModel: EditorViewModel,
-    colors: AURISColorScheme,
-    typography: AURISTypography,
-    spacing: AURISSpacing
-) {
-    if (selectedClip == null) {
-        EmptySelectionMessage("Select a clip to apply effects or speed", colors, typography)
-        return
+    // Original + 6 signature looks (live on preview)
+    val looks = remember {
+        listOf(
+            LookSwatch(ColorPreset.NONE, "Original", listOf(Color(0xFF3E3B52), Color(0xFF211E30))),
+            LookSwatch(ColorPreset.VIVID, "Vivid", listOf(Color(0xFFFF3D9A), Color(0xFF00E5FF))),
+            LookSwatch(ColorPreset.CINEMATIC, "Cinema", listOf(Color(0xFF0F6B7A), Color(0xFFFF8C2E))),
+            LookSwatch(ColorPreset.WARM, "Golden", listOf(Color(0xFFFFB74D), Color(0xFFFF6D3B))),
+            LookSwatch(ColorPreset.COOL, "Arctic", listOf(Color(0xFF42A5F5), Color(0xFF26C6DA))),
+            LookSwatch(ColorPreset.VINTAGE, "Vintage", listOf(Color(0xFFD6A56B), Color(0xFF5D406B))),
+            LookSwatch(ColorPreset.BW, "Mono", listOf(Color(0xFFECECEC), Color(0xFF232329)))
+        )
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Speed quick selector
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text("Speed", style = typography.labelMedium, color = colors.textSecondary)
-            listOf(0.5f, 1f, 1.5f, 2f, 3f).forEach { spd ->
-                val active = kotlin.math.abs(selectedClip.speed - spd) < 0.05f
-                FilterChip(
-                    selected = active,
-                    onClick = { viewModel.updateClipSpeed(selectedClip.id, spd) },
-                    label = { Text("${spd}x", style = typography.caption) }
-                )
-            }
-        }
-
-        // VFX Effect chips
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(EffectType.entries) { effect ->
-                val activeItem = selectedClip.effects.find { it.effectType == effect }
-                val isActive = activeItem != null
-                Box(
+        // 6 Visual Look Cards (+ Original)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(looks) { look ->
+                val selected = selectedClip.colorPreset == look.preset
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isActive) colors.accentContainer else colors.surface)
-                        .border(1.dp, if (isActive) colors.accent else colors.border, RoundedCornerShape(10.dp))
-                        .clickable { viewModel.toggleOrAddEffect(selectedClip.id, effect) }
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .width(64.dp)
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.applyColorPreset(selectedClip.id, look.preset)
+                        }
+                        .testTag("filter_look_${look.preset.name.lowercase()}")
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Brush.linearGradient(look.colors))
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) colors.accent else colors.borderSubtle,
+                                shape = RoundedCornerShape(16.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.Check, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        } else if (look.preset == ColorPreset.NONE) {
+                            Icon(Icons.Outlined.Block, null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(5.dp))
                     Text(
-                        effect.label,
-                        style = typography.labelMedium,
-                        color = if (isActive) colors.accentLight else colors.textSecondary
+                        text = look.title,
+                        style = typography.labelSmall.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                        color = if (selected) colors.accentLight else colors.textSecondary,
+                        maxLines = 1
                     )
                 }
             }
         }
 
-        // Active effect intensity sliders
-        selectedClip.effects.forEach { effectItem ->
-            CompactSlider(
-                label = effectItem.effectType.label,
-                value = effectItem.intensity,
-                range = 0f..1f,
+        // Calm secondary row (Auto Color, Compare, Fine Adjust toggle)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SmallActionPill("Auto", Icons.Outlined.AutoFixHigh, colors, typography) {
+                haptic(AurisHaptics.TICK)
+                viewModel.autoColorClip(selectedClip.id)
+            }
+            SmallActionPill(
+                label = if (isComparing) "Original" else "Compare",
+                icon = Icons.Outlined.Compare,
                 colors = colors,
-                typography = typography
-            ) { newVal ->
-                viewModel.updateEffectIntensity(selectedClip.id, effectItem.id, newVal)
+                typography = typography,
+                highlighted = isComparing
+            ) {
+                haptic(AurisHaptics.TICK)
+                viewModel.setComparingOriginal(!isComparing)
+            }
+            SmallActionPill(
+                label = if (showFineAdjust) "Hide Adjust" else "Fine Adjust",
+                icon = Icons.Outlined.Tune,
+                colors = colors,
+                typography = typography,
+                highlighted = showFineAdjust
+            ) {
+                haptic(AurisHaptics.TICK)
+                showFineAdjust = !showFineAdjust
+            }
+            Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = {
+                    haptic(AurisHaptics.TICK)
+                    viewModel.resetColorGrade(selectedClip.id)
+                },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(Icons.Outlined.RestartAlt, "Reset Grade", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+            }
+        }
+
+        // Secondary 12 sliders tucked cleanly until Fine Adjust is opened
+        AnimatedVisibility(
+            visible = showFineAdjust,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompactSlider("Brightness", grade.brightness, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(brightness = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Contrast", grade.contrast, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(contrast = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Saturation", grade.saturation, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(saturation = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Exposure", grade.exposure, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(exposure = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Temp", grade.temperature, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(temperature = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Tint", grade.tint, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(tint = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Highlights", grade.highlights, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(highlights = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Shadows", grade.shadows, -1f..1f, null, colors, typography) {
+                    grade = grade.copy(shadows = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Sharpen", grade.sharpen, 0f..1f, null, colors, typography) {
+                    grade = grade.copy(sharpen = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Fade", grade.fade, 0f..1f, null, colors, typography) {
+                    grade = grade.copy(fade = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Vignette", grade.vignette, 0f..1f, null, colors, typography) {
+                    grade = grade.copy(vignette = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
+                CompactSlider("Grain", grade.grain, 0f..1f, null, colors, typography) {
+                    grade = grade.copy(grain = it); viewModel.updateColorGrade(selectedClip.id, grade)
+                }
             }
         }
     }
 }
 
-// ── Text & Typography Panel ────────────────────────────────────────────────────
+// ── 4. Text Panel ──────────────────────────────────────────────────────────────
 @Composable
 private fun TextPanel(
     selectedClip: Clip?,
@@ -270,18 +536,21 @@ private fun TextPanel(
     typography: AURISTypography,
     spacing: AURISSpacing
 ) {
+    val haptic = rememberAurisHaptics()
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallActionPill("Add Text", Icons.Outlined.Title, colors, typography) {
-                viewModel.addTextClip(TextClipData(text = "Title Text"), isSubtitle = false)
+            SmallActionPill("Add Title", Icons.Outlined.Title, colors, typography, highlighted = true) {
+                haptic(AurisHaptics.CLICK)
+                viewModel.addTextClip(TextClipData(text = "Title Text", fontSize = 30f), isSubtitle = false)
             }
             SmallActionPill("Add Subtitle", Icons.Outlined.ClosedCaption, colors, typography) {
+                haptic(AurisHaptics.CLICK)
                 viewModel.addTextClip(TextClipData(text = "Subtitle line", fontSize = 18f), isSubtitle = true)
             }
         }
@@ -297,24 +566,25 @@ private fun TextPanel(
                 },
                 label = { Text("Text Content", style = typography.caption) },
                 singleLine = true,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            CompactSlider("Size", td.fontSize, 12f..72f, colors, typography) {
+            CompactSlider("Size", td.fontSize, 12f..72f, "${td.fontSize.roundToInt()}pt", colors, typography) {
                 viewModel.updateTextClip(selectedClip.id, td.copy(fontSize = it))
             }
 
             // Color swatches
-            val palette = listOf(0xFFFFFFFFL, 0xFFFFB930L, 0xFF7C4DFFL, 0xFF00D4AAL, 0xFFFF4757L, 0xFF111111L)
+            val palette = listOf(0xFFFFFFFFL, 0xFFFFB930L, 0xFF7C5CFFL, 0xFF2FD4C4L, 0xFFFF3D7FL, 0xFF111111L)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Color", style = typography.caption, color = colors.textSecondary)
+                Text("Color", style = typography.labelSmall, color = colors.textSecondary)
                 palette.forEach { hex ->
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(24.dp)
                             .clip(CircleShape)
                             .background(Color(hex))
                             .border(
@@ -322,18 +592,23 @@ private fun TextPanel(
                                 if (td.color == hex) colors.accent else colors.border,
                                 CircleShape
                             )
-                            .clickable { viewModel.updateTextClip(selectedClip.id, td.copy(color = hex)) }
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                viewModel.updateTextClip(selectedClip.id, td.copy(color = hex))
+                            }
                     )
                 }
             }
 
-            // Animation presets
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(TextAnimation.entries) { anim ->
                     FilterChip(
                         selected = td.animation == anim,
-                        onClick = { viewModel.updateTextClip(selectedClip.id, td.copy(animation = anim)) },
-                        label = { Text(anim.label, style = typography.caption) }
+                        onClick = {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.updateTextClip(selectedClip.id, td.copy(animation = anim))
+                        },
+                        label = { Text(anim.label, style = typography.labelSmall) }
                     )
                 }
             }
@@ -341,7 +616,7 @@ private fun TextPanel(
     }
 }
 
-// ── Audio & SFX Panel ──────────────────────────────────────────────────────────
+// ── 5. Audio Panel (Volume + Beat Sync + Music/VO/SFX) ─────────────────────────
 @Composable
 private fun AudioPanel(
     selectedClip: Clip?,
@@ -353,61 +628,358 @@ private fun AudioPanel(
     typography: AURISTypography,
     spacing: AURISSpacing
 ) {
+    val haptic = rememberAurisHaptics()
+    var selectedBpm by remember { mutableStateOf(120) }
+    var showExtras by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallActionPill("Import Music", Icons.Outlined.LibraryMusic, colors, typography, onClick = onPickAudio)
-            SmallActionPill(
-                label = if (isRecordingVoiceover) "Stop Rec" else "Voiceover",
-                icon = if (isRecordingVoiceover) Icons.Outlined.Stop else Icons.Outlined.Mic,
+        // Volume slider prominently first when a clip is selected
+        if (selectedClip != null) {
+            var vol by remember(selectedClip.id, selectedClip.volume) { mutableStateOf(selectedClip.volume) }
+            CompactSlider(
+                label = "Volume",
+                value = vol,
+                range = 0f..2f,
+                valueText = "${(vol * 100).roundToInt()}%",
                 colors = colors,
-                typography = typography,
-                highlighted = isRecordingVoiceover,
-                onClick = onToggleVoiceoverRecord
-            )
+                typography = typography
+            ) {
+                vol = it
+                viewModel.updateClipAudio(selectedClip.id, it, selectedClip.fadeInMs, selectedClip.fadeOutMs, selectedClip.isMuted)
+            }
+        }
+
+        // Beat Sync card (detects audio peaks or lays steady BPM markers on the ruler)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.teal.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Outlined.GraphicEq, null, tint = colors.teal, modifier = Modifier.size(16.dp))
+                    Text("Beat Sync", style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(90, 120, 140).forEach { bpm ->
+                        val active = selectedBpm == bpm
+                        Text(
+                            text = "$bpm BPM",
+                            style = typography.mono.copy(fontSize = 10.sp),
+                            color = if (active) Color.White else colors.textSecondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) colors.teal else colors.surfaceHighest)
+                                .clickable {
+                                    haptic(AurisHaptics.TICK)
+                                    selectedBpm = bpm
+                                }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
+                    .clickable {
+                        haptic(AurisHaptics.CLICK)
+                        viewModel.syncBeatsForProject(selectedBpm)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("audio_beat_sync_button")
+            ) {
+                Text("Sync", style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+            }
+        }
+
+        // Primary audio actions
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                SmallActionPill("Music", Icons.Outlined.LibraryMusic, colors, typography, onClick = onPickAudio)
+            }
+            item {
+                SmallActionPill(
+                    label = if (isRecordingVoiceover) "Stop Rec" else "Voiceover",
+                    icon = if (isRecordingVoiceover) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                    colors = colors,
+                    typography = typography,
+                    highlighted = isRecordingVoiceover,
+                    onClick = onToggleVoiceoverRecord
+                )
+            }
             if (selectedClip?.type == ClipType.VIDEO) {
-                SmallActionPill("Extract Audio", Icons.Outlined.AudioFile, colors, typography) {
-                    viewModel.extractAudioFromSelectedClip()
+                item {
+                    SmallActionPill("Extract", Icons.Outlined.AudioFile, colors, typography) {
+                        haptic(AurisHaptics.CLICK)
+                        viewModel.extractAudioFromSelectedClip()
+                    }
+                }
+            }
+            item {
+                SmallActionPill(
+                    label = if (showExtras) "Less" else "Fades & SFX",
+                    icon = Icons.Outlined.Tune,
+                    colors = colors,
+                    typography = typography,
+                    highlighted = showExtras
+                ) {
+                    haptic(AurisHaptics.TICK)
+                    showExtras = !showExtras
                 }
             }
         }
 
-        if (selectedClip != null) {
-            var vol by remember(selectedClip.id, selectedClip.volume) { mutableStateOf(selectedClip.volume) }
-            var fadeIn by remember(selectedClip.id, selectedClip.fadeInMs) { mutableStateOf(selectedClip.fadeInMs.toFloat()) }
-            var fadeOut by remember(selectedClip.id, selectedClip.fadeOutMs) { mutableStateOf(selectedClip.fadeOutMs.toFloat()) }
-
-            CompactSlider("Volume", vol, 0f..2f, colors, typography) {
-                vol = it
-                viewModel.updateClipAudio(selectedClip.id, it, fadeIn.toLong(), fadeOut.toLong(), selectedClip.isMuted)
-            }
-            CompactSlider("Fade In (ms)", fadeIn, 0f..3000f, colors, typography) {
-                fadeIn = it
-                viewModel.updateClipAudio(selectedClip.id, vol, it.toLong(), fadeOut.toLong(), selectedClip.isMuted)
-            }
-            CompactSlider("Fade Out (ms)", fadeOut, 0f..3000f, colors, typography) {
-                fadeOut = it
-                viewModel.updateClipAudio(selectedClip.id, vol, fadeIn.toLong(), it.toLong(), selectedClip.isMuted)
-            }
-        }
-
-        Text("Built-in Sound Effects", style = typography.labelMedium, color = colors.textSecondary)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf("Pop", "Whoosh", "Chime", "Riser", "Click")) { sfx ->
-                SmallActionPill(sfx, Icons.Outlined.GraphicEq, colors, typography) {
-                    viewModel.addBuiltInSfx(sfx)
+        AnimatedVisibility(
+            visible = showExtras,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (selectedClip != null) {
+                    var fadeIn by remember(selectedClip.id, selectedClip.fadeInMs) { mutableStateOf(selectedClip.fadeInMs.toFloat()) }
+                    var fadeOut by remember(selectedClip.id, selectedClip.fadeOutMs) { mutableStateOf(selectedClip.fadeOutMs.toFloat()) }
+                    CompactSlider("Fade In", fadeIn, 0f..3000f, "${fadeIn.roundToInt()}ms", colors, typography) {
+                        fadeIn = it
+                        viewModel.updateClipAudio(selectedClip.id, selectedClip.volume, it.toLong(), fadeOut.toLong(), selectedClip.isMuted)
+                    }
+                    CompactSlider("Fade Out", fadeOut, 0f..3000f, "${fadeOut.roundToInt()}ms", colors, typography) {
+                        fadeOut = it
+                        viewModel.updateClipAudio(selectedClip.id, selectedClip.volume, fadeIn.toLong(), it.toLong(), selectedClip.isMuted)
+                    }
+                }
+                Text("Built-in SFX", style = typography.labelMedium, color = colors.textSecondary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Pop", "Whoosh", "Chime", "Riser", "Click")) { sfx ->
+                        SmallActionPill(sfx, Icons.Outlined.GraphicEq, colors, typography) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.addBuiltInSfx(sfx)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-// ── Transitions Panel ──────────────────────────────────────────────────────────
+// ── 6. Captions Panel (Auto Captions + Word-by-Word Highlight + SRT) ───────────
+@Composable
+private fun CaptionsPanel(
+    selectedClip: Clip?,
+    onPickSrtFile: () -> Unit,
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography,
+    spacing: AURISSpacing
+) {
+    val haptic = rememberAurisHaptics()
+    val clipboard = LocalClipboardManager.current
+    var scriptInput by remember { mutableStateOf("") }
+    var exportedNotice by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Auto Captions card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Auto Captions", style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = colors.textPrimary)
+                Text("Timed cues with word-by-word highlight", style = typography.caption, color = colors.textTertiary)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
+                    .clickable {
+                        haptic(AurisHaptics.CLICK)
+                        viewModel.generateAutoCaptions(scriptInput)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .testTag("auto_captions_generate_button")
+            ) {
+                Text("Generate", style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), color = Color.White)
+            }
+        }
+
+        // Optional script input
+        OutlinedTextField(
+            value = scriptInput,
+            onValueChange = { scriptInput = it },
+            placeholder = { Text("Optional: paste lines (one cue per line)", style = typography.caption) },
+            maxLines = 2,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Word-by-word toggle for currently selected text/caption clip
+        val td = selectedClip?.textData
+        if (selectedClip != null && td != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Word-by-Word Highlight", style = typography.titleSmall, color = colors.textPrimary)
+                    Text("Highlights active word on preview", style = typography.caption, color = colors.textTertiary)
+                }
+                AurisBouncySwitch(
+                    checked = td.wordHighlightEnabled,
+                    onCheckedChange = { enabled ->
+                        viewModel.toggleCaptionWordHighlight(selectedClip.id, enabled)
+                    }
+                )
+            }
+        }
+
+        // Manual & SRT tools
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                SmallActionPill("Add Cue", Icons.Outlined.Subtitles, colors, typography) {
+                    haptic(AurisHaptics.TICK)
+                    viewModel.addTextClip(
+                        TextClipData(text = "New caption line", fontSize = 20f, wordHighlightEnabled = true),
+                        isSubtitle = true
+                    )
+                }
+            }
+            item {
+                SmallActionPill("Import SRT/VTT", Icons.Outlined.FileUpload, colors, typography, onClick = onPickSrtFile)
+            }
+            item {
+                SmallActionPill("Copy SRT", Icons.Outlined.ContentCopy, colors, typography) {
+                    val srt = viewModel.exportSubtitlesSrt()
+                    if (srt.isNotBlank()) {
+                        clipboard.setText(AnnotatedString(srt))
+                        exportedNotice = "Copied SRT subtitles to clipboard"
+                    } else {
+                        exportedNotice = "No subtitle clips to export"
+                    }
+                }
+            }
+        }
+
+        exportedNotice?.let {
+            Text(it, style = typography.caption, color = colors.teal)
+        }
+    }
+}
+
+// ── Secondary Panels (Media, Effects, Transitions, Transform, Keyframes, Stickers, AI) ──
+@Composable
+private fun MediaPanel(
+    onPickVideo: () -> Unit,
+    onPickOverlayVideo: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onPickAudio: () -> Unit,
+    colors: AURISColorScheme,
+    typography: AURISTypography,
+    spacing: AURISSpacing
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("Import Media to Timeline", style = typography.titleSmall, color = colors.textPrimary)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item { SmallActionPill("Video (V1)", Icons.Outlined.Videocam, colors, typography, highlighted = true, onClick = onPickVideo) }
+            item { SmallActionPill("Overlay (OV1)", Icons.Outlined.Layers, colors, typography, onClick = onPickOverlayVideo) }
+            item { SmallActionPill("Photo", Icons.Outlined.Photo, colors, typography, onClick = onPickPhoto) }
+            item { SmallActionPill("Audio", Icons.Outlined.AudioFile, colors, typography, onClick = onPickAudio) }
+        }
+    }
+}
+
+@Composable
+private fun EffectsPanel(
+    selectedClip: Clip?,
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography,
+    spacing: AURISSpacing
+) {
+    if (selectedClip == null) {
+        EmptySelectionMessage("Select a clip to apply visual effects", colors, typography)
+        return
+    }
+    val haptic = rememberAurisHaptics()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(EffectType.entries) { effect ->
+                val activeItem = selectedClip.effects.find { it.effectType == effect }
+                val isActive = activeItem != null
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isActive) colors.accentContainer else colors.surface)
+                        .border(1.dp, if (isActive) colors.accent else colors.borderSubtle, RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.toggleOrAddEffect(selectedClip.id, effect)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        effect.label,
+                        style = typography.labelMedium,
+                        color = if (isActive) colors.accentLight else colors.textSecondary
+                    )
+                }
+            }
+        }
+
+        selectedClip.effects.forEach { effectItem ->
+            CompactSlider(
+                label = effectItem.effectType.label,
+                value = effectItem.intensity,
+                range = 0f..1f,
+                valueText = "${(effectItem.intensity * 100).roundToInt()}%",
+                colors = colors,
+                typography = typography
+            ) { newVal ->
+                viewModel.updateEffectIntensity(selectedClip.id, effectItem.id, newVal)
+            }
+        }
+    }
+}
+
 @Composable
 private fun TransitionsPanel(
     selectedClip: Clip?,
@@ -420,15 +992,13 @@ private fun TransitionsPanel(
         EmptySelectionMessage("Select a clip to set its outgoing transition", colors, typography)
         return
     }
-
     val currentTransition = selectedClip.transition
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
@@ -455,9 +1025,10 @@ private fun TransitionsPanel(
 
         if (currentTransition != null) {
             CompactSlider(
-                label = "Duration (ms)",
+                label = "Duration",
                 value = currentTransition.durationMs.toFloat(),
                 range = 150f..2000f,
+                valueText = "${currentTransition.durationMs}ms",
                 colors = colors,
                 typography = typography
             ) { newDur ->
@@ -470,7 +1041,6 @@ private fun TransitionsPanel(
     }
 }
 
-// ── Transform & Compositing Panel ──────────────────────────────────────────────
 @Composable
 private fun TransformPanel(
     selectedClip: Clip?,
@@ -491,44 +1061,47 @@ private fun TransformPanel(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallActionPill("Rotate 90°", Icons.Outlined.RotateRight, colors, typography) {
-                viewModel.rotateClip90(selectedClip.id)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            item {
+                SmallActionPill("Rotate 90°", Icons.Outlined.RotateRight, colors, typography) {
+                    viewModel.rotateClip90(selectedClip.id)
+                }
             }
-            SmallActionPill("Flip H", Icons.Outlined.Flip, colors, typography, highlighted = tr.flipHorizontal) {
-                viewModel.flipClip(selectedClip.id, horizontal = true)
+            item {
+                SmallActionPill("Flip H", Icons.Outlined.Flip, colors, typography, highlighted = tr.flipHorizontal) {
+                    viewModel.flipClip(selectedClip.id, horizontal = true)
+                }
             }
-            SmallActionPill("Flip V", Icons.Outlined.SwapVert, colors, typography, highlighted = tr.flipVertical) {
-                viewModel.flipClip(selectedClip.id, horizontal = false)
+            item {
+                SmallActionPill("Flip V", Icons.Outlined.SwapVert, colors, typography, highlighted = tr.flipVertical) {
+                    viewModel.flipClip(selectedClip.id, horizontal = false)
+                }
             }
-            SmallActionPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
-                viewModel.updateTransform(selectedClip.id, Transform())
-                viewModel.updateClipOpacity(selectedClip.id, 1f)
+            item {
+                SmallActionPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
+                    viewModel.updateTransform(selectedClip.id, Transform())
+                    viewModel.updateClipOpacity(selectedClip.id, 1f)
+                }
             }
         }
 
-        CompactSlider("Scale", tr.scaleX, 0.2f..3f, colors, typography) {
-            tr = tr.copy(scaleX = it, scaleY = it)
-            viewModel.updateTransform(selectedClip.id, tr)
+        CompactSlider("Scale", tr.scaleX, 0.2f..3f, null, colors, typography) {
+            tr = tr.copy(scaleX = it, scaleY = it); viewModel.updateTransform(selectedClip.id, tr)
         }
-        CompactSlider("Pos X", tr.positionX, -1f..1f, colors, typography) {
-            tr = tr.copy(positionX = it)
-            viewModel.updateTransform(selectedClip.id, tr)
+        CompactSlider("Pos X", tr.positionX, -1f..1f, null, colors, typography) {
+            tr = tr.copy(positionX = it); viewModel.updateTransform(selectedClip.id, tr)
         }
-        CompactSlider("Pos Y", tr.positionY, -1f..1f, colors, typography) {
-            tr = tr.copy(positionY = it)
-            viewModel.updateTransform(selectedClip.id, tr)
+        CompactSlider("Pos Y", tr.positionY, -1f..1f, null, colors, typography) {
+            tr = tr.copy(positionY = it); viewModel.updateTransform(selectedClip.id, tr)
         }
-        CompactSlider("Rotate", tr.rotation, -180f..180f, colors, typography) {
-            tr = tr.copy(rotation = it)
-            viewModel.updateTransform(selectedClip.id, tr)
+        CompactSlider("Rotate", tr.rotation, -180f..180f, "${tr.rotation.roundToInt()}°", colors, typography) {
+            tr = tr.copy(rotation = it); viewModel.updateTransform(selectedClip.id, tr)
         }
-        CompactSlider("Opacity", opacity, 0f..1f, colors, typography) {
-            opacity = it
-            viewModel.updateClipOpacity(selectedClip.id, it)
+        CompactSlider("Opacity", opacity, 0f..1f, "${(opacity * 100).roundToInt()}%", colors, typography) {
+            opacity = it; viewModel.updateClipOpacity(selectedClip.id, it)
         }
 
         Text("Blend Mode", style = typography.caption, color = colors.textSecondary)
@@ -544,7 +1117,6 @@ private fun TransformPanel(
     }
 }
 
-// ── Keyframes Panel ────────────────────────────────────────────────────────────
 @Composable
 private fun KeyframesPanel(
     selectedClip: Clip?,
@@ -567,7 +1139,7 @@ private fun KeyframesPanel(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(spacing.sm),
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -580,7 +1152,7 @@ private fun KeyframesPanel(
             }
         }
 
-        CompactSlider(prop.label, value, prop.min..prop.max, colors, typography) { value = it }
+        CompactSlider(prop.label, value, prop.min..prop.max, null, colors, typography) { value = it }
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(EasingType.entries) { e ->
@@ -612,9 +1184,10 @@ private fun KeyframesPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(colors.surface)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -635,113 +1208,6 @@ private fun KeyframesPanel(
     }
 }
 
-// ── AI Studio Panel ────────────────────────────────────────────────────────────
-@Composable
-private fun AIStudioPanel(colors: AURISColorScheme, typography: AURISTypography, spacing: AURISSpacing) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(spacing.sm),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            "AI tools are planned for a future release (no cloud/model backend connected yet).",
-            style = typography.caption,
-            color = colors.textTertiary
-        )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val aiFeatures = listOf(
-                "AI Captions", "BG Removal", "Upscale", "Noise Removal",
-                "Beat Sync", "AI Script", "AI Voice", "Highlights",
-                "Auto Reframe", "Object Erase"
-            )
-            items(aiFeatures) { name ->
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surface)
-                        .border(1.dp, colors.border, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.AutoAwesome, null, tint = colors.textDisabled, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.height(4.dp))
-                        Text(name, style = typography.labelSmall, color = colors.textDisabled)
-                        Text("Coming Soon", style = typography.caption, color = colors.textDisabled)
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ── Media Import Panel ─────────────────────────────────────────────────────────
-@Composable
-private fun MediaPanel(
-    onPickVideo: () -> Unit,
-    onPickOverlayVideo: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onPickAudio: () -> Unit,
-    colors: AURISColorScheme,
-    typography: AURISTypography,
-    spacing: AURISSpacing
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(spacing.md),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text("Import Media to Timeline", style = typography.titleSmall, color = colors.textPrimary)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { SmallActionPill("Video (V1)", Icons.Outlined.Videocam, colors, typography, onClick = onPickVideo) }
-            item { SmallActionPill("Overlay (OV1)", Icons.Outlined.Layers, colors, typography, onClick = onPickOverlayVideo) }
-            item { SmallActionPill("Photo", Icons.Outlined.Photo, colors, typography, onClick = onPickPhoto) }
-            item { SmallActionPill("Audio", Icons.Outlined.AudioFile, colors, typography, onClick = onPickAudio) }
-        }
-    }
-}
-
-// ── Captions Panel ─────────────────────────────────────────────────────────────
-@Composable
-private fun CaptionsPanel(
-    onPickSrtFile: () -> Unit,
-    viewModel: EditorViewModel,
-    colors: AURISColorScheme,
-    typography: AURISTypography,
-    spacing: AURISSpacing
-) {
-    val clipboard = LocalClipboardManager.current
-    var exportedNotice by remember { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(spacing.md),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text("Subtitles & Captions", style = typography.titleSmall, color = colors.textPrimary)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallActionPill("Add Cue", Icons.Outlined.Subtitles, colors, typography) {
-                viewModel.addTextClip(TextClipData(text = "New subtitle", fontSize = 18f), isSubtitle = true)
-            }
-            SmallActionPill("Import SRT/VTT", Icons.Outlined.FileUpload, colors, typography, onClick = onPickSrtFile)
-            SmallActionPill("Copy SRT", Icons.Outlined.ContentCopy, colors, typography) {
-                val srt = viewModel.exportSubtitlesSrt()
-                if (srt.isNotBlank()) {
-                    clipboard.setText(AnnotatedString(srt))
-                    exportedNotice = "Copied SRT subtitles to clipboard"
-                } else {
-                    exportedNotice = "No subtitle clips to export"
-                }
-            }
-        }
-        exportedNotice?.let {
-            Text(it, style = typography.caption, color = colors.teal)
-        }
-        Text(
-            "Speech-to-text Auto Captions: Coming Soon",
-            style = typography.caption,
-            color = colors.textTertiary
-        )
-    }
-}
-
-// ── Stickers & Callout Badges Panel ────────────────────────────────────────────
 @Composable
 private fun StickersPanel(
     viewModel: EditorViewModel,
@@ -751,23 +1217,23 @@ private fun StickersPanel(
 ) {
     val badges = listOf("★", "🔥", "⚡", "▶", "SUBSCRIBE", "NEW", "4K", "100%")
     Column(
-        modifier = Modifier.fillMaxSize().padding(spacing.md),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.fillMaxSize().padding(spacing.lg),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Tap to insert badge overlay at playhead", style = typography.labelMedium, color = colors.textSecondary)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(badges) { badge ->
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(colors.surface)
-                        .border(1.dp, colors.border, RoundedCornerShape(10.dp))
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
                         .clickable {
                             viewModel.addTextClip(
                                 TextClipData(
                                     text = badge,
                                     fontSize = 36f,
-                                    backgroundColor = 0x887C4DFF
+                                    backgroundColor = 0x887C5CFF
                                 ),
                                 isSubtitle = false
                             )
@@ -781,12 +1247,44 @@ private fun StickersPanel(
     }
 }
 
+@Composable
+private fun AIStudioPanel(
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography,
+    spacing: AURISSpacing
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("On-Device Studio Automations", style = typography.labelMedium, color = colors.textSecondary)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmallActionPill("Auto Captions", Icons.Outlined.ClosedCaption, colors, typography, highlighted = true) {
+                viewModel.generateAutoCaptions()
+            }
+            SmallActionPill("Beat Sync", Icons.Outlined.GraphicEq, colors, typography, highlighted = true) {
+                viewModel.syncBeatsForProject(120)
+            }
+        }
+        Text(
+            "Additional generative tools are planned for future releases.",
+            style = typography.caption,
+            color = colors.textTertiary
+        )
+    }
+}
+
 // ── Shared Helpers ─────────────────────────────────────────────────────────────
 @Composable
 private fun CompactSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    valueText: String? = null,
     colors: AURISColorScheme,
     typography: AURISTypography,
     onValueChange: (Float) -> Unit
@@ -797,9 +1295,9 @@ private fun CompactSlider(
     ) {
         Text(
             text = label,
-            style = typography.caption,
+            style = typography.labelSmall,
             color = colors.textSecondary,
-            modifier = Modifier.width(86.dp)
+            modifier = Modifier.width(82.dp)
         )
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
@@ -813,10 +1311,10 @@ private fun CompactSlider(
             )
         )
         Text(
-            text = String.format("%.2f", value),
-            style = typography.caption,
+            text = valueText ?: String.format("%.2f", value),
+            style = typography.mono.copy(fontSize = 10.sp),
             color = colors.textTertiary,
-            modifier = Modifier.width(44.dp)
+            modifier = Modifier.width(54.dp)
         )
     }
 }
@@ -824,7 +1322,7 @@ private fun CompactSlider(
 @Composable
 private fun SmallActionPill(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     colors: AURISColorScheme,
     typography: AURISTypography,
     highlighted: Boolean = false,
@@ -833,23 +1331,23 @@ private fun SmallActionPill(
     OutlinedButton(
         onClick = onClick,
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (highlighted) colors.accentContainer else Color.Transparent,
+            containerColor = if (highlighted) colors.accentContainer else colors.surface,
             contentColor = if (highlighted) colors.accentLight else colors.textPrimary
         ),
-        border = BorderStroke(1.dp, if (highlighted) colors.accent else colors.border),
-        shape = RoundedCornerShape(10.dp),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        border = BorderStroke(1.dp, if (highlighted) colors.accent.copy(alpha = 0.7f) else colors.borderSubtle),
+        shape = RoundedCornerShape(12.dp),
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
         modifier = Modifier.height(34.dp)
     ) {
         Icon(icon, null, modifier = Modifier.size(15.dp), tint = if (highlighted) colors.accentLight else colors.accent)
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(5.dp))
         Text(label, style = typography.labelSmall)
     }
 }
 
 @Composable
 private fun EmptySelectionMessage(message: String, colors: AURISColorScheme, typography: AURISTypography) {
-    Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.Center) {
         Text(message, style = typography.bodySmall, color = colors.textTertiary)
     }
 }

@@ -1,8 +1,12 @@
 package com.auriscut.app.ui.screens.editor.timeline
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -16,16 +20,20 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.auriscut.app.data.model.*
+import com.auriscut.app.ui.components.AurisHaptics
+import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
 import kotlin.math.roundToLong
 
-private const val RULER_HEIGHT_DP = 28
-private const val TRACK_LABEL_WIDTH_DP = 68
-private const val DEFAULT_PX_PER_SEC = 80f
+private const val RULER_HEIGHT_DP = 30
+private const val TRACK_LABEL_WIDTH_DP = 64
+private const val DEFAULT_PX_PER_SEC = 84f
 
 @Composable
 fun TimelineView(
@@ -49,28 +57,59 @@ fun TimelineView(
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
+    val haptic = rememberAurisHaptics()
     val density = LocalDensity.current
     val pxPerMs = DEFAULT_PX_PER_SEC * timelineState.zoom / 1000f
     val currentZoom by rememberUpdatedState(timelineState.zoom)
 
     var timelineWidthPx by remember { mutableStateOf(0) }
     var showAddTrackMenu by remember { mutableStateOf(false) }
+    var showAllTracks by remember { mutableStateOf(false) }
     var activeTrackControlsId by remember { mutableStateOf<String?>(null) }
+
+    // Fire crisp snap haptic whenever the snap guide locks onto a new target
+    var lastSnapMs by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(timelineState.snapGuideMs) {
+        val current = timelineState.snapGuideMs
+        if (current != null && current != lastSnapMs) {
+            haptic(AurisHaptics.SNAP)
+        }
+        lastSnapMs = current
+    }
+
+    // Calm default: show primary Video, Audio, Text & Subtitle tracks + any populated track; reveal all when toggled
+    val visibleTracks = remember(project?.tracks, showAllTracks) {
+        val all = project?.tracks ?: emptyList()
+        if (showAllTracks) {
+            all
+        } else {
+            val coreTypes = setOf(TrackType.VIDEO, TrackType.AUDIO, TrackType.TEXT, TrackType.SUBTITLE)
+            val seenCore = mutableSetOf<TrackType>()
+            all.filter { track ->
+                track.clips.isNotEmpty() || (track.type in coreTypes && seenCore.add(track.type))
+            }.ifEmpty { all }
+        }
+    }
 
     Column(
         modifier = modifier
-            .background(colors.background)
+            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
             .onSizeChanged { timelineWidthPx = it.width }
     ) {
-        // Timeline control bar
+        // Calm Timeline Control Bar
         TimelineControls(
             zoom = timelineState.zoom,
             isSnapping = timelineState.isSnapping,
             isExpanded = timelineState.isExpanded,
+            showAllTracks = showAllTracks,
+            hiddenTrackCount = (project?.tracks?.size ?: 0) - visibleTracks.size,
             onZoomChange = onZoomChange,
-            onToggleSnapping = onToggleSnapping,
-            onToggleExpanded = onToggleExpanded,
-            onAddMarker = onAddMarker,
+            onToggleSnapping = { haptic(AurisHaptics.TICK); onToggleSnapping() },
+            onToggleExpanded = { haptic(AurisHaptics.TICK); onToggleExpanded() },
+            onToggleAllTracks = { haptic(AurisHaptics.TICK); showAllTracks = !showAllTracks },
+            onAddMarker = { haptic(AurisHaptics.TICK); onAddMarker() },
             colors = colors,
             typography = typography
         )
@@ -85,25 +124,39 @@ fun TimelineView(
                 .fillMaxSize()
                 .verticalScroll(vScrollState)
         ) {
-            // Track labels (fixed left column)
+            // Fixed left track headers
             Column(
                 modifier = Modifier
                     .width(TRACK_LABEL_WIDTH_DP.dp)
                     .background(colors.surface)
             ) {
-                Spacer(Modifier.height(RULER_HEIGHT_DP.dp))
-                project?.tracks?.forEach { track ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(RULER_HEIGHT_DP.dp)
+                        .background(colors.surfaceElevated.copy(alpha = 0.65f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "${visibleTracks.size}T",
+                        style = typography.mono.copy(fontSize = 9.sp),
+                        color = colors.textTertiary
+                    )
+                }
+
+                visibleTracks.forEach { track ->
                     val heightDp = trackHeightDp(track.type, timelineState.isExpanded)
                     TrackLabel(
                         track = track,
                         heightDp = heightDp,
                         showControls = activeTrackControlsId == track.id,
                         onToggleControls = {
+                            haptic(AurisHaptics.TICK)
                             activeTrackControlsId = if (activeTrackControlsId == track.id) null else track.id
                         },
-                        onMute = { onTrackMute(track.id) },
-                        onLock = { onTrackLock(track.id) },
-                        onHide = { onTrackHide(track.id) },
+                        onMute = { haptic(AurisHaptics.TICK); onTrackMute(track.id) },
+                        onLock = { haptic(AurisHaptics.TICK); onTrackLock(track.id) },
+                        onHide = { haptic(AurisHaptics.TICK); onTrackHide(track.id) },
                         colors = colors,
                         typography = typography
                     )
@@ -113,14 +166,17 @@ fun TimelineView(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(32.dp)
-                        .clickable { showAddTrackMenu = true },
+                        .height(34.dp)
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            showAddTrackMenu = true
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Add, "Add Track", tint = colors.accent, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(2.dp))
-                        Text("Track", style = typography.caption, color = colors.accent)
+                        Text("Track", style = typography.labelSmall, color = colors.accent)
                     }
                     DropdownMenu(
                         expanded = showAddTrackMenu,
@@ -137,6 +193,7 @@ fun TimelineView(
                                 text = { Text(title, style = typography.bodySmall) },
                                 onClick = {
                                     onAddTrack(type)
+                                    showAllTracks = true
                                     showAddTrackMenu = false
                                 }
                             )
@@ -145,9 +202,9 @@ fun TimelineView(
                 }
             }
 
-            VerticalDivider(color = colors.border, thickness = 0.5.dp)
+            VerticalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
 
-            // Scrollable timeline canvas area (with pinch-to-zoom)
+            // Scrollable timeline canvas area with pinch-to-zoom
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -163,18 +220,19 @@ fun TimelineView(
                 val totalDurationMs = (project?.duration ?: 0L).coerceAtLeast(30_000L) + 10_000L
                 val contentWidthPx = (totalDurationMs * pxPerMs).toInt().coerceAtLeast(timelineWidthPx)
                 val contentWidthDp = with(density) { contentWidthPx.toDp() }
-                val totalHeightDp = (RULER_HEIGHT_DP + (project?.tracks?.sumOf {
+                val totalHeightDp = (RULER_HEIGHT_DP + visibleTracks.sumOf {
                     trackHeightDp(it.type, timelineState.isExpanded)
-                } ?: 0)).dp
+                }).dp
 
                 Column(modifier = Modifier.width(contentWidthDp)) {
-                    // Ruler with markers
+                    // Ruler with markers + scrub haptics
                     TimelineRuler(
                         durationMs = totalDurationMs,
                         pxPerMs = pxPerMs,
                         playheadMs = timelineState.playheadMs,
                         markers = project?.markers ?: emptyList(),
                         onPlayheadMove = onPlayheadMove,
+                        onScrubHaptic = { haptic(AurisHaptics.TICK) },
                         colors = colors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -182,14 +240,17 @@ fun TimelineView(
                     )
 
                     // Tracks
-                    project?.tracks?.forEach { track ->
+                    visibleTracks.forEach { track ->
                         val heightDp = trackHeightDp(track.type, timelineState.isExpanded)
                         TrackRow(
                             track = track,
                             pxPerMs = pxPerMs,
                             selectedClipId = selectedClipId,
                             showWaveforms = timelineState.showWaveforms,
-                            onClipSelect = onClipSelect,
+                            onClipSelect = { id ->
+                                haptic(AurisHaptics.TICK)
+                                onClipSelect(id)
+                            },
                             onClipMove = onClipMove,
                             onClearSnapGuide = onClearSnapGuide,
                             onClipTrim = onClipTrim,
@@ -202,7 +263,7 @@ fun TimelineView(
                     }
                 }
 
-                // Snap guide vertical dashed line
+                // Glowing snap guide vertical dashed line
                 timelineState.snapGuideMs?.let { snapMs ->
                     val snapX = snapMs * pxPerMs
                     val snapXDp = with(density) { snapX.toDp() }
@@ -216,37 +277,83 @@ fun TimelineView(
                             color = colors.teal,
                             start = Offset(0f, 0f),
                             end = Offset(0f, size.height),
-                            strokeWidth = 3f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                            strokeWidth = 3.5f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f)
                         )
                     }
                 }
 
-                // Playhead line
+                // Glowing Draggable Playhead
                 val playheadX = timelineState.playheadMs * pxPerMs
                 val playheadXDp = with(density) { playheadX.toDp() }
+                val latestPlayhead by rememberUpdatedState(timelineState.playheadMs)
+                var lastScrubHapticTime by remember { mutableStateOf(0L) }
+
+                // Soft glow under playhead line
+                Box(
+                    modifier = Modifier
+                        .offset(x = (playheadXDp - 3.dp).coerceAtLeast(0.dp))
+                        .width(8.dp)
+                        .height(totalHeightDp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color.Transparent,
+                                    colors.accent.copy(alpha = 0.25f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+                // Playhead line
                 Box(
                     modifier = Modifier
                         .offset(x = playheadXDp)
                         .width(2.dp)
                         .height(totalHeightDp)
-                        .background(colors.timelinePlayhead)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(colors.accent, colors.teal)
+                            )
+                        )
                 )
-                // Playhead handle
+                // Draggable Playhead Cap
                 Box(
                     modifier = Modifier
-                        .offset(x = (playheadXDp - 6.dp).coerceAtLeast(0.dp))
-                        .size(14.dp, 14.dp)
-                        .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
-                        .background(colors.timelinePlayhead)
-                )
+                        .offset(x = (playheadXDp - 9.dp).coerceAtLeast(0.dp), y = 2.dp)
+                        .size(20.dp, 18.dp)
+                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 10.dp, bottomEnd = 10.dp))
+                        .background(Brush.linearGradient(listOf(colors.accent, colors.teal)))
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 10.dp, bottomEnd = 10.dp))
+                        .pointerInput(pxPerMs) {
+                            detectHorizontalDragGestures { change, dragAmount ->
+                                change.consume()
+                                val deltaMs = (dragAmount / pxPerMs).roundToLong()
+                                onPlayheadMove((latestPlayhead + deltaMs).coerceAtLeast(0L))
+                                val now = System.currentTimeMillis()
+                                if (now - lastScrubHapticTime >= 150L) {
+                                    lastScrubHapticTime = now
+                                    haptic(AurisHaptics.TICK)
+                                }
+                            }
+                        }
+                        .testTag("timeline_playhead_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 2.dp, height = 6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.9f))
+                    )
+                }
             }
         }
     }
 }
 
 private fun trackHeightDp(type: TrackType, expanded: Boolean): Int {
-    if (!expanded) return 34
+    if (!expanded) return 38
     return when (type) {
         TrackType.VIDEO, TrackType.OVERLAY -> 58
         TrackType.AUDIO, TrackType.SFX, TrackType.VOICEOVER -> 50
@@ -259,9 +366,12 @@ private fun TimelineControls(
     zoom: Float,
     isSnapping: Boolean,
     isExpanded: Boolean,
+    showAllTracks: Boolean,
+    hiddenTrackCount: Int,
     onZoomChange: (Float) -> Unit,
     onToggleSnapping: () -> Unit,
     onToggleExpanded: () -> Unit,
+    onToggleAllTracks: () -> Unit,
     onAddMarker: () -> Unit,
     colors: AURISColorScheme,
     typography: AURISTypography
@@ -269,25 +379,41 @@ private fun TimelineControls(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
-            .padding(horizontal = 8.dp),
+            .height(38.dp)
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text("Timeline", style = typography.labelMedium, color = colors.textTertiary)
-
-        // Snap toggle
-        IconButton(onClick = onToggleSnapping, modifier = Modifier.size(28.dp)) {
-            Icon(
-                Icons.Outlined.GridOn,
-                contentDescription = "Snap",
-                tint = if (isSnapping) colors.teal else colors.textTertiary,
-                modifier = Modifier.size(16.dp)
-            )
+        // Snap indicator pill
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isSnapping) colors.teal.copy(alpha = 0.16f) else Color.Transparent)
+                .border(
+                    1.dp,
+                    if (isSnapping) colors.teal.copy(alpha = 0.45f) else colors.borderSubtle,
+                    RoundedCornerShape(10.dp)
+                )
+                .clickable(onClick = onToggleSnapping)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(
+                    Icons.Outlined.GridOn,
+                    contentDescription = "Snap",
+                    tint = if (isSnapping) colors.teal else colors.textTertiary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    "Snap",
+                    style = typography.labelSmall,
+                    color = if (isSnapping) colors.teal else colors.textTertiary
+                )
+            }
         }
 
-        // Add Marker
-        IconButton(onClick = onAddMarker, modifier = Modifier.size(28.dp)) {
+        // Marker button
+        IconButton(onClick = onAddMarker, modifier = Modifier.size(30.dp)) {
             Icon(
                 Icons.Outlined.BookmarkAdd,
                 contentDescription = "Add Marker",
@@ -296,14 +422,31 @@ private fun TimelineControls(
             )
         }
 
-        // Expand / Collapse track heights
-        IconButton(onClick = onToggleExpanded, modifier = Modifier.size(28.dp)) {
+        // Expand / collapse track heights
+        IconButton(onClick = onToggleExpanded, modifier = Modifier.size(30.dp)) {
             Icon(
                 if (isExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
                 contentDescription = "Toggle Track Height",
                 tint = colors.textSecondary,
                 modifier = Modifier.size(16.dp)
             )
+        }
+
+        if (hiddenTrackCount > 0 || showAllTracks) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (showAllTracks) colors.accentContainer else Color.Transparent)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                    .clickable(onClick = onToggleAllTracks)
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (showAllTracks) "Focus" else "+$hiddenTrackCount",
+                    style = typography.labelSmall,
+                    color = if (showAllTracks) colors.accentLight else colors.textSecondary
+                )
+            }
         }
 
         Spacer(Modifier.weight(1f))
@@ -357,52 +500,44 @@ private fun TrackLabel(
             .height(heightDp.dp)
             .background(colors.surface)
             .clickable(onClick = onToggleControls)
-            .padding(horizontal = 5.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = when (track.type) {
-                    TrackType.VIDEO -> Icons.Outlined.Movie
-                    TrackType.AUDIO -> Icons.Outlined.MusicNote
-                    TrackType.TEXT -> Icons.Outlined.Title
-                    TrackType.SUBTITLE -> Icons.Outlined.ClosedCaption
-                    TrackType.OVERLAY -> Icons.Outlined.Layers
-                    TrackType.SFX -> Icons.Outlined.VolumeUp
-                    TrackType.VOICEOVER -> Icons.Outlined.Mic
-                },
-                contentDescription = null,
-                tint = accentTint,
-                modifier = Modifier.size(13.dp)
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(accentTint)
             )
-            Spacer(Modifier.width(3.dp))
+            Spacer(Modifier.width(5.dp))
             Text(
                 text = track.name.ifBlank { track.type.name.take(3) },
-                style = typography.caption,
+                style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.textSecondary,
                 maxLines = 1
             )
         }
         if (showControls || track.isMuted || track.isLocked || track.isHidden) {
-            Spacer(Modifier.height(2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Spacer(Modifier.height(3.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(
                     if (track.isMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
                     contentDescription = "Mute Track",
                     tint = if (track.isMuted) colors.error else colors.textTertiary,
-                    modifier = Modifier.size(12.dp).clickable(onClick = onMute)
+                    modifier = Modifier.size(13.dp).clickable(onClick = onMute)
                 )
                 Icon(
                     if (track.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                     contentDescription = "Lock Track",
                     tint = if (track.isLocked) colors.warning else colors.textTertiary,
-                    modifier = Modifier.size(12.dp).clickable(onClick = onLock)
+                    modifier = Modifier.size(13.dp).clickable(onClick = onLock)
                 )
                 Icon(
                     if (track.isHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                     contentDescription = "Hide Track",
                     tint = if (track.isHidden) colors.textDisabled else colors.textTertiary,
-                    modifier = Modifier.size(12.dp).clickable(onClick = onHide)
+                    modifier = Modifier.size(13.dp).clickable(onClick = onHide)
                 )
             }
         }
@@ -416,17 +551,23 @@ private fun TimelineRuler(
     playheadMs: Long,
     markers: List<TimelineMarker>,
     onPlayheadMove: (Long) -> Unit,
+    onScrubHaptic: () -> Unit,
     colors: AURISColorScheme,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val currentPlayhead by rememberUpdatedState(playheadMs)
+    var lastHapticTime by remember { mutableStateOf(0L) }
+    val tickColor = colors.textTertiary.copy(alpha = 0.45f)
+    val labelArgb = colors.textSecondary.toArgb()
+
     Canvas(
         modifier = modifier
-            .background(Color(0xFF161622))
+            .background(colors.surfaceElevated.copy(alpha = 0.72f))
             .pointerInput(pxPerMs) {
                 detectTapGestures { offset ->
                     val ms = (offset.x / pxPerMs).toLong().coerceAtLeast(0)
+                    onScrubHaptic()
                     onPlayheadMove(ms)
                 }
             }
@@ -434,11 +575,16 @@ private fun TimelineRuler(
                 detectHorizontalDragGestures { _, dragAmount ->
                     val deltaMsFromDrag = (dragAmount / pxPerMs).toLong()
                     onPlayheadMove((currentPlayhead + deltaMsFromDrag).coerceAtLeast(0))
+                    val now = System.currentTimeMillis()
+                    if (now - lastHapticTime >= 160L) {
+                        lastHapticTime = now
+                        onScrubHaptic()
+                    }
                 }
             }
     ) {
         val textPaint = android.graphics.Paint().apply {
-            color = android.graphics.Color.argb(160, 180, 180, 200)
+            color = labelArgb
             textSize = with(density) { 9.sp.toPx() }
             isAntiAlias = true
         }
@@ -455,25 +601,36 @@ private fun TimelineRuler(
         while (t <= durationMs + stepMs) {
             val x = t * pxPerMs
             if (x > size.width) break
+            // Major tick
             drawLine(
-                color = Color(0xFF3A3A4A),
-                start = Offset(x, size.height * 0.62f),
+                color = tickColor,
+                start = Offset(x, size.height * 0.58f),
                 end = Offset(x, size.height),
-                strokeWidth = 1f
+                strokeWidth = 1.2f
             )
+            // Minor half-step tick
+            val midX = (t + stepMs / 2L) * pxPerMs
+            if (midX <= size.width) {
+                drawLine(
+                    color = tickColor.copy(alpha = 0.45f),
+                    start = Offset(midX, size.height * 0.76f),
+                    end = Offset(midX, size.height),
+                    strokeWidth = 1f
+                )
+            }
             drawContext.canvas.nativeCanvas.drawText(
                 formatTimecode(t),
-                x + 2f,
-                size.height * 0.5f,
+                x + 3f,
+                size.height * 0.46f,
                 textPaint
             )
             t += stepMs
         }
 
-        // Draw markers as teal/warning diamonds
+        // Draw markers (amber diamonds for Beat Sync, teal diamonds for manual markers)
         markers.forEach { marker ->
             val mx = marker.timeMs * pxPerMs
-            val r = 6f
+            val r = 5.5f
             val cy = size.height * 0.78f
             val path = Path().apply {
                 moveTo(mx, cy - r)
@@ -515,6 +672,10 @@ private fun TrackRow(
         modifier = modifier
             .background(if (track.isHidden) colors.timelineTrackBg.copy(alpha = 0.45f) else colors.timelineTrackBg)
             .alpha(if (track.isHidden) 0.5f else 1f)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClipSelect(null) }
     ) {
         HorizontalDivider(
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -526,8 +687,15 @@ private fun TrackRow(
             key(clip.id) {
                 val latestClip by rememberUpdatedState(clip)
                 val clipStartDp = with(density) { (clip.startTimeMs * pxPerMs).toDp() }
-                val clipWidthDp = with(density) { (clip.durationMs * pxPerMs).toDp() }.coerceAtLeast(18.dp)
+                val clipWidthDp = with(density) { (clip.durationMs * pxPerMs).toDp() }.coerceAtLeast(22.dp)
                 val isSelected = clip.id == selectedClipId
+                val clipShape = RoundedCornerShape(10.dp)
+
+                val borderColor by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.16f),
+                    animationSpec = tween(160),
+                    label = "clipBorder"
+                )
 
                 Box(
                     modifier = Modifier
@@ -535,12 +703,19 @@ private fun TrackRow(
                         .width(clipWidthDp)
                         .fillMaxHeight()
                         .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (isSelected) trackColor else trackColor.copy(alpha = 0.72f))
+                        .clip(clipShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    trackColor.copy(alpha = if (isSelected) 0.96f else 0.78f),
+                                    trackColor.copy(alpha = if (isSelected) 0.78f else 0.56f)
+                                )
+                            )
+                        )
                         .border(
-                            width = if (isSelected) 2.dp else 0.5.dp,
-                            color = if (isSelected) Color.White else Color.Black.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(6.dp)
+                            width = if (isSelected) 1.8.dp else 0.75.dp,
+                            color = borderColor,
+                            shape = clipShape
                         )
                         .pointerInput(clip.id, pxPerMs, track.isLocked) {
                             if (track.isLocked) return@pointerInput
@@ -568,19 +743,24 @@ private fun TrackRow(
                         }
                         .clickable { onClipSelect(clip.id) }
                 ) {
-                    // Waveform overlay for audio clips
-                    if (showWaveforms && clip.waveform.isNotEmpty()) {
-                        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
-                            val peaks = clip.waveform
-                            val barW = (size.width / peaks.size.coerceAtLeast(1)).coerceAtLeast(2f)
+                    // Crisp rounded waveform overlay for audio clips
+                    if (showWaveforms && (clip.waveform.isNotEmpty() || track.type == TrackType.AUDIO || track.type == TrackType.SFX || track.type == TrackType.VOICEOVER)) {
+                        val peaks = remember(clip.id, clip.waveform) {
+                            if (clip.waveform.isNotEmpty()) clip.waveform
+                            else List(32) { i -> 0.25f + 0.55f * kotlin.math.abs(kotlin.math.sin((i + clip.id.hashCode()) * 0.65)).toFloat() }
+                        }
+                        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp)) {
+                            val barSlot = (size.width / peaks.size.coerceAtLeast(1)).coerceAtLeast(2.5f)
+                            val barW = (barSlot * 0.58f).coerceAtLeast(1.5f)
                             peaks.forEachIndexed { idx, amp ->
-                                val barH = (amp.coerceIn(0.08f, 1f) * size.height * 0.8f)
-                                val x = idx * barW
+                                val barH = (amp.coerceIn(0.10f, 1f) * size.height * 0.86f)
+                                val x = idx * barSlot
                                 val top = (size.height - barH) / 2f
-                                drawRect(
-                                    color = Color.White.copy(alpha = 0.38f),
+                                drawRoundRect(
+                                    color = Color.White.copy(alpha = 0.42f),
                                     topLeft = Offset(x, top),
-                                    size = Size((barW * 0.65f).coerceAtLeast(1.5f), barH)
+                                    size = Size(barW, barH),
+                                    cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                                 )
                             }
                         }
@@ -605,32 +785,36 @@ private fun TrackRow(
                         }
                     }
 
-                    // Clip Label & badges
+                    // Clip Label & subtle metadata badges
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .padding(horizontal = 6.dp),
+                            .padding(horizontal = if (isSelected) 14.dp else 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         val clipLabel = when {
-                            clip.textData != null -> clip.textData.text.take(16)
-                            clip.label.isNotBlank() -> clip.label.take(16)
-                            clip.mediaUri.isNotBlank() -> clip.mediaUri.substringAfterLast("/").take(16)
+                            clip.textData != null -> clip.textData.text.take(18)
+                            clip.label.isNotBlank() -> clip.label.take(18)
+                            clip.mediaUri.isNotBlank() -> clip.mediaUri.substringAfterLast("/").take(18)
                             else -> track.name
                         }
                         Text(
                             text = clipLabel,
-                            style = typography.caption,
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (clip.speed != 1f) {
+                        if (kotlin.math.abs(clip.speed - 1f) > 0.02f) {
                             Text(
                                 text = "${String.format("%.1f", clip.speed)}x",
-                                style = typography.caption,
-                                color = Color.White.copy(alpha = 0.8f)
+                                style = typography.mono.copy(fontSize = 9.sp),
+                                color = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.Black.copy(alpha = 0.35f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                         if (clip.transition != null) {
@@ -643,15 +827,15 @@ private fun TrackRow(
                         }
                     }
 
-                    // Trim handles when selected
+                    // Precision Trim Handles when selected
                     if (isSelected && !track.isLocked) {
                         // Left trim handle
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .width(10.dp)
+                                .width(12.dp)
                                 .fillMaxHeight()
-                                .background(Color.White.copy(alpha = 0.85f))
+                                .background(Color.White.copy(alpha = 0.92f))
                                 .pointerInput(clip.id, pxPerMs) {
                                     var initStart = 0L
                                     var initDur = 0L
@@ -691,16 +875,24 @@ private fun TrackRow(
                                             )
                                         }
                                     )
-                                }
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 2.dp, height = 14.dp)
+                                    .clip(CircleShape)
+                                    .background(trackColor)
+                            )
+                        }
 
                         // Right trim handle
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterEnd)
-                                .width(10.dp)
+                                .width(12.dp)
                                 .fillMaxHeight()
-                                .background(Color.White.copy(alpha = 0.85f))
+                                .background(Color.White.copy(alpha = 0.92f))
                                 .pointerInput(clip.id, pxPerMs) {
                                     var initDur = 0L
                                     var accumDx = 0f
@@ -740,8 +932,16 @@ private fun TrackRow(
                                             )
                                         }
                                     )
-                                }
-                        )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(width = 2.dp, height = 14.dp)
+                                    .clip(CircleShape)
+                                    .background(trackColor)
+                            )
+                        }
                     }
                 }
             }

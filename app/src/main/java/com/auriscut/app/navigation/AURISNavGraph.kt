@@ -18,10 +18,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.auriscut.app.data.model.AspectRatio
-import com.auriscut.app.data.model.FrameRate
-import com.auriscut.app.data.model.Resolution
 import com.auriscut.app.data.repository.ProjectRepository
+import com.auriscut.app.data.repository.SettingsRepository
 import com.auriscut.app.engine.AppUpdateManager
 import com.auriscut.app.engine.VersionComparison
 import com.auriscut.app.ui.components.AURISBottomNavBar
@@ -34,6 +32,8 @@ import com.auriscut.app.ui.screens.projects.ProjectsScreen
 import com.auriscut.app.ui.screens.settings.SettingsScreen
 import com.auriscut.app.ui.screens.templates.TemplatesScreen
 import com.auriscut.app.ui.screens.updates.UpdateScreen
+import com.auriscut.app.ui.theme.AURIScutTheme
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -65,8 +65,26 @@ fun AURISNavGraph() {
     val scope = rememberCoroutineScope()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val accentController = AURIScutTheme.accentController
+    val reducedMotion = AURIScutTheme.reducedMotion
 
     var hasUpdateBadge by remember { mutableStateOf(false) }
+
+    // Smooth ~0.9s hue-shift transition whenever the user switches tabs or destinations
+    LaunchedEffect(currentRoute, reducedMotion) {
+        val targetHue = when (currentRoute) {
+            Routes.HOME          -> 0f
+            Routes.PROJECTS      -> 20f
+            Routes.UPDATES       -> -24f
+            Routes.SETTINGS      -> 34f
+            Routes.AI_STUDIO     -> -18f
+            Routes.TEMPLATES     -> 28f
+            Routes.MEDIA_LIBRARY -> -12f
+            Routes.EXPORT        -> -30f
+            else                 -> 0f
+        }
+        accentController.shiftTo(targetHue, reducedMotion)
+    }
 
     LaunchedEffect(Unit) {
         runCatching {
@@ -80,18 +98,28 @@ fun AURISNavGraph() {
         }
     }
 
-    val animSpec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
-    val fadeSpec = tween<Float>(durationMillis = 220)
+    val slideDuration = if (reducedMotion) 0 else 260
+    val fadeDuration = if (reducedMotion) 0 else 220
+    val animSpec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = slideDuration, easing = FastOutSlowInEasing)
+    val fadeSpec = tween<Float>(durationMillis = fadeDuration)
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
             enterTransition = {
-                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeIn(fadeSpec)
+                if (targetState.destination.route in TopLevelNavRoutes && initialState.destination.route in TopLevelNavRoutes) {
+                    fadeIn(fadeSpec)
+                } else {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeIn(fadeSpec)
+                }
             },
             exitTransition = {
-                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeOut(fadeSpec)
+                if (targetState.destination.route in TopLevelNavRoutes && initialState.destination.route in TopLevelNavRoutes) {
+                    fadeOut(fadeSpec)
+                } else {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeOut(fadeSpec)
+                }
             },
             popEnterTransition = {
                 slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeIn(fadeSpec)
@@ -219,12 +247,13 @@ fun AURISNavGraph() {
                 },
                 onNewProject = {
                     scope.launch {
+                        val settings = SettingsRepository(context).settings.first()
                         val repo = ProjectRepository(context)
                         val project = repo.createProject(
                             name = "Untitled Project",
-                            aspectRatio = AspectRatio.VERTICAL_9_16,
-                            resolution = Resolution.HD_1080,
-                            frameRate = FrameRate.FPS_30
+                            aspectRatio = settings.defaultAspectRatio,
+                            resolution = settings.defaultResolution,
+                            frameRate = settings.defaultFrameRate
                         )
                         navController.navigate(Routes.editor(project.id))
                     }
@@ -234,12 +263,13 @@ fun AURISNavGraph() {
                 },
                 onRecord = {
                     scope.launch {
+                        val settings = SettingsRepository(context).settings.first()
                         val repo = ProjectRepository(context)
                         val project = repo.createProject(
                             name = "Camera Capture",
-                            aspectRatio = AspectRatio.VERTICAL_9_16,
-                            resolution = Resolution.HD_1080,
-                            frameRate = FrameRate.FPS_30
+                            aspectRatio = settings.defaultAspectRatio,
+                            resolution = settings.defaultResolution,
+                            frameRate = settings.defaultFrameRate
                         )
                         navController.navigate(Routes.editor(project.id))
                     }

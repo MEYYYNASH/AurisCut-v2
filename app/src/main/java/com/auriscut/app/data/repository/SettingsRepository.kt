@@ -3,6 +3,7 @@ package com.auriscut.app.data.repository
 import android.content.Context
 import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
+import com.auriscut.app.data.model.AppTheme
 import com.auriscut.app.data.model.AspectRatio
 import com.auriscut.app.data.model.FrameRate
 import com.auriscut.app.data.model.Resolution
@@ -19,11 +20,14 @@ data class AppSettings(
     val snappingEnabled: Boolean = true,
     val autosaveEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
-    val showSafeZones: Boolean = false
+    val showSafeZones: Boolean = false,
+    val appTheme: AppTheme = AppTheme.AURORA,
+    val reducedMotion: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
 
+    // Preserve all existing DataStore keys exactly
     private object Keys {
         val DEFAULT_RES = stringPreferencesKey("default_resolution")
         val DEFAULT_FPS = stringPreferencesKey("default_fps")
@@ -32,6 +36,8 @@ class SettingsRepository(private val context: Context) {
         val AUTOSAVE = booleanPreferencesKey("autosave_enabled")
         val HAPTICS = booleanPreferencesKey("haptic_feedback")
         val SAFE_ZONES = booleanPreferencesKey("show_safe_zones")
+        val APP_THEME = stringPreferencesKey("app_theme")
+        val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -42,7 +48,9 @@ class SettingsRepository(private val context: Context) {
             snappingEnabled = prefs[Keys.SNAPPING] ?: true,
             autosaveEnabled = prefs[Keys.AUTOSAVE] ?: true,
             hapticFeedback = prefs[Keys.HAPTICS] ?: true,
-            showSafeZones = prefs[Keys.SAFE_ZONES] ?: false
+            showSafeZones = prefs[Keys.SAFE_ZONES] ?: false,
+            appTheme = prefs[Keys.APP_THEME]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.AURORA,
+            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false
         )
     }
 
@@ -72,6 +80,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSafeZones(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SAFE_ZONES] = enabled }
+    }
+
+    suspend fun setAppTheme(theme: AppTheme) {
+        context.dataStore.edit { it[Keys.APP_THEME] = theme.name }
+    }
+
+    suspend fun setReducedMotion(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
     }
 
     fun getCacheSizeBytes(): Long {

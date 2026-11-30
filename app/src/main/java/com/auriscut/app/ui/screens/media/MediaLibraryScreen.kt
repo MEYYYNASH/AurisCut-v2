@@ -5,18 +5,22 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -27,6 +31,7 @@ import com.auriscut.app.data.model.TrackType
 import com.auriscut.app.data.repository.ProjectRepository
 import com.auriscut.app.data.repository.SettingsRepository
 import com.auriscut.app.engine.MediaManager
+import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,10 +74,7 @@ class MediaLibraryViewModel(application: Application) : AndroidViewModel(applica
                     sourceDurationMs = probed.durationMs,
                     waveform = probed.waveform
                 )
-                val targetTrack = when {
-                    isAudio -> TrackType.AUDIO
-                    else -> TrackType.VIDEO
-                }
+                val targetTrack = if (isAudio) TrackType.AUDIO else TrackType.VIDEO
                 val tracks = p.tracks.map { if (it.type == targetTrack) it.copy(clips = listOf(clip)) else it }
                 val updated = p.copy(
                     name = probed.displayName.substringBeforeLast('.').take(28).ifBlank { p.name },
@@ -109,83 +111,95 @@ fun MediaLibraryScreen(
         if (uri != null) viewModel.createProjectFromUri(uri, isImage = false, isAudio = true, onCreated = onCreateProjectWithMedia)
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, "Back", tint = colors.textSecondary)
-            }
-            Text("Media Library", style = typography.headlineMedium, color = colors.textPrimary)
-        }
-        HorizontalDivider(color = colors.borderSubtle)
+    Box(Modifier.fillMaxSize()) {
+        AmbientGlowBackground()
 
-        if (isBusy) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colors.accent)
-        }
-
-        LazyColumn(
-            contentPadding = PaddingValues(spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            item {
-                Text("DEVICE PICKERS", style = typography.labelMedium, color = colors.textTertiary)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
+                }
+                Column {
+                    Text("Media Library", style = typography.headlineMedium, color = colors.textPrimary)
+                    Text("Import clips or browse offline SFX", style = typography.caption, color = colors.textSecondary)
+                }
             }
-            item {
-                MediaSourceRow(
-                    title = "Import Video from Gallery",
-                    subtitle = "MP4, MOV, MKV — creates an editable timeline",
-                    icon = Icons.Outlined.VideoLibrary,
-                    onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) },
-                    colors = colors,
-                    typography = typography
+
+            if (isBusy) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.accent,
+                    trackColor = colors.surfaceHighest
                 )
             }
-            item {
-                MediaSourceRow(
-                    title = "Import Photo from Gallery",
-                    subtitle = "JPG, PNG, WebP — 4s still clip ready for keyframes",
-                    icon = Icons.Outlined.PhotoLibrary,
-                    onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    colors = colors,
-                    typography = typography
-                )
-            }
-            item {
-                MediaSourceRow(
-                    title = "Import Audio / Music File",
-                    subtitle = "MP3, M4A, WAV — waveform extracted automatically",
-                    icon = Icons.Outlined.LibraryMusic,
-                    onClick = { audioPicker.launch("audio/*") },
-                    colors = colors,
-                    typography = typography
-                )
-            }
-            item {
-                Spacer(Modifier.height(6.dp))
-                Text("BUILT-IN SOUND EFFECTS (OFFLINE WAV)", style = typography.labelMedium, color = colors.textTertiary)
-            }
-            items(viewModel.builtInSfx) { sfx ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surface)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.GraphicEq, null, tint = colors.teal, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text(sfx, style = typography.titleSmall, color = colors.textPrimary, modifier = Modifier.weight(1f))
-                    Text("Available in Editor → Audio → SFX", style = typography.caption, color = colors.textTertiary)
+
+            LazyColumn(
+                contentPadding = PaddingValues(spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item {
+                    Text("DEVICE MEDIA", style = typography.labelLarge, color = colors.textSecondary)
+                }
+                item {
+                    PopInItem(key = "pick_vid", index = 0) {
+                        MediaSourceCard(
+                            title = "Import Video from Gallery",
+                            subtitle = "MP4, MOV, MKV — opens straight into Editor",
+                            icon = Icons.Outlined.VideoLibrary,
+                            tint = colors.accent,
+                            onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+                        )
+                    }
+                }
+                item {
+                    PopInItem(key = "pick_img", index = 1) {
+                        MediaSourceCard(
+                            title = "Import Photo from Gallery",
+                            subtitle = "JPG, PNG, WebP — 4s still ready for keyframes",
+                            icon = Icons.Outlined.PhotoLibrary,
+                            tint = colors.teal,
+                            onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        )
+                    }
+                }
+                item {
+                    PopInItem(key = "pick_aud", index = 2) {
+                        MediaSourceCard(
+                            title = "Import Audio / Music",
+                            subtitle = "MP3, M4A, WAV — automatic waveform & beat sync",
+                            icon = Icons.Outlined.LibraryMusic,
+                            tint = colors.accentLight,
+                            onClick = { audioPicker.launch("audio/*") }
+                        )
+                    }
+                }
+                item {
+                    Spacer(Modifier.height(6.dp))
+                    Text("BUILT-IN SOUND EFFECTS", style = typography.labelLarge, color = colors.textSecondary)
+                }
+                itemsIndexed(viewModel.builtInSfx) { idx, sfx ->
+                    PopInItem(key = "sfx_$sfx", index = idx + 3) {
+                        AurisGlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 18.dp,
+                            contentPadding = PaddingValues(horizontal = 15.dp, vertical = 12.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.GraphicEq, null, tint = colors.teal, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(sfx, style = typography.titleSmall, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                                Text("Editor → Audio", style = typography.mono, color = colors.textTertiary)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -193,38 +207,38 @@ fun MediaLibraryScreen(
 }
 
 @Composable
-private fun MediaSourceRow(
+private fun MediaSourceCard(
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-    colors: AURISColorScheme,
-    typography: AURISTypography
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    AurisGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 22.dp,
+        contentPadding = PaddingValues(16.dp),
+        onClick = onClick
     ) {
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(colors.accentContainer),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(icon, null, tint = colors.accentLight, modifier = Modifier.size(22.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(tint.copy(alpha = 0.16f))
+                    .border(1.dp, tint.copy(alpha = 0.34f), RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = tint, modifier = Modifier.size(22.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = typography.titleMedium, color = colors.textPrimary)
+                Text(subtitle, style = typography.caption, color = colors.textSecondary)
+            }
+            Icon(Icons.Outlined.ChevronRight, null, tint = colors.textTertiary)
         }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = typography.titleSmall, color = colors.textPrimary)
-            Text(subtitle, style = typography.caption, color = colors.textTertiary)
-        }
-        Icon(Icons.Outlined.ChevronRight, null, tint = colors.textSecondary)
     }
 }
