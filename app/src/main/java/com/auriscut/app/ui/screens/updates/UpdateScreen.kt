@@ -267,9 +267,17 @@ fun UpdateScreen(
                     }
                 }
 
+                if (uiState.versionComparison == VersionComparison.AHEAD_OF_REMOTE || uiState.latestRelease == null) {
+                    item {
+                        PopInItem(key = "installed_release_${uiState.installedInfo.versionName}", index = 2) {
+                            InstalledBuildNotesCard(uiState.installedInfo)
+                        }
+                    }
+                }
+
                 uiState.selectedAsset?.let { asset ->
                     item {
-                        PopInItem(key = "update_download_${asset.name}", index = 2) {
+                        PopInItem(key = "update_download_${asset.name}", index = 3) {
                             DownloadFileCard(uiState, asset, viewModel, context)
                         }
                     }
@@ -277,7 +285,7 @@ fun UpdateScreen(
 
                 uiState.latestRelease?.let { release ->
                     item {
-                        PopInItem(key = "update_notes_${release.id}", index = 3) {
+                        PopInItem(key = "update_notes_${release.id}", index = 4) {
                             ReleaseNotesCard(release)
                         }
                     }
@@ -335,9 +343,11 @@ private fun ProgressRingHeroCard(
     val isChecking = uiState.stage == UpdateWorkflowStage.CHECKING
     val hasUpdate = uiState.versionComparison == VersionComparison.UPDATE_AVAILABLE
 
+    val isAhead = uiState.versionComparison == VersionComparison.AHEAD_OF_REMOTE
     val pillColor = when {
         isChecking -> colors.accent
         hasUpdate -> colors.accent
+        isAhead -> colors.teal
         uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> colors.success
         uiState.stage == UpdateWorkflowStage.ERROR -> colors.error
         else -> colors.success
@@ -348,6 +358,7 @@ private fun ProgressRingHeroCard(
         uiState.stage == UpdateWorkflowStage.VALIDATING -> "Verifying"
         uiState.stage == UpdateWorkflowStage.READY_TO_INSTALL -> "Ready to install"
         hasUpdate -> "Update available"
+        isAhead -> "v${uiState.installedInfo.versionName} · Unreleased"
         uiState.stage == UpdateWorkflowStage.ERROR -> "Check failed"
         else -> "Up to date"
     }
@@ -448,13 +459,13 @@ private fun ProgressRingHeroCard(
                     }
                 }
                 Text(
-                    text = "Installed v${uiState.installedInfo.versionName}",
+                    text = "Installed v${uiState.installedInfo.versionName} (build ${uiState.installedInfo.versionCode})",
                     style = typography.mono,
                     color = colors.textSecondary
                 )
                 uiState.latestRelease?.let { latest ->
                     Text(
-                        text = "Latest release ${latest.tagName} · ${latest.formattedDate}",
+                        text = "GitHub latest ${latest.tagName} · ${latest.formattedDate}",
                         style = typography.caption,
                         color = if (hasUpdate) colors.accentLight else colors.textTertiary,
                         maxLines = 1,
@@ -810,6 +821,48 @@ private fun ValidationRow(label: String, passed: Boolean) {
         )
         Spacer(Modifier.width(7.dp))
         Text(label, style = typography.caption, color = if (passed) colors.textPrimary else colors.error)
+    }
+}
+
+@Composable
+private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val notes = listOf(
+        "Three cross-fading themes: Aurora, Daylight, and Ember",
+        "Floating glass navigation bar with expanding active label and center + button",
+        "Smooth 0.9s accent hue shifts, drifting glow, shimmer cards, and reduced-motion support",
+        "Editor Export progress fill, Media3 export, 6 live filter looks, Beat Sync, and word-by-word Auto Captions"
+    )
+
+    AurisGlassCard(
+        cornerRadius = 24.dp,
+        borderColor = colors.teal.copy(alpha = 0.45f),
+        contentPadding = PaddingValues(18.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Installed v${installed.versionName}", style = typography.titleLarge, color = colors.textPrimary)
+            Text(
+                text = "Local build",
+                style = typography.labelSmall,
+                color = colors.teal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(colors.teal.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "Push and tag v${installed.versionName} on GitHub (or run the Release workflow) to publish this version to GitHub Releases.",
+            style = typography.caption,
+            color = colors.textSecondary
+        )
+        NoteSection("What's new in v${installed.versionName}", Icons.Outlined.NewReleases, colors.accentLight, notes)
     }
 }
 

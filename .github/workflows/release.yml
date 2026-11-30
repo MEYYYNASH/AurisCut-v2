@@ -48,6 +48,11 @@ jobs:
           cp app/build/outputs/apk/debug/*.apk dist-apk/AURIScut-debug.apk
           cp app/build/outputs/apk/release/*.apk dist-apk/AURIScut-release-unsigned.apk
 
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist-apk
+          sha256sum AURIScut-debug.apk AURIScut-release-unsigned.apk > SHA256SUMS.txt
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -62,11 +67,18 @@ jobs:
           path: dist-apk/AURIScut-release-unsigned.apk
           retention-days: 30
 
+      - name: Upload SHA256SUMS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AURIScut-checksums
+          path: dist-apk/SHA256SUMS.txt
+          retention-days: 30
+
   release:
     name: Create GitHub Release
     needs: build
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
 
     steps:
       - name: Checkout repository
@@ -86,32 +98,27 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: "v${{ steps.version.outputs.version }}"
           name: "AURIScut v${{ steps.version.outputs.version }}"
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - In-app automatic update system with 6-step workflow (check → detect → notes → download → validate → install)
-            - Animated navigation transitions (slide + fade between all screens)
-            - Update available banner on Home screen
-            - Settings → Software Updates & Releases entry point
-            - New AURIScut gradient A logo as adaptive app icon
-
-            ### Bug Fixes
-            - Fixed AAPT resource linking error (`android:Theme.Material.NoActionBar`)
-            - Fixed Gradle dependency download stall on IPv6 networks (`preferIPv4Stack`)
-            - Resolved all deprecated icon usages (`Icons.AutoMirrored.*`)
+            - Three cross-fading themes in Settings: Aurora (`#07060c`), Daylight (`#f5f3fb`), and Ember (`#0e0807`)
+            - Floating glass bottom navigation bar with expanding active label and glowing center `+` button
+            - Smooth 0.9s accent hue transitions when switching tabs or editor tools, drifting ambient glow, shimmer cards, bouncy toggles, sliding segmented controls, and reduced-motion support
+            - Redesigned Editor with top-bar Export progress fill, Media3 Transformer export, 6 live filter looks, Beat Sync markers, Auto Captions with live word-by-word highlight, and Apply/Cancel slide-up tool sheets
+            - Updates screen with animated progress ring and 6-step ticking release verification pipeline
 
             ### Improvements
-            - `AppUpdateManager` singleton: SHA-256 checksum verification, cert validation, FileProvider install
-            - Springy panel animations in Editor (damping 0.82, `StiffnessMediumLow`)
-            - `BuildConfig.GITHUB_REPO` and `GITHUB_REPO_URL` constants for update endpoint
-            - `versionCode = 2`, `versionName = 1.1.0`
+            - Bundled Space Grotesk, Plus Jakarta Sans, and JetBrains Mono typography
+            - Haptic feedback on timeline snapping, scrubbing, and primary interactions
+            - Preserved all existing project autosave and DataStore settings keys
+            - `versionCode = 4`, `versionName = 1.3.0`
 
             ### Security Updates
-            - `REQUEST_INSTALL_PACKAGES` permission scoped to FileProvider APK install flow only
-            - SHA-256 integrity verification before install prompt is shown to user
-            - Package name + signing certificate checked before install is offered
+            - Published `SHA256SUMS.txt` alongside APK builds for Step 5 SHA-256 verification
+            - Package identity and signing certificate checks before APK install
 
             ---
 
@@ -120,6 +127,7 @@ jobs:
             |------|-------------|
             | **AURIScut-debug.apk** | Pre-signed debug build (install directly on Android 8.0+) |
             | **AURIScut-release-unsigned.apk** | Minified release APK (requires signing before sideloading) |
+            | **SHA256SUMS.txt** | SHA-256 checksums for APK verification |
 
             ### Installation
             1. Download `AURIScut-debug.apk`
@@ -129,5 +137,6 @@ jobs:
           files: |
             artifacts/AURIScut-debug-apk/AURIScut-debug.apk
             artifacts/AURIScut-release-apk/AURIScut-release-unsigned.apk
+            artifacts/AURIScut-checksums/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

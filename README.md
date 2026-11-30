@@ -66,6 +66,6 @@ app/src/main/java/com/auriscut/app/
 Pushing commits to `main` or pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build both APKs and publish a GitHub Release on `v*` tags:
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.3.0
+git push origin v1.3.0
 ```
