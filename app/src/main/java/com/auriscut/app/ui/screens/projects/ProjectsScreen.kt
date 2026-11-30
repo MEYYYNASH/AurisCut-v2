@@ -205,7 +205,7 @@ fun ProjectsScreen(
         } else {
             val dateFormat = remember { SimpleDateFormat("dd MMM yyyy · HH:mm", Locale.getDefault()) }
             LazyColumn(
-                contentPadding = PaddingValues(spacing.lg),
+                contentPadding = PaddingValues(start = spacing.lg, top = spacing.lg, end = spacing.lg, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(projects, key = { it.id }) { project ->

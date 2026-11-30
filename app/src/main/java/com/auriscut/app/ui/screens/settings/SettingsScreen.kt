@@ -228,6 +228,8 @@ fun SettingsScreen(
                     Text("Version ${BuildConfig.VERSION_NAME} (${BuildConfig.GITHUB_REPO})", style = typography.caption, color = colors.textTertiary)
                 }
             }
+
+            Spacer(Modifier.height(96.dp))
         }
     }
 }

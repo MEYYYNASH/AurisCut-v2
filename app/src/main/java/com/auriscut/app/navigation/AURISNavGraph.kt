@@ -5,12 +5,26 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.auriscut.app.data.model.AspectRatio
+import com.auriscut.app.data.model.FrameRate
+import com.auriscut.app.data.model.Resolution
+import com.auriscut.app.data.repository.ProjectRepository
+import com.auriscut.app.engine.AppUpdateManager
+import com.auriscut.app.engine.VersionComparison
+import com.auriscut.app.ui.components.AURISBottomNavBar
 import com.auriscut.app.ui.screens.ai.AIStudioScreen
 import com.auriscut.app.ui.screens.editor.EditorScreen
 import com.auriscut.app.ui.screens.export.ExportScreen
@@ -20,6 +34,7 @@ import com.auriscut.app.ui.screens.projects.ProjectsScreen
 import com.auriscut.app.ui.screens.settings.SettingsScreen
 import com.auriscut.app.ui.screens.templates.TemplatesScreen
 import com.auriscut.app.ui.screens.updates.UpdateScreen
+import kotlinx.coroutines.launch
 
 object Routes {
     const val HOME = "home"
@@ -36,127 +51,201 @@ object Routes {
     fun export(projectId: String) = "export/$projectId"
 }
 
+private val TopLevelNavRoutes = setOf(
+    Routes.HOME,
+    Routes.PROJECTS,
+    Routes.UPDATES,
+    Routes.SETTINGS
+)
+
 @Composable
 fun AURISNavGraph() {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    var hasUpdateBadge by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        runCatching {
+            val installed = AppUpdateManager.getInstalledAppInfo(context)
+            val releases = AppUpdateManager.fetchReleases()
+            val latest = releases.firstOrNull { !it.isPrerelease } ?: releases.firstOrNull()
+            if (latest != null) {
+                hasUpdateBadge = AppUpdateManager.compareVersions(latest.versionName, installed.versionName) ==
+                    VersionComparison.UPDATE_AVAILABLE
+            }
+        }
+    }
+
     val animSpec = tween<androidx.compose.ui.unit.IntOffset>(durationMillis = 260, easing = FastOutSlowInEasing)
     val fadeSpec = tween<Float>(durationMillis = 220)
 
-    NavHost(
-        navController = navController,
-        startDestination = Routes.HOME,
-        enterTransition = {
-            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeIn(fadeSpec)
-        },
-        exitTransition = {
-            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeOut(fadeSpec)
-        },
-        popEnterTransition = {
-            slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeIn(fadeSpec)
-        },
-        popExitTransition = {
-            slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeOut(fadeSpec)
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.HOME,
+            enterTransition = {
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeIn(fadeSpec)
+            },
+            exitTransition = {
+                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Left, animSpec) + fadeOut(fadeSpec)
+            },
+            popEnterTransition = {
+                slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeIn(fadeSpec)
+            },
+            popExitTransition = {
+                slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.Right, animSpec) + fadeOut(fadeSpec)
+            }
+        ) {
+            composable(Routes.HOME) {
+                HomeScreen(
+                    onNewProject = { projectId ->
+                        navController.navigate(Routes.editor(projectId))
+                    },
+                    onOpenProject = { projectId ->
+                        navController.navigate(Routes.editor(projectId))
+                    },
+                    onNavigateToProjects = {
+                        navController.navigate(Routes.PROJECTS)
+                    },
+                    onNavigateToTemplates = {
+                        navController.navigate(Routes.TEMPLATES)
+                    },
+                    onNavigateToMediaLibrary = {
+                        navController.navigate(Routes.MEDIA_LIBRARY)
+                    },
+                    onNavigateToAIStudio = {
+                        navController.navigate(Routes.AI_STUDIO)
+                    },
+                    onNavigateToSettings = {
+                        navController.navigate(Routes.SETTINGS)
+                    },
+                    onNavigateToUpdates = {
+                        navController.navigate(Routes.UPDATES)
+                    }
+                )
+            }
+
+            composable(Routes.PROJECTS) {
+                ProjectsScreen(
+                    onOpenProject = { projectId ->
+                        navController.navigate(Routes.editor(projectId))
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = Routes.EDITOR,
+                arguments = listOf(navArgument("projectId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                EditorScreen(
+                    projectId = projectId,
+                    onNavigateToExport = {
+                        navController.navigate(Routes.export(projectId))
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.TEMPLATES) {
+                TemplatesScreen(
+                    onOpenCreatedProject = { projectId ->
+                        navController.navigate(Routes.editor(projectId))
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.MEDIA_LIBRARY) {
+                MediaLibraryScreen(
+                    onCreateProjectWithMedia = { projectId ->
+                        navController.navigate(Routes.editor(projectId))
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.AI_STUDIO) {
+                AIStudioScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    onNavigateToUpdates = {
+                        navController.navigate(Routes.UPDATES)
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.UPDATES) {
+                UpdateScreen(
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(
+                route = Routes.EXPORT,
+                arguments = listOf(navArgument("projectId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                ExportScreen(
+                    projectId = projectId,
+                    onBack = { navController.popBackStack() }
+                )
+            }
         }
-    ) {
-        composable(Routes.HOME) {
-            HomeScreen(
-                onNewProject = { projectId ->
-                    navController.navigate(Routes.editor(projectId))
+
+        if (currentRoute in TopLevelNavRoutes) {
+            AURISBottomNavBar(
+                currentRoute = currentRoute ?: Routes.HOME,
+                onNavigate = { route ->
+                    if (route != currentRoute) {
+                        navController.navigate(route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }
                 },
-                onOpenProject = { projectId ->
-                    navController.navigate(Routes.editor(projectId))
+                onNewProject = {
+                    scope.launch {
+                        val repo = ProjectRepository(context)
+                        val project = repo.createProject(
+                            name = "Untitled Project",
+                            aspectRatio = AspectRatio.VERTICAL_9_16,
+                            resolution = Resolution.HD_1080,
+                            frameRate = FrameRate.FPS_30
+                        )
+                        navController.navigate(Routes.editor(project.id))
+                    }
                 },
-                onNavigateToProjects = {
-                    navController.navigate(Routes.PROJECTS)
-                },
-                onNavigateToTemplates = {
-                    navController.navigate(Routes.TEMPLATES)
-                },
-                onNavigateToMediaLibrary = {
+                onImportVideo = {
                     navController.navigate(Routes.MEDIA_LIBRARY)
                 },
-                onNavigateToAIStudio = {
-                    navController.navigate(Routes.AI_STUDIO)
+                onRecord = {
+                    scope.launch {
+                        val repo = ProjectRepository(context)
+                        val project = repo.createProject(
+                            name = "Camera Capture",
+                            aspectRatio = AspectRatio.VERTICAL_9_16,
+                            resolution = Resolution.HD_1080,
+                            frameRate = FrameRate.FPS_30
+                        )
+                        navController.navigate(Routes.editor(project.id))
+                    }
                 },
-                onNavigateToSettings = {
-                    navController.navigate(Routes.SETTINGS)
-                },
-                onNavigateToUpdates = {
-                    navController.navigate(Routes.UPDATES)
-                }
-            )
-        }
-
-        composable(Routes.PROJECTS) {
-            ProjectsScreen(
-                onOpenProject = { projectId ->
-                    navController.navigate(Routes.editor(projectId))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(
-            route = Routes.EDITOR,
-            arguments = listOf(navArgument("projectId") { type = NavType.StringType })
-        ) { backStackEntry ->
-            val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
-            EditorScreen(
-                projectId = projectId,
-                onNavigateToExport = {
-                    navController.navigate(Routes.export(projectId))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(Routes.TEMPLATES) {
-            TemplatesScreen(
-                onOpenCreatedProject = { projectId ->
-                    navController.navigate(Routes.editor(projectId))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(Routes.MEDIA_LIBRARY) {
-            MediaLibraryScreen(
-                onCreateProjectWithMedia = { projectId ->
-                    navController.navigate(Routes.editor(projectId))
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(Routes.AI_STUDIO) {
-            AIStudioScreen(
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(Routes.SETTINGS) {
-            SettingsScreen(
-                onNavigateToUpdates = {
-                    navController.navigate(Routes.UPDATES)
-                },
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(Routes.UPDATES) {
-            UpdateScreen(
-                onBack = { navController.popBackStack() }
-            )
-        }
-
-        composable(
-            route = Routes.EXPORT,
-            arguments = listOf(navArgument("projectId") { type = NavType.StringType })
-        ) { backStackEntry ->
-            val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
-            ExportScreen(
-                projectId = projectId,
-                onBack = { navController.popBackStack() }
+                hasUpdateBadge = hasUpdateBadge,
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
     }

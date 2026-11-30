@@ -243,16 +243,6 @@ fun HomeScreen(
                 }
             }
         }
-
-        // Bottom Navigation
-        HomeBottomNav(
-            modifier = Modifier.align(Alignment.BottomCenter),
-            onHome = {},
-            onProjects = onNavigateToProjects,
-            onTemplates = onNavigateToTemplates,
-            onMediaLibrary = onNavigateToMediaLibrary,
-            colors = colors
-        )
     }
 
     // New Project Dialog with Aspect Ratio & Resolution Setup
@@ -707,60 +697,6 @@ private fun EmptyProjectsState(
                 Text("New Project")
             }
         }
-    }
-}
-
-@Composable
-private fun HomeBottomNav(
-    modifier: Modifier = Modifier,
-    onHome: () -> Unit,
-    onProjects: () -> Unit,
-    onTemplates: () -> Unit,
-    onMediaLibrary: () -> Unit,
-    colors: AURISColorScheme
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, colors.background)))
-            .navigationBarsPadding()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(colors.surface)
-                .border(1.dp, colors.border, RoundedCornerShape(20.dp))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceAround
-        ) {
-            BottomNavItem(Icons.Outlined.Home, "Home", true, onHome, colors)
-            BottomNavItem(Icons.Outlined.FolderOpen, "Projects", false, onProjects, colors)
-            BottomNavItem(Icons.Outlined.GridView, "Templates", false, onTemplates, colors)
-            BottomNavItem(Icons.Outlined.PermMedia, "Media", false, onMediaLibrary, colors)
-        }
-    }
-}
-
-@Composable
-private fun BottomNavItem(
-    icon: ImageVector,
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    colors: AURISColorScheme
-) {
-    val typography = AURIScutTheme.typography
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-    ) {
-        Icon(icon, label, tint = if (selected) colors.accentLight else colors.textTertiary, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(2.dp))
-        Text(label, style = typography.caption, color = if (selected) colors.accentLight else colors.textTertiary)
     }
 }
 
