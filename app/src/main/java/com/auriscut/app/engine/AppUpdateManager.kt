@@ -575,9 +575,8 @@ object AppUpdateManager {
     private fun getSigningCertSha256(info: PackageInfo): String? {
         val bytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val sInfo = info.signingInfo
-            val signers = if (sInfo != null) {
-                if (sInfo.hasMultipleSigners()) sInfo.apkContentsSigners else sInfo.signingCertificateHistory
-            } else null
+            val signers = sInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+                ?: sInfo?.signingCertificateHistory?.takeIf { it.isNotEmpty() }
             signers?.firstOrNull()?.toByteArray()
         } else {
             @Suppress("DEPRECATION")
@@ -595,7 +594,8 @@ object AppUpdateManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val sInfo = info.signingInfo
             if (sInfo != null) {
-                val signers = if (sInfo.hasMultipleSigners()) sInfo.apkContentsSigners else sInfo.signingCertificateHistory
+                val signers = sInfo.apkContentsSigners?.takeIf { it.isNotEmpty() }
+                    ?: sInfo.signingCertificateHistory
                 if (!signers.isNullOrEmpty()) return true
             }
         }

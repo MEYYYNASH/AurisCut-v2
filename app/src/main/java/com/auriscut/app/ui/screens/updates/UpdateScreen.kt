@@ -858,6 +858,13 @@ private fun DownloadFileCard(
                                     style = typography.caption,
                                     color = colors.textSecondary
                                 )
+                                if (v.installedCertSha256 != null && v.archiveCertSha256 != null) {
+                                    Text(
+                                        text = "Installed key: ${v.installedCertSha256.take(8).uppercase()} · APK key: ${v.archiveCertSha256.take(8).uppercase()}",
+                                        style = typography.mono,
+                                        color = colors.textTertiary
+                                    )
+                                }
                                 uiState.savedToDownloadsPath?.let { savedPath ->
                                     Text(
                                         text = "Saved to $savedPath — ready to uninstall & install.",
@@ -944,10 +951,10 @@ private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val notes = listOf(
-        "Zero-lag navigation: eliminated root recomposition storms, unified the draw-phase ambient glow layer, and moved all project & cache I/O off the main thread",
-        "Smooth directional spatial tab transitions, emphasized shared-axis screen pushes, and an animated floating glass bottom navigation bar",
-        "Synchronized spring expand/collapse transitions for editor tool panels with direct hand-adjustable preview gestures and custom sliders",
-        "Preview-to-Export Media3 parity and Settings-only Software Updates with guided clean-reinstall recovery"
+        "Fixed permanent APK signing-key consistency across GitHub Actions releases so all future updates install cleanly in-place",
+        "Zero-lag navigation: eliminated root recomposition storms, unified the ambient glow layer, and moved project & cache I/O off the main thread",
+        "Smooth directional spatial tab transitions, spring bottom navigation bar, and gliding editor tool panels",
+        "Direct hand-adjustable preview canvas, custom sliders across all tools, Media3 export parity, and Settings-only Software Updates"
     )
 
     AurisGlassCard(

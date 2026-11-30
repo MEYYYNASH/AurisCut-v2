@@ -13,8 +13,8 @@ android {
         applicationId = "com.auriscut.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.6.0"
+        versionCode = 8
+        versionName = "1.6.1"
 
         buildConfigField("String", "GITHUB_REPO", "\"MEYYYNASH/AurisCut-v2\"")
         buildConfigField("String", "GITHUB_REPO_URL", "\"https://github.com/MEYYYNASH/AurisCut-v2\"")

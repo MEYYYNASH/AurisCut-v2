@@ -39,15 +39,22 @@ jobs:
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
 
-      - name: Ensure debug keystore exists
+      - name: Ensure consistent debug keystore
         run: |
-          if [ ! -f app/debug.keystore ]; then
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > app/debug.keystore
-            else
-              keytool -genkeypair -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            fi
+          if [ -f debug.keystore.base64 ]; then
+            echo "Decoding workspace debug.keystore.base64 -> app/debug.keystore"
+            base64 -d debug.keystore.base64 > app/debug.keystore
+          elif [ -f app/signing/auriscut-debug.keystore.b64 ]; then
+            echo "Decoding app/signing/auriscut-debug.keystore.b64 -> app/debug.keystore"
+            base64 -d app/signing/auriscut-debug.keystore.b64 > app/debug.keystore
+          elif [ -n "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
+            echo "Decoding GitHub Secret DEBUG_KEYSTORE_BASE64 -> app/debug.keystore"
+            echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > app/debug.keystore
+          elif [ ! -f app/debug.keystore ]; then
+            echo "::error::No deterministic debug keystore found! Refusing to generate a random signing key."
+            exit 1
           fi
+          keytool -list -keystore app/debug.keystore -storepass android -alias androiddebugkey | grep -E "Alias name|SHA-256" || true
 
       - name: Build Debug & Release APKs
         run: ./gradlew assembleDebug assembleRelease --stacktrace --no-daemon
@@ -114,19 +121,20 @@ jobs:
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
-            ### What's New
-            - **Zero-Lag Navigation & Smooth Transitions**: Eliminated root-level recomposition storms during tab and tool switches, hoisted a single unified draw-phase ambient glow canvas, and upgraded top-level tabs with directional spatial slide + cross-fade transitions
-            - **Fluid Spring Bottom Navigation Bar**: Rebuilt the floating glass pill bar with smooth spring horizontal expansion, GPU render-phase press feedback, and animated hide/show transitions when entering or leaving the Editor
-            - **Smooth Editor Panel Glide**: Upgraded editor tool panels with synchronized vertical expand/collapse + fade transitions so the preview and timeline glide smoothly without snapping
+            ### Bug Fixes
+            - **Fixed Permanent Signing-Key Mismatch Across Releases**: Locked GitHub Actions APK builds to the exact deterministic debug keystore (`app/signing/auriscut-debug.keystore.b64` / `debug.keystore.base64`) instead of using stale or randomly generated CI keys — ensuring in-place APK upgrades work cleanly for every future release
+            - **Hardened Android 13–16 Certificate Verification**: Improved APK archive signer inspection to check both `apkContentsSigners` and `signingCertificateHistory` and display short certificate fingerprints when diagnosing mismatches
+
+            ### What's New (Included from v1.6.0)
+            - **Zero-Lag Navigation & Smooth Transitions**: Eliminated root-level recomposition storms, unified the draw-phase ambient glow canvas, added directional spatial tab transitions, and rebuilt the floating glass bottom navigation bar with spring animations
+            - **Direct Hand-Adjustable Editor Canvas & Media3 Export Parity**: Drag crop edges, custom masks, clip transforms, and text overlays directly on the preview with full custom sliders and baked Media3 export effects
+            - **Settings-Only Software Updates**: Dedicated Software Updates card inside Settings with a subtle update indicator badge and Templates promoted to the bottom bar
 
             ### Improvements
-            - Moved all project loading/saving and Settings cache inspection off the Main UI thread onto `Dispatchers.IO` with a shared instant project cache
-            - Single-`Animatable` GPU-only `PopInItem` entrances and removed redundant per-card infinite shimmer animations in Templates
-            - Includes all v1.5.0 direct hand-adjustable canvas controls, full custom sliders, Media3 export parity, and Settings-only Software Updates
-            - `versionCode = 7`, `versionName = 1.6.0`
+            - `versionCode = 8`, `versionName = 1.6.1`
 
             ### Security Updates
-            - Strict signing-certificate comparison against the installed app before triggering Android Package Installer
+            - Deterministic signing-key verification logged during CI builds
             - Published `SHA256SUMS.txt` alongside APK builds for Step 5 SHA-256 verification
 
             ---
