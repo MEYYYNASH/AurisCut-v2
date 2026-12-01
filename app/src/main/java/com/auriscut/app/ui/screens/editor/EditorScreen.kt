@@ -336,7 +336,7 @@ fun EditorScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(if (uiState.isFullscreenPreview) 1f else if (isMotionBlurStudio) 0.48f else 0.52f)
+                    .weight(if (uiState.isFullscreenPreview) 1f else 0.52f)
             )
 
             if (!uiState.isFullscreenPreview) {
@@ -348,7 +348,7 @@ fun EditorScreen(
                         onApplyDone = { viewModel.applyToolPanel() },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.52f)
+                            .weight(0.48f)
                     )
                 } else {
                     // Timeline (fixed weight — sheets slide OVER the timeline and tool bar)

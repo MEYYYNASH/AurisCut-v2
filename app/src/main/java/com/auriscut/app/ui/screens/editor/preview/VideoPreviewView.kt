@@ -495,15 +495,17 @@ fun VideoPreviewView(
                         if (mbCfg.isActive) KeyframeEngine.estimateMotionVelocity(activeVideoClip, clipLocalMs) else null
                     }
                     val blurDp = if (isComparing) 0.dp else {
-                        val mbEvalStrength = if (mbCfg.enabled) {
-                            val evalS = evaluated?.motionBlurStrength ?: mbCfg.strength
+                        val mbEvalStrength = if (mbCfg.isActive) {
+                            val evalS = evaluated?.motionBlurStrength ?: mbCfg.effectiveBlur
                             val evalZ = evaluated?.motionBlurZoom ?: mbCfg.zoomBlur
                             val shutterScale = (mbCfg.shutterAngle / 180f).coerceIn(0.25f, 2.0f)
+                            val passBoost = 1f + (mbCfg.passes.count - 1) * 0.22f
                             val velResp = if (mbVelocity != null) {
                                 1f + (mbVelocity.speedMagnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mbCfg.speedSensitivity
                             } else 1f
-                            val combinedMb = ((evalS * mbCfg.amount) + evalZ * 0.75f) * shutterScale * velResp * mbCfg.blend
-                            combinedMb.coerceIn(0f, 1.8f)
+                            val combinedMb = ((evalS * mbCfg.amount) + evalZ * 0.75f) *
+                                shutterScale * velResp * passBoost * mbCfg.effectiveBlendWeight
+                            combinedMb.coerceIn(0f, 2.0f)
                         } else 0f
                         val fxBlur = activeVideoClip.effects
                             .filter {
@@ -514,7 +516,7 @@ fun VideoPreviewView(
                             }
                             .maxOfOrNull { it.intensity } ?: 0f
                         val combined = maxOf(mbEvalStrength, fxBlur) * previewQuality.blurScale
-                        if (combined > 0.02f) (combined * 11f).dp else 0.dp
+                        if (combined > 0.015f) (combined * 11f).dp else 0.dp
                     }
 
                     val transformMod = Modifier
@@ -1599,17 +1601,20 @@ private fun LiveVfxEffectsOverlay(
     val velocity = remember(clip, localMs) {
         if (mb.isActive) KeyframeEngine.estimateMotionVelocity(clip, localMs) else null
     }
-    val evalStrength = if (mb.enabled) (evaluated?.motionBlurStrength ?: mb.strength) else 0f
+    val evalStrength = if (mb.isActive) (evaluated?.motionBlurStrength ?: mb.effectiveBlur) else 0f
     val evalAngle = evaluated?.motionBlurAngle ?: mb.angleDeg
-    val evalZoom = if (mb.enabled) (evaluated?.motionBlurZoom ?: mb.zoomBlur) else 0f
+    val evalZoom = if (mb.isActive) (evaluated?.motionBlurZoom ?: mb.zoomBlur) else 0f
 
     val shutterScale = (mb.shutterAngle / 180f).coerceIn(0.25f, 2f)
+    val passCount = mb.passes.count.coerceIn(1, 5)
+    val passBoost = 1f + (passCount - 1) * 0.22f
     val velResp = if (velocity != null) {
         1f + (velocity.speedMagnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mb.speedSensitivity
     } else 1f
+    val blendWeight = mb.effectiveBlendWeight
 
     val mbStrength = maxOf(
-        (evalStrength * mb.amount * mb.blend * velResp).coerceIn(0f, 1.4f),
+        (evalStrength * mb.amount * blendWeight * velResp * passBoost).coerceIn(0f, 1.6f),
         clip.effects.firstOrNull { it.effectType == EffectType.MOTION_BLUR }?.intensity ?: 0f
     )
     val resolvedAngleDeg = when (mb.direction) {
@@ -1622,6 +1627,16 @@ private fun LiveVfxEffectsOverlay(
     val dirRad = Math.toRadians(resolvedAngleDeg.toDouble())
     val dxDir = kotlin.math.cos(dirRad).toFloat()
     val dyDir = kotlin.math.sin(dirRad).toFloat()
+    val startSpan = when (mb.temporalDirection) {
+        MotionBlurTemporalDirection.BOTH -> -1f
+        MotionBlurTemporalDirection.FORWARD -> 0f
+        MotionBlurTemporalDirection.BACKWARD -> -1.35f
+    }
+    val endSpan = when (mb.temporalDirection) {
+        MotionBlurTemporalDirection.BOTH -> 1f
+        MotionBlurTemporalDirection.FORWARD -> 1.35f
+        MotionBlurTemporalDirection.BACKWARD -> 0f
+    }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1630,11 +1645,11 @@ private fun LiveVfxEffectsOverlay(
         val cy = h / 2f
         val minDrawX = if (splitHalfOnly) cx else 0f
 
-        // 1. Live Motion Blur directional / radial streaks preview
-        if (mbStrength > 0.02f) {
+        // 1. Live Motion Blur directional / radial streaks preview (skipped completely when Blur == 0)
+        if (mbStrength > 0.015f) {
             val qualityMult = previewQuality.blurScale
             if (mb.direction == MotionBlurDirection.RADIAL) {
-                val rays = ((14 + mb.sampling.samples) * qualityMult).toInt().coerceIn(10, 32)
+                val rays = ((12 + passCount * 3) * qualityMult).toInt().coerceIn(10, 32)
                 val innerR = minOf(w, h) * 0.18f
                 val outerR = maxOf(w, h) * (0.55f + 0.2f * mbStrength)
                 for (i in 0 until rays) {
@@ -1645,15 +1660,15 @@ private fun LiveVfxEffectsOverlay(
                     val ex = cx + cosA * outerR
                     if (ex < minDrawX && sx < minDrawX) continue
                     drawLine(
-                        color = Color.White.copy(alpha = (0.10f * mbStrength * mb.blend).coerceIn(0.02f, 0.22f)),
+                        color = Color.White.copy(alpha = (0.10f * mbStrength * blendWeight).coerceIn(0.02f, 0.22f)),
                         start = Offset(sx.coerceAtLeast(minDrawX), cy + sinA * innerR),
                         end = Offset(ex.coerceAtLeast(minDrawX), cy + sinA * outerR),
                         strokeWidth = (1.5f + mbStrength * 2.5f) * (0.7f + 0.5f * mb.smoothness)
                     )
                 }
             } else {
-                val streakLen = (w * 0.14f * mbStrength * shutterScale * qualityMult).coerceAtLeast(8f)
-                val streakCount = ((10 + mb.sampling.samples) * qualityMult).toInt().coerceIn(8, 28)
+                val streakLen = (w * 0.12f * mbStrength * shutterScale * qualityMult).coerceAtLeast(8f)
+                val streakCount = ((8 + passCount * 3) * qualityMult).toInt().coerceIn(8, 28)
                 val phaseShift = ((playheadMs % 400L) / 400f) * 0.12f
                 for (i in 0 until streakCount) {
                     val t = (i.toFloat() / streakCount + phaseShift) % 1f
@@ -1661,9 +1676,9 @@ private fun LiveVfxEffectsOverlay(
                     if (sx < minDrawX) continue
                     val sy = t * h
                     drawLine(
-                        color = Color.White.copy(alpha = (0.10f * mbStrength * mb.blend).coerceIn(0.02f, 0.20f)),
-                        start = Offset((sx - dxDir * streakLen).coerceAtLeast(minDrawX), sy - dyDir * streakLen),
-                        end = Offset((sx + dxDir * streakLen).coerceAtLeast(minDrawX), sy + dyDir * streakLen),
+                        color = Color.White.copy(alpha = (0.09f * mbStrength * blendWeight).coerceIn(0.02f, 0.20f)),
+                        start = Offset((sx + dxDir * streakLen * startSpan).coerceAtLeast(minDrawX), sy + dyDir * streakLen * startSpan),
+                        end = Offset((sx + dxDir * streakLen * endSpan).coerceAtLeast(minDrawX), sy + dyDir * streakLen * endSpan),
                         strokeWidth = (1.4f + mbStrength * 2.8f) * (0.7f + 0.5f * mb.smoothness)
                     )
                 }

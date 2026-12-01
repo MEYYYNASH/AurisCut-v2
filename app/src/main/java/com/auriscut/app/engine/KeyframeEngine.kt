@@ -42,7 +42,7 @@ object KeyframeEngine {
             volume = evaluate(clip.keyframes, KeyframeProperty.VOLUME, localMs, clip.volume).coerceIn(0f, 2f),
             brightness = evaluate(clip.keyframes, KeyframeProperty.BRIGHTNESS, localMs, clip.colorGrade.brightness),
             saturation = evaluate(clip.keyframes, KeyframeProperty.SATURATION, localMs, clip.colorGrade.saturation),
-            motionBlurStrength = evaluate(clip.keyframes, KeyframeProperty.MOTION_BLUR_STRENGTH, localMs, mb.strength).coerceIn(0f, 1f),
+            motionBlurStrength = evaluate(clip.keyframes, KeyframeProperty.MOTION_BLUR_STRENGTH, localMs, mb.effectiveBlur).coerceIn(0f, 1f),
             motionBlurAngle = evaluate(clip.keyframes, KeyframeProperty.MOTION_BLUR_ANGLE, localMs, mb.angleDeg),
             motionBlurZoom = evaluate(clip.keyframes, KeyframeProperty.MOTION_BLUR_ZOOM, localMs, mb.zoomBlur).coerceIn(0f, 1f)
         )

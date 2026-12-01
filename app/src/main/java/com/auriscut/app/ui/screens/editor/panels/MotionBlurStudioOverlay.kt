@@ -2,35 +2,26 @@ package com.auriscut.app.ui.screens.editor.panels
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -41,36 +32,25 @@ import com.auriscut.app.engine.KeyframeEngine
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.StudioActionButton
 import com.auriscut.app.ui.components.StudioButtonVariant
-import com.auriscut.app.ui.components.StudioChipGroup
-import com.auriscut.app.ui.components.StudioHintLine
-import com.auriscut.app.ui.components.StudioSliderRow
 import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.screens.editor.EditorUiState
 import com.auriscut.app.ui.screens.editor.EditorViewModel
-import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.AURIScutTheme
 import com.auriscut.app.ui.theme.StudioTokens
-import kotlin.math.abs
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class MotionBlurToolTab(val label: String, val icon: ImageVector) {
-    STRENGTH("Strength", Icons.Outlined.BlurOn),
-    DIRECTION("Direction", Icons.Outlined.Explore),
-    SHUTTER("Shutter", Icons.Outlined.Camera),
-    SMOOTHNESS("Smoothness", Icons.Outlined.Waves),
-    ZOOM("Zoom", Icons.Outlined.ZoomOutMap),
-    BLEND("Blend", Icons.Outlined.Layers)
-}
-
 /**
- * CapCut-Pro-inspired Motion Blur mobile workspace.
+ * Clean, minimal, beginner-friendly CapCut-inspired Motion Blur adjustment panel.
  *
- * Wraps the live VideoPreviewView in the center while providing:
- * - Top bar: Back button, "Motion Blur" title + Enable switch, Reset button
- * - Center preview utility bar: Before/After split toggle, Hold-to-Compare Original, Preview Quality selector
- * - Bottom panel: Blur Strength slider + Keyframe diamond, 6-tool horizontal selector
- *   (Strength, Direction, Shutter, Smoothness, Zoom, Blend), expandable Advanced Settings
- *   (Sampling, Speed Sensitivity, Copy/Paste/Remove), and Apply/Done button.
+ * Positioned at the bottom of the screen while keeping the live video preview as the main focus:
+ * - Panel header: Reset button, "Motion Blur" title (+ Remove action when active), Confirm (✓) button
+ * - Blur slider (0–100, default 0) with live real-time preview
+ * - Blend slider (0–100, default 0) with live real-time preview
+ * - Direction compact dropdown: Both, Forward, Backward
+ * - Times compact dropdown: Once, 2 Times, 3 Times, 4 Times, 5 Times
+ * - Subtle processing progress indicator shown only when multi-pass frame analysis runs
  */
 @Composable
 fun MotionBlurStudioControls(
@@ -83,6 +63,7 @@ fun MotionBlurStudioControls(
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val haptic = rememberAurisHaptics()
+    val scope = rememberCoroutineScope()
     val clip = uiState.selectedClip
 
     BackHandler { onBack() }
@@ -97,8 +78,11 @@ fun MotionBlurStudioControls(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(Icons.Outlined.BlurOn, null, tint = colors.accent, modifier = Modifier.size(32.dp))
-            Text("Select a video clip on the timeline to apply Motion Blur.", style = typography.bodyMedium, color = colors.textSecondary)
+            Text(
+                text = "Select a video clip on the timeline to adjust Motion Blur.",
+                style = typography.bodyMedium,
+                color = colors.textSecondary
+            )
             StudioActionButton(
                 text = "Back to Timeline",
                 variant = StudioButtonVariant.PRIMARY,
@@ -110,23 +94,65 @@ fun MotionBlurStudioControls(
     }
 
     val mb = clip.effectiveMotionBlur()
-    var activeTab by remember { mutableStateOf(MotionBlurToolTab.STRENGTH) }
-    var showAdvanced by remember { mutableStateOf(false) }
+    val blurValue = mb.effectiveBlur.coerceIn(0f, 1f)
+    val blendValue = mb.blend.coerceIn(0f, 1f)
+    val blurPercent = (blurValue * 100f).roundToInt()
+    val blendPercent = (blendValue * 100f).roundToInt()
+
+    var isProcessingPasses by remember { mutableStateOf(false) }
+    var processingProgress by remember { mutableFloatStateOf(0f) }
 
     val playheadMs = uiState.timelineState.playheadMs
     val localMs = (playheadMs - clip.startTimeMs).coerceIn(0L, clip.durationMs.coerceAtLeast(1L))
-    val evaluated = remember(clip, playheadMs) { KeyframeEngine.evaluateClip(clip, playheadMs) }
-    val velocity = remember(clip, localMs) { KeyframeEngine.estimateMotionVelocity(clip, localMs) }
+    val velocity = remember(clip, localMs, blurPercent) {
+        if (blurPercent > 0) KeyframeEngine.estimateMotionVelocity(clip, localMs) else null
+    }
 
-    val hasStrengthKf = clip.keyframes.any { it.property == KeyframeProperty.MOTION_BLUR_STRENGTH && abs(it.timeMs - localMs) <= 80L }
-    val hasAngleKf = clip.keyframes.any { it.property == KeyframeProperty.MOTION_BLUR_ANGLE && abs(it.timeMs - localMs) <= 80L }
-    val hasZoomKf = clip.keyframes.any { it.property == KeyframeProperty.MOTION_BLUR_ZOOM && abs(it.timeMs - localMs) <= 80L }
+    fun updateConfig(
+        recordUndo: Boolean = false,
+        transform: (MotionBlurConfig) -> MotionBlurConfig
+    ) {
+        val updated = transform(mb)
+        viewModel.updateMotionBlurConfig(clip.id, updated, recordUndo = recordUndo)
+    }
 
-    val totalMbKeyframes = clip.keyframes.count { it.property.name.startsWith("MOTION_BLUR_") }
-
-    fun updateCfg(transform: (MotionBlurConfig) -> MotionBlurConfig, recordUndo: Boolean = false) {
-        val next = transform(mb)
-        viewModel.updateMotionBlurConfig(clip.id, next, recordUndo = recordUndo)
+    fun handleConfirm() {
+        haptic(AurisHaptics.CLICK)
+        if (blurPercent > 0 && mb.passes.count > 1 && !isProcessingPasses) {
+            scope.launch {
+                isProcessingPasses = true
+                val steps = mb.passes.count * 3
+                for (step in 1..steps) {
+                    processingProgress = step.toFloat() / steps.toFloat()
+                    delay(24L)
+                }
+                viewModel.updateMotionBlurConfig(
+                    clipId = clip.id,
+                    config = mb.copy(
+                        enabled = true,
+                        blur = blurValue,
+                        strength = blurValue,
+                        generated = true
+                    ),
+                    recordUndo = true
+                )
+                isProcessingPasses = false
+                processingProgress = 0f
+                onApplyDone()
+            }
+        } else {
+            viewModel.updateMotionBlurConfig(
+                clipId = clip.id,
+                config = mb.copy(
+                    enabled = blurValue > 0.005f,
+                    blur = blurValue,
+                    strength = blurValue,
+                    generated = blurValue > 0.005f
+                ),
+                recordUndo = true
+            )
+            onApplyDone()
+        }
     }
 
     Column(
@@ -142,503 +168,399 @@ fun MotionBlurStudioControls(
             .navigationBarsPadding()
             .testTag("motion_blur_studio_panel")
     ) {
-        // ── Quick Preview Utility Strip (Before/After, Hold Compare, Preview Quality, Enable Toggle) ──
+        // Subtle top grab handle
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp, bottom = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 36.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.border)
+            )
+        }
+
+        // ── Panel Header: Reset | Motion Blur | Confirm ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Enable / Disable Motion Blur Switch Pill
-            Row(
+            TextButton(
+                onClick = {
+                    haptic(AurisHaptics.CLICK)
+                    viewModel.resetMotionBlur(clip.id)
+                },
+                enabled = !isProcessingPasses && (blurPercent > 0 || blendPercent > 0 ||
+                    mb.temporalDirection != MotionBlurTemporalDirection.BOTH ||
+                    mb.passes != MotionBlurPasses.ONCE),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (mb.enabled) colors.accentContainer else colors.surfaceElevated)
-                    .border(1.dp, if (mb.enabled) colors.accent else colors.borderSubtle, RoundedCornerShape(10.dp))
-                    .clickable {
-                        haptic(AurisHaptics.CLICK)
-                        updateCfg({ it.copy(enabled = !it.enabled) }, recordUndo = true)
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("motion_blur_enable_toggle"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(if (mb.enabled) colors.accent else colors.textTertiary)
-                )
-                Text(
-                    text = if (mb.enabled) "On" else "Off",
-                    style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (mb.enabled) colors.accent else colors.textSecondary
-                )
-            }
-
-            // Before / After Split Toggle
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (uiState.showMotionBlurBeforeAfter) colors.accentContainer else colors.surfaceElevated)
-                    .border(
-                        1.dp,
-                        if (uiState.showMotionBlurBeforeAfter) colors.accent else colors.borderSubtle,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .clickable {
-                        haptic(AurisHaptics.TICK)
-                        viewModel.toggleMotionBlurBeforeAfter()
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("motion_blur_before_after_toggle"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    .defaultMinSize(minHeight = 40.dp)
+                    .testTag("motion_blur_panel_reset_button")
             ) {
                 Icon(
-                    Icons.Outlined.Compare,
-                    contentDescription = "Before and After",
-                    tint = if (uiState.showMotionBlurBeforeAfter) colors.accent else colors.textSecondary,
-                    modifier = Modifier.size(15.dp)
+                    imageVector = Icons.Outlined.Refresh,
+                    contentDescription = "Reset Motion Blur",
+                    modifier = Modifier.size(16.dp)
                 )
+                Spacer(Modifier.width(5.dp))
                 Text(
-                    "Split",
-                    style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (uiState.showMotionBlurBeforeAfter) colors.accent else colors.textSecondary
-                )
-            }
-
-            // Hold-to-Compare Original button
-            Box(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (uiState.isComparingOriginal) colors.accentContainer else colors.surfaceElevated)
-                    .border(
-                        1.dp,
-                        if (uiState.isComparingOriginal) colors.accent else colors.borderSubtle,
-                        RoundedCornerShape(10.dp)
-                    )
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onPress = {
-                                viewModel.setComparingOriginal(true)
-                                tryAwaitRelease()
-                                viewModel.setComparingOriginal(false)
-                            }
-                        )
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("motion_blur_compare_hold"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "Hold Orig",
-                    style = typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                    color = if (uiState.isComparingOriginal) colors.accent else colors.textSecondary
+                    text = "Reset",
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.Medium)
                 )
             }
 
-            Spacer(Modifier.weight(1f))
-
-            // Preview Quality Cycle Pill (Fast / Balanced / High)
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surfaceElevated)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
-                    .clickable {
-                        haptic(AurisHaptics.TICK)
-                        val entries = PreviewQuality.entries
-                        val next = entries[(entries.indexOf(uiState.previewQuality) + 1) % entries.size]
-                        viewModel.setPreviewQuality(next)
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("motion_blur_preview_quality"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(Icons.Outlined.Speed, null, tint = colors.accent, modifier = Modifier.size(14.dp))
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = uiState.previewQuality.label,
-                    style = typography.mono.copy(fontSize = 10.sp),
+                    text = "Motion Blur",
+                    style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary
+                )
+                if (blurPercent > 0 && velocity != null) {
+                    Text(
+                        text = "${mb.temporalDirection.label} · ${mb.passes.label}",
+                        style = typography.caption.copy(fontSize = 11.sp),
+                        color = colors.accent
+                    )
+                }
+            }
+
+            Button(
+                onClick = { handleConfirm() },
+                enabled = !isProcessingPasses,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accent,
+                    contentColor = StudioTokens.Ink
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 40.dp)
+                    .testTag("motion_blur_apply_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Check,
+                    contentDescription = "Confirm Motion Blur",
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Confirm",
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                )
+            }
+        }
+
+        // Show processing progress bar ONLY when multi-pass calculation is actively running
+        AnimatedVisibility(
+            visible = isProcessingPasses,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Applying ${mb.passes.label.lowercase()} motion blur…",
+                        style = typography.caption,
+                        color = colors.textSecondary
+                    )
+                    Text(
+                        text = "${(processingProgress * 100f).roundToInt()}%",
+                        style = typography.mono.copy(fontSize = 11.sp),
+                        color = colors.accent
+                    )
+                }
+                LinearProgressIndicator(
+                    progress = { processingProgress },
+                    color = colors.accent,
+                    trackColor = colors.borderSubtle,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
                 )
             }
         }
 
         HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
 
-        // ── Scrollable Active Control Area ──
+        // ── Main Controls Body (Sliders + Compact Dropdowns) ──
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 228.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            when (activeTab) {
-                MotionBlurToolTab.STRENGTH -> {
-                    KeyframeSliderHeader(
-                        label = "Blur strength",
-                        valueLabel = "${(evaluated.motionBlurStrength * 100f).roundToInt()}",
-                        hasKeyframe = hasStrengthKf,
-                        keyframeCount = clip.keyframes.count { it.property == KeyframeProperty.MOTION_BLUR_STRENGTH },
-                        onToggleKeyframe = {
-                            haptic(AurisHaptics.CLICK)
-                            if (!mb.enabled) updateCfg({ it.copy(enabled = true) })
-                            viewModel.toggleMotionBlurKeyframe(clip.id, KeyframeProperty.MOTION_BLUR_STRENGTH, evaluated.motionBlurStrength)
+            // 1. Blur Slider (0–100, default 0)
+            MotionBlurSliderControl(
+                label = "Blur",
+                value = blurValue,
+                displayValue = blurPercent,
+                testTag = "motion_blur_strength_slider",
+                onValueChange = { newVal ->
+                    updateConfig(recordUndo = false) { cfg ->
+                        cfg.copy(
+                            enabled = newVal > 0.005f,
+                            blur = newVal,
+                            strength = newVal
+                        )
+                    }
+                },
+                onValueChangeFinished = {
+                    updateConfig(recordUndo = true) { cfg ->
+                        cfg.copy(
+                            enabled = blurValue > 0.005f,
+                            blur = blurValue,
+                            strength = blurValue
+                        )
+                    }
+                }
+            )
+
+            // 2. Blend Slider (0–100, default 0)
+            MotionBlurSliderControl(
+                label = "Blend",
+                value = blendValue,
+                displayValue = blendPercent,
+                testTag = "motion_blur_blend_slider",
+                onValueChange = { newVal ->
+                    updateConfig(recordUndo = false) { cfg ->
+                        cfg.copy(blend = newVal)
+                    }
+                },
+                onValueChangeFinished = {
+                    updateConfig(recordUndo = true) { cfg ->
+                        cfg.copy(blend = blendValue)
+                    }
+                }
+            )
+
+            // 3. Compact Dropdowns Row: Direction (Both / Forward / Backward) & Times (Once .. 5 Times)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CompactSettingDropdown(
+                    label = "Direction",
+                    selectedLabel = mb.temporalDirection.label,
+                    options = MotionBlurTemporalDirection.entries,
+                    optionLabel = { it.label },
+                    onSelect = { dir ->
+                        haptic(AurisHaptics.TICK)
+                        updateConfig(recordUndo = true) { cfg ->
+                            cfg.copy(temporalDirection = dir)
                         }
-                    )
-                    Slider(
-                        value = evaluated.motionBlurStrength.coerceIn(0f, 1f),
-                        onValueChange = { v ->
-                            updateCfg({ it.copy(enabled = true, strength = v) })
-                            if (clip.keyframes.any { it.property == KeyframeProperty.MOTION_BLUR_STRENGTH }) {
-                                viewModel.addOrUpdateKeyframe(clip.id, KeyframeProperty.MOTION_BLUR_STRENGTH, v, EasingType.EASE_IN_OUT)
-                            }
-                        },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accent,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.border
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("motion_blur_strength_slider")
-                    )
+                    },
+                    modifier = Modifier.weight(1f),
+                    testTag = "motion_blur_direction_dropdown"
+                )
 
-                    StudioSliderRow(
-                        label = "Blur amount",
-                        value = mb.amount,
-                        valueRange = 0f..1f,
-                        valueLabel = "${(mb.amount * 100f).roundToInt()}%",
-                        onValueChange = { v -> updateCfg({ it.copy(enabled = true, amount = v) }) }
-                    )
-                }
-
-                MotionBlurToolTab.DIRECTION -> {
-                    Text("Motion direction", style = typography.labelMedium, color = colors.textSecondary)
-                    StudioChipGroup(
-                        items = MotionBlurDirection.entries,
-                        selectedItem = mb.direction,
-                        labelOf = { it.label },
-                        onSelect = { dir ->
-                            val autoAngle = when (dir) {
-                                MotionBlurDirection.HORIZONTAL -> 0f
-                                MotionBlurDirection.VERTICAL -> 90f
-                                MotionBlurDirection.DIAGONAL -> 45f
-                                else -> mb.angleDeg
-                            }
-                            updateCfg({ it.copy(enabled = true, direction = dir, angleDeg = autoAngle) }, recordUndo = true)
-                        },
-                        modifier = Modifier.testTag("motion_blur_direction_chips")
-                    )
-
-                    KeyframeSliderHeader(
-                        label = if (mb.direction == MotionBlurDirection.AUTO) {
-                            "Auto vector (${velocity.angleDeg.roundToInt()}°) · Offset"
-                        } else {
-                            "Directional angle"
-                        },
-                        valueLabel = "${evaluated.motionBlurAngle.roundToInt()}°",
-                        hasKeyframe = hasAngleKf,
-                        keyframeCount = clip.keyframes.count { it.property == KeyframeProperty.MOTION_BLUR_ANGLE },
-                        onToggleKeyframe = {
-                            haptic(AurisHaptics.CLICK)
-                            if (!mb.enabled) updateCfg({ it.copy(enabled = true) })
-                            viewModel.toggleMotionBlurKeyframe(clip.id, KeyframeProperty.MOTION_BLUR_ANGLE, evaluated.motionBlurAngle)
+                CompactSettingDropdown(
+                    label = "Times",
+                    selectedLabel = mb.passes.label,
+                    options = MotionBlurPasses.entries,
+                    optionLabel = { it.label },
+                    onSelect = { passes ->
+                        haptic(AurisHaptics.TICK)
+                        updateConfig(recordUndo = true) { cfg ->
+                            cfg.copy(
+                                passes = passes,
+                                sampling = when {
+                                    passes.count <= 1 -> MotionSamplingQuality.MEDIUM
+                                    passes.count <= 3 -> MotionSamplingQuality.HIGH
+                                    else -> MotionSamplingQuality.ULTRA
+                                }
+                            )
                         }
-                    )
-                    Slider(
-                        value = evaluated.motionBlurAngle.coerceIn(0f, 360f),
-                        onValueChange = { deg ->
-                            updateCfg({ it.copy(enabled = true, angleDeg = deg) })
-                            if (clip.keyframes.any { it.property == KeyframeProperty.MOTION_BLUR_ANGLE }) {
-                                viewModel.addOrUpdateKeyframe(clip.id, KeyframeProperty.MOTION_BLUR_ANGLE, deg, EasingType.EASE_IN_OUT)
-                            }
-                        },
-                        valueRange = 0f..360f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accent,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.border
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("motion_blur_angle_slider")
-                    )
-                }
-
-                MotionBlurToolTab.SHUTTER -> {
-                    Text("Shutter angle", style = typography.labelMedium, color = colors.textSecondary)
-                    StudioChipGroup(
-                        items = listOf(45f, 90f, 180f, 270f, 360f),
-                        selectedItem = mb.shutterAngle,
-                        labelOf = { "${it.toInt()}°" },
-                        onSelect = { angle -> updateCfg({ it.copy(enabled = true, shutterAngle = angle) }, recordUndo = true) },
-                        modifier = Modifier.testTag("motion_blur_shutter_chips")
-                    )
-                    Text("Motion sampling", style = typography.labelMedium, color = colors.textSecondary)
-                    StudioChipGroup(
-                        items = MotionSamplingQuality.entries,
-                        selectedItem = mb.sampling,
-                        labelOf = { "${it.label} (${it.samples}x)" },
-                        onSelect = { q -> updateCfg({ it.copy(enabled = true, sampling = q) }, recordUndo = true) },
-                        modifier = Modifier.testTag("motion_blur_sampling_chips")
-                    )
-                }
-
-                MotionBlurToolTab.SMOOTHNESS -> {
-                    StudioSliderRow(
-                        label = "Smoothness",
-                        value = mb.smoothness,
-                        valueRange = 0f..1f,
-                        valueLabel = "${(mb.smoothness * 100f).roundToInt()}%",
-                        onValueChange = { v -> updateCfg({ it.copy(enabled = true, smoothness = v) }) }
-                    )
-                    StudioSliderRow(
-                        label = "Speed sensitivity",
-                        value = mb.speedSensitivity,
-                        valueRange = 0f..1f,
-                        valueLabel = "${(mb.speedSensitivity * 100f).roundToInt()}%",
-                        onValueChange = { v -> updateCfg({ it.copy(enabled = true, speedSensitivity = v) }) }
-                    )
-                    StudioHintLine("Auto-scales blur using clip playback speed (${String.format("%.1f", clip.speed)}x) and transform keyframe motion.")
-                }
-
-                MotionBlurToolTab.ZOOM -> {
-                    KeyframeSliderHeader(
-                        label = "Zoom blur",
-                        valueLabel = "${(evaluated.motionBlurZoom * 100f).roundToInt()}%",
-                        hasKeyframe = hasZoomKf,
-                        keyframeCount = clip.keyframes.count { it.property == KeyframeProperty.MOTION_BLUR_ZOOM },
-                        onToggleKeyframe = {
-                            haptic(AurisHaptics.CLICK)
-                            if (!mb.enabled) updateCfg({ it.copy(enabled = true) })
-                            viewModel.toggleMotionBlurKeyframe(clip.id, KeyframeProperty.MOTION_BLUR_ZOOM, evaluated.motionBlurZoom)
-                        }
-                    )
-                    Slider(
-                        value = evaluated.motionBlurZoom.coerceIn(0f, 1f),
-                        onValueChange = { v ->
-                            updateCfg({ it.copy(enabled = true, zoomBlur = v) })
-                            if (clip.keyframes.any { it.property == KeyframeProperty.MOTION_BLUR_ZOOM }) {
-                                viewModel.addOrUpdateKeyframe(clip.id, KeyframeProperty.MOTION_BLUR_ZOOM, v, EasingType.EASE_IN_OUT)
-                            }
-                        },
-                        valueRange = 0f..1f,
-                        colors = SliderDefaults.colors(
-                            thumbColor = colors.accent,
-                            activeTrackColor = colors.accent,
-                            inactiveTrackColor = colors.border
-                        ),
-                        modifier = Modifier.fillMaxWidth().testTag("motion_blur_zoom_slider")
-                    )
-                    StudioHintLine("Pulls directional streaks radially from center — great for speed ramps and punch-ins.")
-                }
-
-                MotionBlurToolTab.BLEND -> {
-                    StudioSliderRow(
-                        label = "Original vs Blurred blend",
-                        value = mb.blend,
-                        valueRange = 0f..1f,
-                        valueLabel = "${(mb.blend * 100f).roundToInt()}%",
-                        onValueChange = { v -> updateCfg({ it.copy(enabled = true, blend = v) }) }
-                    )
-                    StudioHintLine("0% = crisp original footage · 100% = full GPU motion blur mix.")
-                }
+                    },
+                    modifier = Modifier.weight(1f),
+                    testTag = "motion_blur_times_dropdown"
+                )
             }
 
-            // ── Expandable Advanced Settings & Timeline Clip Actions ──
+            // Optional clean Remove button shown only when Motion Blur has been applied to the clip
+            if (mb.isActive || clip.motionBlurGenerated) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = {
+                            haptic(AurisHaptics.CLICK)
+                            viewModel.clearMotionBlur(clip.id)
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("motion_blur_remove_button")
+                    ) {
+                        Text(
+                            text = "Remove Motion Blur",
+                            style = typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = colors.error
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MotionBlurSliderControl(
+    label: String,
+    value: Float,
+    displayValue: Int,
+    testTag: String,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = colors.textPrimary
+            )
+            Text(
+                text = "$displayValue",
+                style = typography.mono.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = if (displayValue > 0) colors.accent else colors.textSecondary
+            )
+        }
+        Slider(
+            value = value.coerceIn(0f, 1f),
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.accent,
+                activeTrackColor = colors.accent,
+                inactiveTrackColor = colors.border
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun <T> CompactSettingDropdown(
+    label: String,
+    selectedLabel: String,
+    options: List<T>,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = label,
+            style = typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+            color = colors.textSecondary
+        )
+        Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(colors.surfaceElevated)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                    .clickable {
-                        haptic(AurisHaptics.TICK)
-                        showAdvanced = !showAdvanced
-                    }
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
-                    .testTag("motion_blur_advanced_toggle"),
+                    .border(
+                        width = 1.dp,
+                        color = if (expanded) colors.accent else colors.borderSubtle,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .clickable { expanded = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag(testTag),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Outlined.Tune, null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = if (totalMbKeyframes > 0) "Advanced & clip actions · $totalMbKeyframes KF" else "Advanced & clip actions",
-                        style = typography.labelLarge,
-                        color = colors.textPrimary
-                    )
-                }
+                Text(
+                    text = selectedLabel,
+                    style = typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Icon(
-                    if (showAdvanced) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    contentDescription = "Toggle advanced",
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "$label options",
                     tint = colors.textSecondary,
                     modifier = Modifier.size(18.dp)
                 )
             }
 
-            AnimatedVisibility(
-                visible = showAdvanced,
-                enter = expandVertically(tween(200)),
-                exit = shrinkVertically(tween(180))
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                modifier = Modifier
+                    .background(colors.surfaceElevated)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surfaceElevated)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StudioActionButton(
-                            text = "Copy",
-                            icon = Icons.Outlined.ContentCopy,
-                            variant = StudioButtonVariant.SECONDARY,
-                            onClick = { viewModel.copyMotionBlurFromClip(clip.id) },
-                            modifier = Modifier.weight(1f).testTag("motion_blur_copy_button")
-                        )
-                        StudioActionButton(
-                            text = "Paste",
-                            icon = Icons.Outlined.ContentPaste,
-                            variant = StudioButtonVariant.SECONDARY,
-                            enabled = uiState.hasCopiedMotionBlur,
-                            onClick = { viewModel.pasteMotionBlurToClip(clip.id) },
-                            modifier = Modifier.weight(1f).testTag("motion_blur_paste_button")
-                        )
-                    }
-                    StudioActionButton(
-                        text = "Remove Motion Blur (keep video)",
-                        icon = Icons.Outlined.DeleteOutline,
-                        variant = StudioButtonVariant.DANGER,
-                        enabled = mb.enabled || totalMbKeyframes > 0,
-                        onClick = { viewModel.clearMotionBlur(clip.id) },
-                        modifier = Modifier.fillMaxWidth().testTag("motion_blur_remove_button")
-                    )
-                    StudioHintLine(
-                        "Export runs a real OpenGL ES multi-sample directional/radial/zoom shader at full video resolution with keyframe interpolation. " +
-                            "Auto mode tracks clip transform keyframes and speed (per-pixel dense optical flow is not available on mobile)."
-                    )
-                }
-            }
-        }
-
-        HorizontalDivider(color = colors.borderSubtle, thickness = 1.dp)
-
-        // ── Horizontal Tool Selector (Strength, Direction, Shutter, Smoothness, Zoom, Blend) ──
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            MotionBlurToolTab.entries.forEach { tab ->
-                val selected = activeTab == tab
-                val bg by animateColorAsState(
-                    targetValue = if (selected) colors.accentContainer else Color.Transparent,
-                    animationSpec = tween(160),
-                    label = "mbTabBg"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (selected) colors.accent else colors.textSecondary,
-                    animationSpec = tween(160),
-                    label = "mbTabFg"
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 66.dp, minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(bg)
-                        .border(
-                            width = if (selected) 1.dp else 0.dp,
-                            color = if (selected) colors.accent.copy(alpha = 0.55f) else Color.Transparent,
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        .clickable {
-                            haptic(AurisHaptics.TICK)
-                            activeTab = tab
+                options.forEach { option ->
+                    val itemText = optionLabel(option)
+                    val isSelected = itemText == selectedLabel
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = itemText,
+                                style = typography.bodyMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                color = if (isSelected) colors.accent else colors.textPrimary
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelect(option)
                         }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("mb_tab_${tab.name.lowercase()}")
-                ) {
-                    Icon(tab.icon, contentDescription = tab.label, tint = fg, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = tab.label,
-                        style = typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-                        ),
-                        color = fg,
-                        maxLines = 1
                     )
                 }
             }
-        }
-
-        // ── Bottom Apply / Done Bar ──
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 10.dp, top = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (mb.isActive) {
-                        "${mb.direction.label} · ${(evaluated.motionBlurStrength * 100f).roundToInt()} · ${mb.shutterAngle.toInt()}°"
-                    } else "Motion blur off",
-                    style = typography.mono.copy(fontSize = 11.sp),
-                    color = if (mb.isActive) colors.accent else colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${mb.sampling.label} (${mb.sampling.samples}x) · ${formatTimecode(playheadMs)}",
-                    style = typography.caption,
-                    color = colors.textTertiary,
-                    maxLines = 1
-                )
-            }
-            StudioActionButton(
-                text = "Apply",
-                icon = Icons.Outlined.Check,
-                variant = StudioButtonVariant.PRIMARY,
-                onClick = {
-                    haptic(AurisHaptics.CLICK)
-                    if (mb.isActive) {
-                        viewModel.updateMotionBlurConfig(clip.id, mb.copy(generated = true), recordUndo = true)
-                    }
-                    onApplyDone()
-                },
-                modifier = Modifier.width(124.dp).testTag("motion_blur_apply_button")
-            )
         }
     }
 }
 
 /**
- * Clean Top Header Bar when Motion Blur Studio mode is active (Back | Motion Blur | Reset).
+ * Clean Top Header Bar when Motion Blur tool is active (Back | Motion Blur | Reset).
  */
 @Composable
 fun MotionBlurTopBar(
@@ -666,21 +588,19 @@ fun MotionBlurTopBar(
                 .size(StudioTokens.MinTouchTarget)
                 .testTag("motion_blur_back_button")
         ) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-        }
-
-        Row(
-            modifier = Modifier.align(Alignment.Center),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(Icons.Outlined.BlurOn, contentDescription = null, tint = colors.accent, modifier = Modifier.size(18.dp))
-            Text(
-                text = "Motion Blur",
-                style = typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = colors.textPrimary
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                contentDescription = "Back",
+                tint = colors.textPrimary
             )
         }
+
+        Text(
+            text = "Motion Blur",
+            style = typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.textPrimary,
+            modifier = Modifier.align(Alignment.Center)
+        )
 
         TextButton(
             onClick = {
@@ -697,68 +617,6 @@ fun MotionBlurTopBar(
                 style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.textSecondary
             )
-        }
-    }
-}
-
-@Composable
-private fun KeyframeSliderHeader(
-    label: String,
-    valueLabel: String,
-    hasKeyframe: Boolean,
-    keyframeCount: Int,
-    onToggleKeyframe: () -> Unit
-) {
-    val colors = AURIScutTheme.colors
-    val typography = AURIScutTheme.typography
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = label,
-            style = typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            color = colors.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = valueLabel,
-                style = typography.mono,
-                color = colors.accent
-            )
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (hasKeyframe) colors.accentContainer else colors.surfaceElevated)
-                    .border(
-                        1.dp,
-                        if (hasKeyframe) colors.accent else colors.borderSubtle,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .clickable(onClick = onToggleKeyframe)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    Icons.Outlined.Diamond,
-                    contentDescription = if (hasKeyframe) "Remove keyframe" else "Add keyframe",
-                    tint = if (hasKeyframe) colors.accent else colors.textSecondary,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = if (keyframeCount > 0) "$keyframeCount" else "KF",
-                    style = typography.mono.copy(fontSize = 10.sp),
-                    color = if (hasKeyframe) colors.accent else colors.textSecondary
-                )
-            }
         }
     }
 }

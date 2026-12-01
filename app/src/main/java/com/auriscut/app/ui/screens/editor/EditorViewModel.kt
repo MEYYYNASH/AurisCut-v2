@@ -1223,14 +1223,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         config: MotionBlurConfig,
         recordUndo: Boolean = false
     ) {
+        val resolvedBlur = config.effectiveBlur
+        val isNowActive = resolvedBlur > 0.005f || (config.enabled && config.zoomBlur > 0.01f)
+        val normalizedConfig = config.copy(
+            enabled = isNowActive,
+            blur = resolvedBlur,
+            strength = resolvedBlur,
+            blend = config.blend.coerceIn(0f, 1f)
+        )
         val synced = { clip: Clip ->
             clip.copy(
-                motionBlur = config,
-                motionBlurStrength = if (config.enabled) config.strength.coerceIn(0f, 1f) else 0f,
-                motionBlurShutterAngle = config.shutterAngle.coerceIn(45f, 360f),
-                motionBlurDirectionDeg = config.angleDeg.coerceIn(0f, 360f),
-                motionBlurSamples = config.sampling.samples,
-                motionBlurGenerated = config.generated && config.isActive
+                motionBlur = normalizedConfig,
+                motionBlurStrength = if (isNowActive) resolvedBlur else 0f,
+                motionBlurShutterAngle = normalizedConfig.shutterAngle.coerceIn(45f, 360f),
+                motionBlurDirectionDeg = normalizedConfig.angleDeg.coerceIn(0f, 360f),
+                motionBlurSamples = normalizedConfig.sampling.samples,
+                motionBlurGenerated = normalizedConfig.generated && isNowActive
             )
         }
         if (recordUndo) {
@@ -1255,15 +1263,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             samples <= 12 -> MotionSamplingQuality.HIGH
             else -> MotionSamplingQuality.ULTRA
         }
+        val clamped = strength.coerceIn(0f, 1f)
         updateMotionBlurConfig(
             clipId = clipId,
             config = current.copy(
-                enabled = strength > 0.01f || current.zoomBlur > 0.01f,
-                strength = strength.coerceIn(0f, 1f),
+                enabled = clamped > 0.005f || current.zoomBlur > 0.01f,
+                blur = clamped,
+                strength = clamped,
                 shutterAngle = shutterAngle.coerceIn(45f, 360f),
                 angleDeg = directionDeg.coerceIn(0f, 360f),
                 sampling = sampling,
-                generated = generated && strength > 0.02f
+                generated = generated && clamped > 0.01f
             ),
             recordUndo = false
         )
@@ -1286,6 +1296,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val nextCfg = current.copy(
             enabled = true,
+            blur = clamped,
             strength = clamped,
             shutterAngle = shutterAngle.coerceIn(45f, 360f),
             angleDeg = directionDeg.coerceIn(0f, 360f),
@@ -1302,14 +1313,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 motionBlurGenerated = true
             )
         }
-        showBanner("Motion blur applied (${shutterAngle.toInt()}° · ${sampling.label})")
+        showBanner("Motion blur applied (${(clamped * 100).toInt()} · ${nextCfg.temporalDirection.label} · ${nextCfg.passes.label})")
     }
 
     fun resetMotionBlur(clipId: String) {
         updateClipInProject(clipId, recordUndo = true) { clip ->
             clip.copy(
-                motionBlur = MotionBlurConfig(enabled = clip.effectiveMotionBlur().enabled),
-                motionBlurStrength = if (clip.effectiveMotionBlur().enabled) 0.50f else 0f,
+                motionBlur = MotionBlurConfig(
+                    enabled = false,
+                    blur = 0f,
+                    blend = 0f,
+                    temporalDirection = MotionBlurTemporalDirection.BOTH,
+                    passes = MotionBlurPasses.ONCE,
+                    strength = 0f,
+                    generated = false
+                ),
+                motionBlurStrength = 0f,
                 motionBlurShutterAngle = 180f,
                 motionBlurDirectionDeg = 0f,
                 motionBlurSamples = 8,
@@ -1317,14 +1336,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 keyframes = clip.keyframes.filterNot { it.property.name.startsWith("MOTION_BLUR_") }
             )
         }
-        showBanner("Motion blur reset")
+        showBanner("Motion blur reset to default")
     }
 
     fun clearMotionBlur(clipId: String) {
         updateClipInProject(clipId, recordUndo = true) { clip ->
             clip.copy(
                 effects = clip.effects.filterNot { it.effectType == EffectType.MOTION_BLUR },
-                motionBlur = MotionBlurConfig(enabled = false),
+                motionBlur = MotionBlurConfig(),
                 motionBlurStrength = 0f,
                 motionBlurGenerated = false,
                 keyframes = clip.keyframes.filterNot { it.property.name.startsWith("MOTION_BLUR_") }
