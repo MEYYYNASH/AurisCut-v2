@@ -1,7 +1,28 @@
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+}
+
+run {
+    val appKeystore = file("debug.keystore")
+    if (!appKeystore.exists() || appKeystore.length() == 0L) {
+        val rootKeystore = rootProject.file("debug.keystore")
+        val rootKeystoreB64 = rootProject.file("debug.keystore.base64")
+        when {
+            rootKeystore.exists() && rootKeystore.length() > 0L -> {
+                rootKeystore.copyTo(appKeystore, overwrite = true)
+            }
+            rootKeystoreB64.exists() && rootKeystoreB64.length() > 0L -> {
+                val cleaned = rootKeystoreB64.readText().replace(Regex("\\s+"), "")
+                if (cleaned.isNotEmpty()) {
+                    appKeystore.writeBytes(Base64.getDecoder().decode(cleaned))
+                }
+            }
+        }
+    }
 }
 
 android {
@@ -13,8 +34,8 @@ android {
         applicationId = "com.auriscut.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.6.1"
+        versionCode = 9
+        versionName = "1.9.0"
 
         buildConfigField("String", "GITHUB_REPO", "\"MEYYYNASH/AurisCut-v2\"")
         buildConfigField("String", "GITHUB_REPO_URL", "\"https://github.com/MEYYYNASH/AurisCut-v2\"")

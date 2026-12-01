@@ -12,8 +12,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,13 +30,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import coil.compose.AsyncImage
 import com.auriscut.app.data.model.*
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.rememberAurisHaptics
-import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,9 +91,21 @@ private object ClipThumbnailStripCache {
     }
 }
 
-private const val RULER_HEIGHT_DP = 30
-private const val TRACK_LABEL_WIDTH_DP = 64
+private const val RULER_HEIGHT_DP = 44
+private const val TRACK_LABEL_WIDTH_DP = 68
 private const val DEFAULT_PX_PER_SEC = 84f
+
+private val PlayheadCyan = Color(0xFF2EEEDB)
+private val TimelineMatteDark = Color(0xFF090B0E)
+private val ActionCardDark = Color(0xFF14171E)
+private val AudioPillStart = Color(0xFF176B5E)
+private val AudioPillMid = Color(0xFF0E3D36)
+private val AudioPillEnd = Color(0xFF0A2422)
+private val AudioWaveTeal = Color(0xFF28C8B4)
+private val TextPillStart = Color(0xFF7D5CE6)
+private val TextPillEnd = Color(0xFF5D40BA)
+private val OverlayPillStart = Color(0xFF182030)
+private val OverlayPillEnd = Color(0xFF111622)
 
 @Composable
 fun TimelineView(
@@ -113,6 +125,7 @@ fun TimelineView(
     onToggleExpanded: () -> Unit,
     onAddMarker: () -> Unit,
     onAddClip: () -> Unit = {},
+    onAddAudio: () -> Unit = {},
     onSplitClip: () -> Unit = {},
     onOpenTrim: () -> Unit = {},
     onDuplicateClip: () -> Unit = {},
@@ -133,12 +146,14 @@ fun TimelineView(
     val pxPerMs = DEFAULT_PX_PER_SEC * timelineState.zoom / 1000f
     val currentZoom by rememberUpdatedState(timelineState.zoom)
 
+    val canvasBg = if (colors.isLight) colors.surface else TimelineMatteDark
+    val cardBg = if (colors.isLight) colors.surfaceElevated else ActionCardDark
+
     var timelineWidthPx by remember { mutableStateOf(0) }
     var showAddTrackMenu by remember { mutableStateOf(false) }
     var showAllTracks by remember { mutableStateOf(false) }
     var activeTrackControlsId by remember { mutableStateOf<String?>(null) }
 
-    // Fire crisp snap haptic whenever the snap guide locks onto a new target
     var lastSnapMs by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(timelineState.snapGuideMs) {
         val current = timelineState.snapGuideMs
@@ -148,56 +163,49 @@ fun TimelineView(
         lastSnapMs = current
     }
 
-    // Calm default: show primary Video, Audio, Text & Subtitle tracks + any populated track; reveal all when toggled
+    // Calm studio order: Video, Audio, Text, Overlay + any populated tracks
     val visibleTracks = remember(project?.tracks, showAllTracks) {
         val all = project?.tracks ?: emptyList()
+        val ordered = all.sortedBy { trackSortPriority(it.type) }
         if (showAllTracks) {
-            all
+            ordered
         } else {
-            val coreTypes = setOf(TrackType.VIDEO, TrackType.AUDIO, TrackType.TEXT, TrackType.SUBTITLE)
+            val coreTypes = setOf(TrackType.VIDEO, TrackType.AUDIO, TrackType.TEXT, TrackType.OVERLAY)
             val seenCore = mutableSetOf<TrackType>()
-            all.filter { track ->
+            ordered.filter { track ->
                 track.clips.isNotEmpty() || (track.type in coreTypes && seenCore.add(track.type))
-            }.ifEmpty { all }
+            }.ifEmpty { ordered }
         }
     }
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.borderSubtle, RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
+            .background(canvasBg)
             .onSizeChanged { timelineWidthPx = it.width }
     ) {
-        // Clean Inline Timeline Controls Bar (Add, Split, Trim, Duplicate, Delete, Mute, Undo, Redo + Snap/Zoom)
+        // Slim, ultra-clean inline editing utility bar
         TimelineControls(
             hasSelection = selectedClipId != null,
             selectedClipMuted = selectedClipMuted,
-            canUndo = canUndo,
-            canRedo = canRedo,
             zoom = timelineState.zoom,
             isSnapping = timelineState.isSnapping,
             isExpanded = timelineState.isExpanded,
             showAllTracks = showAllTracks,
             hiddenTrackCount = (project?.tracks?.size ?: 0) - visibleTracks.size,
-            onAddClip = { haptic(AurisHaptics.CLICK); onAddClip() },
             onSplitClip = { haptic(AurisHaptics.CLICK); onSplitClip() },
             onOpenTrim = { haptic(AurisHaptics.TICK); onOpenTrim() },
             onDuplicateClip = { haptic(AurisHaptics.TICK); onDuplicateClip() },
             onDeleteClip = { haptic(AurisHaptics.CLICK); onDeleteClip() },
             onToggleClipMute = { haptic(AurisHaptics.TICK); onToggleClipMute() },
-            onUndo = { haptic(AurisHaptics.TICK); onUndo() },
-            onRedo = { haptic(AurisHaptics.TICK); onRedo() },
             onZoomChange = onZoomChange,
             onToggleSnapping = { haptic(AurisHaptics.TICK); onToggleSnapping() },
             onToggleExpanded = { haptic(AurisHaptics.TICK); onToggleExpanded() },
             onToggleAllTracks = { haptic(AurisHaptics.TICK); showAllTracks = !showAllTracks },
             onAddMarker = { haptic(AurisHaptics.TICK); onAddMarker() },
             colors = colors,
-            typography = typography
+            typography = typography,
+            cardBg = cardBg
         )
-
-        HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
 
         val hScrollState = rememberScrollState()
         val vScrollState = rememberScrollState()
@@ -207,59 +215,92 @@ fun TimelineView(
                 .fillMaxSize()
                 .verticalScroll(vScrollState)
         ) {
-            // Fixed left track headers
+            // Left quick-action column (Mute card for Video, Add Audio card for Audio, minimal pills for others)
             Column(
                 modifier = Modifier
                     .width(TRACK_LABEL_WIDTH_DP.dp)
-                    .background(colors.surface)
+                    .background(canvasBg)
+                    .padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(RULER_HEIGHT_DP.dp)
-                        .background(colors.surfaceElevated.copy(alpha = 0.65f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "${visibleTracks.size}T",
-                        style = typography.mono.copy(fontSize = 9.sp),
-                        color = colors.textTertiary
-                    )
-                }
+                Spacer(Modifier.height(RULER_HEIGHT_DP.dp))
 
+                var shownVideoCard = false
+                var shownAudioCard = false
                 visibleTracks.forEach { track ->
                     val heightDp = trackHeightDp(track.type, timelineState.isExpanded)
-                    TrackLabel(
-                        track = track,
-                        heightDp = heightDp,
-                        showControls = activeTrackControlsId == track.id,
-                        onToggleControls = {
-                            haptic(AurisHaptics.TICK)
-                            activeTrackControlsId = if (activeTrackControlsId == track.id) null else track.id
-                        },
-                        onMute = { haptic(AurisHaptics.TICK); onTrackMute(track.id) },
-                        onLock = { haptic(AurisHaptics.TICK); onTrackLock(track.id) },
-                        onHide = { haptic(AurisHaptics.TICK); onTrackHide(track.id) },
-                        colors = colors,
-                        typography = typography
-                    )
+                    when {
+                        track.type == TrackType.VIDEO && !shownVideoCard -> {
+                            shownVideoCard = true
+                            LeftQuickActionCard(
+                                icon = if (track.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                                label = if (track.isMuted) "Muted" else "Mute",
+                                active = track.isMuted,
+                                activeTint = colors.warning,
+                                heightDp = heightDp,
+                                cardBg = cardBg,
+                                onClick = {
+                                    haptic(AurisHaptics.TICK)
+                                    onTrackMute(track.id)
+                                },
+                                tag = "timeline_video_mute_card"
+                            )
+                        }
+                        track.type == TrackType.AUDIO && !shownAudioCard -> {
+                            shownAudioCard = true
+                            LeftQuickActionCard(
+                                icon = Icons.Outlined.Add,
+                                label = "Add Audio",
+                                active = false,
+                                activeTint = PlayheadCyan,
+                                heightDp = heightDp,
+                                cardBg = cardBg,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    onAddAudio()
+                                },
+                                tag = "timeline_add_audio_card"
+                            )
+                        }
+                        else -> {
+                            CompactTrackPill(
+                                track = track,
+                                heightDp = heightDp,
+                                showControls = activeTrackControlsId == track.id,
+                                cardBg = cardBg,
+                                onToggleControls = {
+                                    haptic(AurisHaptics.TICK)
+                                    activeTrackControlsId = if (activeTrackControlsId == track.id) null else track.id
+                                },
+                                onMute = { haptic(AurisHaptics.TICK); onTrackMute(track.id) },
+                                onLock = { haptic(AurisHaptics.TICK); onTrackLock(track.id) },
+                                onHide = { haptic(AurisHaptics.TICK); onTrackHide(track.id) },
+                                colors = colors,
+                                typography = typography
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
                 }
 
-                // Add track button
+                // Subtle + Track menu button
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(34.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable {
                             haptic(AurisHaptics.TICK)
                             showAddTrackMenu = true
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Add, "Add Track", tint = colors.accent, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(2.dp))
-                        Text("Track", style = typography.labelSmall, color = colors.accent)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(Icons.Outlined.Add, "Add Track", tint = colors.textTertiary, modifier = Modifier.size(13.dp))
+                        Text("Track", style = typography.labelSmall.copy(fontSize = 10.sp), color = colors.textTertiary)
                     }
                     DropdownMenu(
                         expanded = showAddTrackMenu,
@@ -267,9 +308,9 @@ fun TimelineView(
                     ) {
                         listOf(
                             TrackType.VIDEO to "Video Track",
-                            TrackType.OVERLAY to "Overlay Track",
-                            TrackType.TEXT to "Text Track",
                             TrackType.AUDIO to "Audio Track",
+                            TrackType.TEXT to "Text Track",
+                            TrackType.OVERLAY to "Overlay Track",
                             TrackType.SFX to "SFX Track"
                         ).forEach { (type, title) ->
                             DropdownMenuItem(
@@ -285,9 +326,7 @@ fun TimelineView(
                 }
             }
 
-            VerticalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
-
-            // Scrollable timeline canvas area with pinch-to-zoom
+            // Scrollable matte timeline canvas with pinch-to-zoom
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -304,11 +343,11 @@ fun TimelineView(
                 val contentWidthPx = (totalDurationMs * pxPerMs).toInt().coerceAtLeast(timelineWidthPx)
                 val contentWidthDp = with(density) { contentWidthPx.toDp() }
                 val totalHeightDp = (RULER_HEIGHT_DP + visibleTracks.sumOf {
-                    trackHeightDp(it.type, timelineState.isExpanded)
-                }).dp
+                    trackHeightDp(it.type, timelineState.isExpanded) + 6
+                } + 24).dp
 
                 Column(modifier = Modifier.width(contentWidthDp)) {
-                    // Ruler with markers + scrub haptics
+                    // Minimalist Ruler (00:00, 00:05, 00:10...)
                     TimelineRuler(
                         durationMs = totalDurationMs,
                         pxPerMs = pxPerMs,
@@ -317,19 +356,28 @@ fun TimelineView(
                         onPlayheadMove = onPlayheadMove,
                         onScrubHaptic = { haptic(AurisHaptics.TICK) },
                         colors = colors,
+                        canvasBg = canvasBg,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(RULER_HEIGHT_DP.dp)
                     )
 
-                    // Tracks
+                    // Airy Track Lanes (no cluttered horizontal grid dividers)
+                    var videoAddButtonShown = false
                     visibleTracks.forEach { track ->
                         val heightDp = trackHeightDp(track.type, timelineState.isExpanded)
+                        val showInlineAddVideo = track.type == TrackType.VIDEO && !videoAddButtonShown
+                        if (showInlineAddVideo) videoAddButtonShown = true
                         TrackRow(
                             track = track,
                             pxPerMs = pxPerMs,
                             selectedClipId = selectedClipId,
                             showWaveforms = timelineState.showWaveforms,
+                            showInlineAddVideo = showInlineAddVideo,
+                            onAddClip = {
+                                haptic(AurisHaptics.CLICK)
+                                onAddClip()
+                            },
                             onClipSelect = { id ->
                                 haptic(AurisHaptics.TICK)
                                 onClipSelect(id)
@@ -343,6 +391,7 @@ fun TimelineView(
                                 .fillMaxWidth()
                                 .height(heightDp.dp)
                         )
+                        Spacer(Modifier.height(6.dp))
                     }
                 }
 
@@ -357,57 +406,52 @@ fun TimelineView(
                             .height(totalHeightDp)
                     ) {
                         drawLine(
-                            color = colors.teal,
+                            color = PlayheadCyan,
                             start = Offset(0f, 0f),
                             end = Offset(0f, size.height),
-                            strokeWidth = 3.5f,
+                            strokeWidth = 3f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 6f), 0f)
                         )
                     }
                 }
 
-                // Glowing Draggable Playhead
+                // Electric Cyan-Teal "Now" Playhead (pill + triangle + razor vertical line)
                 val playheadX = timelineState.playheadMs * pxPerMs
                 val playheadXDp = with(density) { playheadX.toDp() }
                 val latestPlayhead by rememberUpdatedState(timelineState.playheadMs)
                 var lastScrubHapticTime by remember { mutableStateOf(0L) }
 
-                // Soft glow under playhead line
+                // Soft glow around cyan playhead line
                 Box(
                     modifier = Modifier
-                        .offset(x = (playheadXDp - 3.dp).coerceAtLeast(0.dp))
-                        .width(8.dp)
-                        .height(totalHeightDp)
+                        .offset(x = (playheadXDp - 4.dp).coerceAtLeast(0.dp), y = 32.dp)
+                        .width(10.dp)
+                        .height((totalHeightDp - 32.dp).coerceAtLeast(40.dp))
                         .background(
                             Brush.horizontalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    colors.accent.copy(alpha = 0.25f),
+                                    PlayheadCyan.copy(alpha = 0.22f),
                                     Color.Transparent
                                 )
                             )
                         )
                 )
-                // Playhead line
+
+                // Crisp 2dp vertical electric cyan-teal playhead line
                 Box(
                     modifier = Modifier
-                        .offset(x = playheadXDp)
+                        .offset(x = playheadXDp, y = 31.dp)
                         .width(2.dp)
-                        .height(totalHeightDp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(colors.accent, colors.teal)
-                            )
-                        )
+                        .height((totalHeightDp - 31.dp).coerceAtLeast(40.dp))
+                        .background(PlayheadCyan)
                 )
-                // Draggable Playhead Cap
-                Box(
+
+                // Draggable "Now" Pill + Tiny Downward Triangle Cap
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .offset(x = (playheadXDp - 9.dp).coerceAtLeast(0.dp), y = 2.dp)
-                        .size(20.dp, 18.dp)
-                        .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 10.dp, bottomEnd = 10.dp))
-                        .background(Brush.linearGradient(listOf(colors.accent, colors.teal)))
-                        .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 10.dp, bottomEnd = 10.dp))
+                        .offset(x = (playheadXDp - 21.dp).coerceAtLeast(0.dp), y = 2.dp)
                         .pointerInput(pxPerMs) {
                             detectHorizontalDragGestures { change, dragAmount ->
                                 change.consume()
@@ -420,27 +464,203 @@ fun TimelineView(
                                 }
                             }
                         }
-                        .testTag("timeline_playhead_handle"),
-                    contentAlignment = Alignment.Center
+                        .testTag("timeline_playhead_handle")
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 2.dp, height = 6.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.9f))
-                    )
+                            .width(44.dp)
+                            .height(21.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(PlayheadCyan),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Now",
+                            style = typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = Color(0xFF041413),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    Canvas(modifier = Modifier.size(width = 8.dp, height = 5.dp)) {
+                        val tri = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width / 2f, size.height)
+                            close()
+                        }
+                        drawPath(tri, PlayheadCyan)
+                    }
                 }
             }
         }
     }
 }
 
+private fun trackSortPriority(type: TrackType): Int = when (type) {
+    TrackType.VIDEO -> 0
+    TrackType.AUDIO -> 1
+    TrackType.VOICEOVER -> 2
+    TrackType.SFX -> 3
+    TrackType.TEXT -> 4
+    TrackType.SUBTITLE -> 5
+    TrackType.OVERLAY -> 6
+}
+
 private fun trackHeightDp(type: TrackType, expanded: Boolean): Int {
-    if (!expanded) return 38
+    if (!expanded) return 44
     return when (type) {
-        TrackType.VIDEO, TrackType.OVERLAY -> 58
-        TrackType.AUDIO, TrackType.SFX, TrackType.VOICEOVER -> 50
-        TrackType.TEXT, TrackType.SUBTITLE -> 40
+        TrackType.VIDEO -> 62
+        TrackType.AUDIO, TrackType.SFX, TrackType.VOICEOVER -> 48
+        TrackType.TEXT, TrackType.SUBTITLE -> 42
+        TrackType.OVERLAY -> 46
+    }
+}
+
+private fun formatShortDuration(durationMs: Long): String {
+    val totalSec = durationMs / 1000.0
+    return if (totalSec >= 60.0) {
+        val m = (durationMs / 60_000L)
+        val s = (durationMs % 60_000L) / 1000L
+        "%d:%02d".format(m, s)
+    } else if (totalSec >= 10.0) {
+        String.format("%02d:%04.1fs", (durationMs / 60_000L), (durationMs % 60_000L) / 1000.0)
+    } else {
+        String.format("%.1fs", totalSec)
+    }
+}
+
+private fun formatRulerTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return "%02d:%02d".format(min, sec)
+}
+
+@Composable
+private fun LeftQuickActionCard(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    activeTint: Color,
+    heightDp: Int,
+    cardBg: Color,
+    onClick: () -> Unit,
+    tag: String
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+    val shape = RoundedCornerShape(14.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .clip(shape)
+            .background(if (active) activeTint.copy(alpha = 0.16f) else cardBg)
+            .border(
+                width = 1.dp,
+                color = if (active) activeTint.copy(alpha = 0.45f) else Color.White.copy(alpha = if (colors.isLight) 0.08f else 0.06f),
+                shape = shape
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 4.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (active) activeTint else colors.textPrimary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
+            color = if (active) activeTint else colors.textSecondary,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun CompactTrackPill(
+    track: Track,
+    heightDp: Int,
+    showControls: Boolean,
+    cardBg: Color,
+    onToggleControls: () -> Unit,
+    onMute: () -> Unit,
+    onLock: () -> Unit,
+    onHide: () -> Unit,
+    colors: AURISColorScheme,
+    typography: AURISTypography
+) {
+    val accentDot = when (track.type) {
+        TrackType.VIDEO -> colors.accent
+        TrackType.AUDIO, TrackType.SFX, TrackType.VOICEOVER -> PlayheadCyan
+        TrackType.TEXT, TrackType.SUBTITLE -> TextPillStart
+        TrackType.OVERLAY -> Color(0xFF5DA0FF)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (showControls) cardBg else Color.Transparent)
+            .clickable(onClick = onToggleControls)
+            .padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(accentDot)
+            )
+            Text(
+                text = track.name.ifBlank { track.type.name.take(3) },
+                style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                color = colors.textTertiary,
+                maxLines = 1
+            )
+        }
+        if (showControls || track.isMuted || track.isLocked || track.isHidden) {
+            Spacer(Modifier.height(3.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(
+                    if (track.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                    contentDescription = "Mute Track",
+                    tint = if (track.isMuted) colors.error else colors.textTertiary,
+                    modifier = Modifier.size(12.dp).clickable(onClick = onMute)
+                )
+                Icon(
+                    if (track.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                    contentDescription = "Lock Track",
+                    tint = if (track.isLocked) colors.warning else colors.textTertiary,
+                    modifier = Modifier.size(12.dp).clickable(onClick = onLock)
+                )
+                Icon(
+                    if (track.isHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = "Hide Track",
+                    tint = if (track.isHidden) colors.textDisabled else colors.textTertiary,
+                    modifier = Modifier.size(12.dp).clickable(onClick = onHide)
+                )
+            }
+        }
     }
 }
 
@@ -448,74 +668,60 @@ private fun trackHeightDp(type: TrackType, expanded: Boolean): Int {
 private fun TimelineControls(
     hasSelection: Boolean,
     selectedClipMuted: Boolean,
-    canUndo: Boolean,
-    canRedo: Boolean,
     zoom: Float,
     isSnapping: Boolean,
     isExpanded: Boolean,
     showAllTracks: Boolean,
     hiddenTrackCount: Int,
-    onAddClip: () -> Unit,
     onSplitClip: () -> Unit,
     onOpenTrim: () -> Unit,
     onDuplicateClip: () -> Unit,
     onDeleteClip: () -> Unit,
     onToggleClipMute: () -> Unit,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
     onZoomChange: (Float) -> Unit,
     onToggleSnapping: () -> Unit,
     onToggleExpanded: () -> Unit,
     onToggleAllTracks: () -> Unit,
     onAddMarker: () -> Unit,
     colors: AURISColorScheme,
-    typography: AURISTypography
+    typography: AURISTypography,
+    cardBg: Color
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(34.dp)
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Primary Inline Actions: Add clip, Split, Trim, Duplicate, Delete, Mute, Undo, Redo
-        TimelineInlineChip("Add", Icons.Outlined.Add, true, colors.accentLight, colors.accentContainer, onAddClip, "timeline_add_clip")
-        TimelineInlineChip("Split", Icons.Outlined.ContentCut, true, colors.textPrimary, colors.surfaceElevated, onSplitClip, "timeline_split_clip")
-        TimelineInlineChip("Trim", Icons.Outlined.Tune, hasSelection, colors.textPrimary, colors.surfaceElevated, onOpenTrim, "timeline_trim_clip")
-        TimelineInlineChip("Dup", Icons.Outlined.ContentCopy, hasSelection, colors.textPrimary, colors.surfaceElevated, onDuplicateClip, "timeline_dup_clip")
-        TimelineInlineChip(
-            label = if (selectedClipMuted) "Unmute" else "Mute",
-            icon = if (selectedClipMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-            enabled = hasSelection,
-            tint = if (selectedClipMuted) colors.warning else colors.textPrimary,
-            bg = if (selectedClipMuted) colors.warning.copy(alpha = 0.16f) else colors.surfaceElevated,
-            onClick = onToggleClipMute,
-            tag = "timeline_mute_clip"
-        )
-        TimelineInlineChip("Del", Icons.Outlined.DeleteOutline, hasSelection, colors.error, colors.error.copy(alpha = 0.12f), onDeleteClip, "timeline_delete_clip")
+        TimelineInlineChip("Split", Icons.Outlined.ContentCut, true, colors.textPrimary, cardBg, onSplitClip, "timeline_split_clip")
 
-        VerticalDivider(modifier = Modifier.height(18.dp).padding(horizontal = 2.dp), color = colors.borderSubtle)
-
-        IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(30.dp).testTag("timeline_undo")) {
-            Icon(Icons.AutoMirrored.Outlined.Undo, "Undo", tint = if (canUndo) colors.textPrimary else colors.textDisabled, modifier = Modifier.size(16.dp))
-        }
-        IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(30.dp).testTag("timeline_redo")) {
-            Icon(Icons.AutoMirrored.Outlined.Redo, "Redo", tint = if (canRedo) colors.textPrimary else colors.textDisabled, modifier = Modifier.size(16.dp))
+        if (hasSelection) {
+            TimelineInlineChip("Trim", Icons.Outlined.Tune, true, colors.textPrimary, cardBg, onOpenTrim, "timeline_trim_clip")
+            TimelineInlineChip("Dup", Icons.Outlined.ContentCopy, true, colors.textPrimary, cardBg, onDuplicateClip, "timeline_dup_clip")
+            TimelineInlineChip(
+                label = if (selectedClipMuted) "Unmute" else "Mute",
+                icon = if (selectedClipMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                enabled = true,
+                tint = if (selectedClipMuted) colors.warning else colors.textPrimary,
+                bg = if (selectedClipMuted) colors.warning.copy(alpha = 0.16f) else cardBg,
+                onClick = onToggleClipMute,
+                tag = "timeline_mute_clip"
+            )
+            TimelineInlineChip("Del", Icons.Outlined.DeleteOutline, true, colors.error, colors.error.copy(alpha = 0.12f), onDeleteClip, "timeline_delete_clip")
         }
 
-        VerticalDivider(modifier = Modifier.height(18.dp).padding(horizontal = 2.dp), color = colors.borderSubtle)
-
-        // Snap indicator pill
+        // Minimal Snap toggle
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isSnapping) colors.teal.copy(alpha = 0.16f) else Color.Transparent)
+                .clip(RoundedCornerShape(9.dp))
+                .background(if (isSnapping) PlayheadCyan.copy(alpha = 0.14f) else cardBg)
                 .border(
                     1.dp,
-                    if (isSnapping) colors.teal.copy(alpha = 0.45f) else colors.borderSubtle,
-                    RoundedCornerShape(10.dp)
+                    if (isSnapping) PlayheadCyan.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.06f),
+                    RoundedCornerShape(9.dp)
                 )
                 .clickable(onClick = onToggleSnapping)
                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -524,49 +730,48 @@ private fun TimelineControls(
                 Icon(
                     Icons.Outlined.GridOn,
                     contentDescription = "Snap",
-                    tint = if (isSnapping) colors.teal else colors.textTertiary,
-                    modifier = Modifier.size(13.dp)
+                    tint = if (isSnapping) PlayheadCyan else colors.textTertiary,
+                    modifier = Modifier.size(12.dp)
                 )
                 Text(
                     "Snap",
-                    style = typography.labelSmall,
-                    color = if (isSnapping) colors.teal else colors.textTertiary
+                    style = typography.labelSmall.copy(fontSize = 10.sp),
+                    color = if (isSnapping) PlayheadCyan else colors.textTertiary
                 )
             }
         }
 
-        IconButton(onClick = onAddMarker, modifier = Modifier.size(28.dp)) {
-            Icon(Icons.Outlined.BookmarkAdd, "Add Marker", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+        IconButton(onClick = onAddMarker, modifier = Modifier.size(26.dp)) {
+            Icon(Icons.Outlined.BookmarkAdd, "Add Marker", tint = colors.textTertiary, modifier = Modifier.size(14.dp))
         }
-        IconButton(onClick = onToggleExpanded, modifier = Modifier.size(28.dp)) {
+        IconButton(onClick = onToggleExpanded, modifier = Modifier.size(26.dp)) {
             Icon(
                 if (isExpanded) Icons.Outlined.UnfoldLess else Icons.Outlined.UnfoldMore,
                 "Toggle Track Height",
-                tint = colors.textSecondary,
-                modifier = Modifier.size(15.dp)
+                tint = colors.textTertiary,
+                modifier = Modifier.size(14.dp)
             )
         }
         if (hiddenTrackCount > 0 || showAllTracks) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (showAllTracks) colors.accentContainer else Color.Transparent)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (showAllTracks) PlayheadCyan.copy(alpha = 0.14f) else cardBg)
                     .clickable(onClick = onToggleAllTracks)
                     .padding(horizontal = 7.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = if (showAllTracks) "Focus" else "+$hiddenTrackCount",
-                    style = typography.labelSmall,
-                    color = if (showAllTracks) colors.accentLight else colors.textSecondary
+                    style = typography.labelSmall.copy(fontSize = 10.sp),
+                    color = if (showAllTracks) PlayheadCyan else colors.textSecondary
                 )
             }
         }
         IconButton(onClick = { onZoomChange((zoom / 1.4f).coerceAtLeast(0.15f)) }, modifier = Modifier.size(26.dp)) {
-            Icon(Icons.Outlined.ZoomOut, "Zoom Out", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.ZoomOut, "Zoom Out", tint = colors.textTertiary, modifier = Modifier.size(14.dp))
         }
         IconButton(onClick = { onZoomChange((zoom * 1.4f).coerceAtMost(8f)) }, modifier = Modifier.size(26.dp)) {
-            Icon(Icons.Outlined.ZoomIn, "Zoom In", tint = colors.textSecondary, modifier = Modifier.size(15.dp))
+            Icon(Icons.Outlined.ZoomIn, "Zoom In", tint = colors.textTertiary, modifier = Modifier.size(14.dp))
         }
     }
 }
@@ -586,84 +791,17 @@ private fun TimelineInlineChip(
     val effectiveTint = if (enabled) tint else colors.textDisabled
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(9.dp))
             .background(if (enabled) bg else Color.Transparent)
-            .border(1.dp, if (enabled) colors.borderSubtle else colors.borderSubtle.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            .border(1.dp, Color.White.copy(alpha = if (enabled) 0.07f else 0.03f), RoundedCornerShape(9.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Icon(icon, label, tint = effectiveTint, modifier = Modifier.size(13.dp))
-        Text(label, style = typography.labelSmall, color = effectiveTint)
-    }
-}
-
-@Composable
-private fun TrackLabel(
-    track: Track,
-    heightDp: Int,
-    showControls: Boolean,
-    onToggleControls: () -> Unit,
-    onMute: () -> Unit,
-    onLock: () -> Unit,
-    onHide: () -> Unit,
-    colors: AURISColorScheme,
-    typography: AURISTypography
-) {
-    val accentTint = when (track.type) {
-        TrackType.VIDEO, TrackType.OVERLAY -> colors.timelineClipVideo
-        TrackType.AUDIO, TrackType.SFX, TrackType.VOICEOVER -> colors.timelineClipAudio
-        TrackType.TEXT, TrackType.SUBTITLE -> colors.timelineClipText
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(heightDp.dp)
-            .background(colors.surface)
-            .clickable(onClick = onToggleControls)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(accentTint)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = track.name.ifBlank { track.type.name.take(3) },
-                style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textSecondary,
-                maxLines = 1
-            )
-        }
-        if (showControls || track.isMuted || track.isLocked || track.isHidden) {
-            Spacer(Modifier.height(3.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(
-                    if (track.isMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
-                    contentDescription = "Mute Track",
-                    tint = if (track.isMuted) colors.error else colors.textTertiary,
-                    modifier = Modifier.size(13.dp).clickable(onClick = onMute)
-                )
-                Icon(
-                    if (track.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-                    contentDescription = "Lock Track",
-                    tint = if (track.isLocked) colors.warning else colors.textTertiary,
-                    modifier = Modifier.size(13.dp).clickable(onClick = onLock)
-                )
-                Icon(
-                    if (track.isHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    contentDescription = "Hide Track",
-                    tint = if (track.isHidden) colors.textDisabled else colors.textTertiary,
-                    modifier = Modifier.size(13.dp).clickable(onClick = onHide)
-                )
-            }
-        }
+        Icon(icon, label, tint = effectiveTint, modifier = Modifier.size(12.dp))
+        Text(label, style = typography.labelSmall.copy(fontSize = 10.sp), color = effectiveTint)
     }
 }
 
@@ -676,17 +814,18 @@ private fun TimelineRuler(
     onPlayheadMove: (Long) -> Unit,
     onScrubHaptic: () -> Unit,
     colors: AURISColorScheme,
+    canvasBg: Color,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
     val currentPlayhead by rememberUpdatedState(playheadMs)
     var lastHapticTime by remember { mutableStateOf(0L) }
-    val tickColor = colors.textTertiary.copy(alpha = 0.45f)
-    val labelArgb = colors.textSecondary.toArgb()
+    val tickColor = colors.textTertiary.copy(alpha = 0.35f)
+    val labelArgb = colors.textSecondary.copy(alpha = 0.80f).toArgb()
 
     Canvas(
         modifier = modifier
-            .background(colors.surfaceElevated.copy(alpha = 0.72f))
+            .background(canvasBg)
             .pointerInput(pxPerMs) {
                 detectTapGestures { offset ->
                     val ms = (offset.x / pxPerMs).toLong().coerceAtLeast(0)
@@ -708,53 +847,57 @@ private fun TimelineRuler(
     ) {
         val textPaint = android.graphics.Paint().apply {
             color = labelArgb
-            textSize = with(density) { 9.sp.toPx() }
+            textSize = with(density) { 10.sp.toPx() }
             isAntiAlias = true
         }
 
         val stepMs = when {
             pxPerMs < 0.02f -> 60_000L
-            pxPerMs < 0.1f  -> 10_000L
-            pxPerMs < 0.5f  -> 5_000L
-            pxPerMs < 2f    -> 1_000L
-            else            -> 500L
+            pxPerMs < 0.05f -> 15_000L
+            pxPerMs < 0.14f -> 5_000L
+            pxPerMs < 0.45f -> 2_000L
+            else            -> 1_000L
         }
 
         var t = 0L
         while (t <= durationMs + stepMs) {
             val x = t * pxPerMs
             if (x > size.width) break
-            // Major tick
+
+            // Clean sparse timestamp label (00:00, 00:05, 00:10...)
+            drawContext.canvas.nativeCanvas.drawText(
+                formatRulerTime(t),
+                x + 2f,
+                size.height * 0.56f,
+                textPaint
+            )
+
+            // Subtle short hairline major tick below label
             drawLine(
                 color = tickColor,
-                start = Offset(x, size.height * 0.58f),
-                end = Offset(x, size.height),
-                strokeWidth = 1.2f
+                start = Offset(x, size.height * 0.72f),
+                end = Offset(x, size.height * 0.90f),
+                strokeWidth = 1.4f
             )
-            // Minor half-step tick
+
+            // Tiny midpoint dot/tick
             val midX = (t + stepMs / 2L) * pxPerMs
             if (midX <= size.width) {
                 drawLine(
-                    color = tickColor.copy(alpha = 0.45f),
-                    start = Offset(midX, size.height * 0.76f),
-                    end = Offset(midX, size.height),
-                    strokeWidth = 1f
+                    color = tickColor.copy(alpha = 0.28f),
+                    start = Offset(midX, size.height * 0.78f),
+                    end = Offset(midX, size.height * 0.88f),
+                    strokeWidth = 1.1f
                 )
             }
-            drawContext.canvas.nativeCanvas.drawText(
-                formatTimecode(t),
-                x + 3f,
-                size.height * 0.46f,
-                textPaint
-            )
             t += stepMs
         }
 
-        // Draw markers (amber diamonds for Beat Sync, teal diamonds for manual markers)
+        // Diamond milestone markers (amber for Beat Sync, cyan-teal for manual markers)
         markers.forEach { marker ->
             val mx = marker.timeMs * pxPerMs
             val r = 5.5f
-            val cy = size.height * 0.78f
+            val cy = size.height * 0.84f
             val path = Path().apply {
                 moveTo(mx, cy - r)
                 lineTo(mx + r, cy)
@@ -764,7 +907,7 @@ private fun TimelineRuler(
             }
             drawPath(
                 path = path,
-                color = if (marker.isBeatMarker) colors.warning else colors.teal
+                color = if (marker.isBeatMarker) colors.warning else PlayheadCyan
             )
         }
     }
@@ -776,6 +919,8 @@ private fun TrackRow(
     pxPerMs: Float,
     selectedClipId: String?,
     showWaveforms: Boolean,
+    showInlineAddVideo: Boolean,
+    onAddClip: () -> Unit,
     onClipSelect: (String?) -> Unit,
     onClipMove: (String, Long, Boolean) -> Unit,
     onClearSnapGuide: () -> Unit,
@@ -785,58 +930,92 @@ private fun TrackRow(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val trackColor = when (track.type) {
-        TrackType.VIDEO, TrackType.OVERLAY -> colors.timelineClipVideo
-        TrackType.AUDIO, TrackType.SFX, TrackType.VOICEOVER -> colors.timelineClipAudio
-        TrackType.TEXT, TrackType.SUBTITLE -> colors.timelineClipText
+    val isVideoTrack = track.type == TrackType.VIDEO
+    val isAudioTrack = track.type == TrackType.AUDIO || track.type == TrackType.SFX || track.type == TrackType.VOICEOVER
+    val isTextTrack = track.type == TrackType.TEXT || track.type == TrackType.SUBTITLE
+    val isOverlayTrack = track.type == TrackType.OVERLAY
+
+    val trackColor = when {
+        isVideoTrack -> colors.timelineClipVideo
+        isAudioTrack -> AudioPillStart
+        isTextTrack -> TextPillStart
+        else -> OverlayPillStart
     }
 
     Box(
         modifier = modifier
-            .background(if (track.isHidden) colors.timelineTrackBg.copy(alpha = 0.45f) else colors.timelineTrackBg)
-            .alpha(if (track.isHidden) 0.5f else 1f)
+            .alpha(if (track.isHidden) 0.45f else 1f)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onClipSelect(null) }
     ) {
-        HorizontalDivider(
-            modifier = Modifier.align(Alignment.BottomCenter),
-            color = colors.borderSubtle,
-            thickness = 0.5.dp
-        )
+        // Subtle ambient trailing lane for populated text/overlay tracks (matching mockup)
+        if ((isTextTrack || isOverlayTrack) && track.clips.isNotEmpty()) {
+            val firstStart = track.clips.minOf { it.startTimeMs }
+            val startDp = with(density) { (firstStart * pxPerMs).toDp() }
+            Box(
+                modifier = Modifier
+                    .offset(x = startDp)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .padding(vertical = 2.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (isTextTrack) Color(0xFF221A34).copy(alpha = if (colors.isLight) 0.14f else 0.45f)
+                        else Color(0xFF141926).copy(alpha = if (colors.isLight) 0.14f else 0.48f)
+                    )
+            )
+        }
 
         track.clips.forEach { clip ->
             key(clip.id) {
                 val latestClip by rememberUpdatedState(clip)
                 val clipStartDp = with(density) { (clip.startTimeMs * pxPerMs).toDp() }
-                val clipWidthDp = with(density) { (clip.durationMs * pxPerMs).toDp() }.coerceAtLeast(22.dp)
+                val clipWidthDp = with(density) { (clip.durationMs * pxPerMs).toDp() }.coerceAtLeast(32.dp)
                 val isSelected = clip.id == selectedClipId
-                val clipShape = RoundedCornerShape(10.dp)
+                val clipShape = RoundedCornerShape(12.dp)
 
                 val borderColor by animateColorAsState(
-                    targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.16f),
+                    targetValue = when {
+                        isSelected -> Color.White
+                        isVideoTrack -> Color.White.copy(alpha = 0.72f)
+                        isAudioTrack -> PlayheadCyan.copy(alpha = 0.30f)
+                        isTextTrack -> Color.White.copy(alpha = 0.22f)
+                        else -> Color.White.copy(alpha = 0.12f)
+                    },
                     animationSpec = tween(160),
                     label = "clipBorder"
                 )
+
+                val clipBackgroundBrush = when {
+                    isVideoTrack -> Brush.verticalGradient(
+                        listOf(
+                            trackColor.copy(alpha = if (isSelected) 0.96f else 0.78f),
+                            trackColor.copy(alpha = if (isSelected) 0.78f else 0.56f)
+                        )
+                    )
+                    isAudioTrack -> Brush.horizontalGradient(
+                        listOf(AudioPillStart, AudioPillMid, AudioPillEnd)
+                    )
+                    isTextTrack -> Brush.horizontalGradient(
+                        listOf(TextPillStart, TextPillEnd)
+                    )
+                    else -> Brush.horizontalGradient(
+                        listOf(OverlayPillStart, OverlayPillEnd)
+                    )
+                }
 
                 Box(
                     modifier = Modifier
                         .offset(x = clipStartDp)
                         .width(clipWidthDp)
                         .fillMaxHeight()
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 2.dp)
                         .clip(clipShape)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    trackColor.copy(alpha = if (isSelected) 0.96f else 0.78f),
-                                    trackColor.copy(alpha = if (isSelected) 0.78f else 0.56f)
-                                )
-                            )
-                        )
+                        .background(clipBackgroundBrush)
                         .border(
-                            width = if (isSelected) 1.8.dp else 0.75.dp,
+                            width = if (isSelected) 2.dp else if (isVideoTrack) 1.3.dp else 0.9.dp,
                             color = borderColor,
                             shape = clipShape
                         )
@@ -866,14 +1045,14 @@ private fun TrackRow(
                         }
                         .clickable { onClipSelect(clip.id) }
                 ) {
-                    // Async cached video/image thumbnail filmstrip for VIDEO & OVERLAY tracks
-                    if ((track.type == TrackType.VIDEO || track.type == TrackType.OVERLAY) && clip.mediaUri.isNotBlank()) {
+                    // ── VIDEO TRACK: Preserved Video Filmstrip & Image Rendering ──
+                    if (isVideoTrack && clip.mediaUri.isNotBlank()) {
                         if (clip.type == ClipType.IMAGE) {
                             AsyncImage(
                                 model = clip.mediaUri,
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize().alpha(0.68f)
+                                modifier = Modifier.fillMaxSize().alpha(0.86f)
                             )
                         } else if (clip.type == ClipType.VIDEO) {
                             val ctx = LocalContext.current
@@ -891,7 +1070,7 @@ private fun TrackRow(
                                 }
                             }
                             if (frames.isNotEmpty()) {
-                                Row(modifier = Modifier.fillMaxSize().alpha(0.70f)) {
+                                Row(modifier = Modifier.fillMaxSize()) {
                                     frames.forEach { bmp ->
                                         Image(
                                             bitmap = bmp,
@@ -901,13 +1080,12 @@ private fun TrackRow(
                                         )
                                     }
                                 }
-                                // Subtle dark gradient scrim so clip title remains legible
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color.Black.copy(alpha = 0.42f), Color.Black.copy(alpha = 0.22f))
+                                                listOf(Color.Black.copy(alpha = 0.14f), Color.Black.copy(alpha = 0.36f))
                                             )
                                         )
                                 )
@@ -915,21 +1093,30 @@ private fun TrackRow(
                         }
                     }
 
-                    // Crisp rounded waveform overlay for audio clips
-                    if (showWaveforms && (clip.waveform.isNotEmpty() || track.type == TrackType.AUDIO || track.type == TrackType.SFX || track.type == TrackType.VOICEOVER)) {
+                    // ── AUDIO / SFX / VOICEOVER: Bottom-anchored Emerald-Teal Waveform ──
+                    if (isAudioTrack && showWaveforms) {
                         val peaks = remember(clip.id, clip.waveform) {
                             if (clip.waveform.isNotEmpty()) clip.waveform
-                            else List(32) { i -> 0.25f + 0.55f * kotlin.math.abs(kotlin.math.sin((i + clip.id.hashCode()) * 0.65)).toFloat() }
+                            else List(48) { i ->
+                                val progress = i / 47f
+                                val base = 0.18f + 0.65f * progress
+                                (base * (0.45f + 0.55f * kotlin.math.abs(kotlin.math.sin((i + clip.id.hashCode()) * 0.72)).toFloat())).coerceIn(0.10f, 0.95f)
+                            }
                         }
-                        Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp)) {
-                            val barSlot = (size.width / peaks.size.coerceAtLeast(1)).coerceAtLeast(2.5f)
-                            val barW = (barSlot * 0.58f).coerceAtLeast(1.5f)
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            val barSlot = (size.width / peaks.size.coerceAtLeast(1)).coerceAtLeast(3f)
+                            val barW = (barSlot * 0.56f).coerceAtLeast(1.8f)
+                            val maxBarHeight = size.height * 0.68f
                             peaks.forEachIndexed { idx, amp ->
-                                val barH = (amp.coerceIn(0.10f, 1f) * size.height * 0.86f)
+                                val barH = (amp.coerceIn(0.08f, 1f) * maxBarHeight)
                                 val x = idx * barSlot
-                                val top = (size.height - barH) / 2f
+                                val top = size.height - barH
                                 drawRoundRect(
-                                    color = Color.White.copy(alpha = 0.42f),
+                                    color = AudioWaveTeal.copy(alpha = 0.55f),
                                     topLeft = Offset(x, top),
                                     size = Size(barW, barH),
                                     cornerRadius = CornerRadius(barW / 2f, barW / 2f)
@@ -938,7 +1125,7 @@ private fun TrackRow(
                         }
                     }
 
-                    // Keyframe diamonds along bottom edge
+                    // ── Keyframe diamonds along bottom edge ──
                     if (clip.keyframes.isNotEmpty() && clip.durationMs > 0L) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             clip.keyframes.forEach { kf ->
@@ -957,49 +1144,184 @@ private fun TrackRow(
                         }
                     }
 
-                    // Clip Label & subtle metadata badges
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(horizontal = if (isSelected) 14.dp else 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val clipLabel = when {
-                            clip.textData != null -> clip.textData.text.take(18)
-                            clip.label.isNotBlank() -> clip.label.take(18)
-                            clip.mediaUri.isNotBlank() -> clip.mediaUri.substringAfterLast("/").take(18)
-                            else -> track.name
-                        }
-                        Text(
-                            text = clipLabel,
-                            style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (kotlin.math.abs(clip.speed - 1f) > 0.02f) {
-                            Text(
-                                text = "${String.format("%.1f", clip.speed)}x",
-                                style = typography.mono.copy(fontSize = 9.sp),
-                                color = Color.White.copy(alpha = 0.9f),
+                    // ── Clip Content per Track Type ──
+                    val clipLabel = when {
+                        clip.textData != null -> clip.textData.text.take(22)
+                        clip.label.isNotBlank() -> clip.label.substringBeforeLast('.').take(22)
+                        clip.mediaUri.isNotBlank() -> clip.mediaUri.substringAfterLast("/").substringBeforeLast('.').take(22)
+                        else -> track.name
+                    }
+
+                    when {
+                        isVideoTrack -> {
+                            // Crisp bottom-left translucent duration pill matching mockup ([🎥 00:15.0s])
+                            Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.Black.copy(alpha = 0.35f))
-                                    .padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = if (isSelected) 16.dp else 6.dp, bottom = 5.dp, end = 6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.58f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    if (clip.type == ClipType.IMAGE) Icons.Outlined.Image else Icons.Outlined.Videocam,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = formatShortDuration(clip.durationMs),
+                                    style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                if (kotlin.math.abs(clip.speed - 1f) > 0.02f) {
+                                    Text(
+                                        text = "${String.format("%.1f", clip.speed)}x",
+                                        style = typography.mono.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                        color = PlayheadCyan
+                                    )
+                                }
+                                if (clip.transition != null) {
+                                    Icon(
+                                        Icons.Outlined.AutoAwesomeMotion,
+                                        contentDescription = null,
+                                        tint = PlayheadCyan,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
                         }
-                        if (clip.transition != null) {
-                            Icon(
-                                Icons.Outlined.AutoAwesomeMotion,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(11.dp)
-                            )
+
+                        isAudioTrack -> {
+                            // Emerald-teal audio pill: ♪ Background Music + muted badge
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = if (isSelected) 16.dp else 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f, fill = false)
+                                ) {
+                                    Icon(
+                                        imageVector = when (track.type) {
+                                            TrackType.VOICEOVER -> Icons.Outlined.Mic
+                                            TrackType.SFX -> Icons.Outlined.GraphicEq
+                                            else -> Icons.Outlined.MusicNote
+                                        },
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = clipLabel,
+                                        style = typography.labelSmall.copy(
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (clipWidthDp >= 120.dp) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (clip.isMuted || track.isMuted) "Muted" else formatShortDuration(clip.durationMs),
+                                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFF071B19),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.White.copy(alpha = 0.90f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        isTextTrack -> {
+                            // Violet-indigo Text pill: T Text Here
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxWidth()
+                                    .padding(horizontal = if (isSelected) 16.dp else 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    if (track.type == TrackType.SUBTITLE) Icons.Outlined.ClosedCaption else Icons.Outlined.Title,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = clipLabel,
+                                    style = typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        else -> {
+                            // Dark obsidian Overlay/Effect pill with square preview thumb + [☆ label] chip
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = if (isSelected) 14.dp else 4.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (clip.mediaUri.isNotBlank()) {
+                                    AsyncImage(
+                                        model = clip.mediaUri,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.42f))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = clipLabel,
+                                        style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    // Precision Trim Handles when selected
+                    // ── Precision Trim Handles when selected ──
                     if (isSelected && !track.isLocked) {
                         // Left trim handle
                         Box(
@@ -1007,7 +1329,7 @@ private fun TrackRow(
                                 .align(Alignment.CenterStart)
                                 .width(12.dp)
                                 .fillMaxHeight()
-                                .background(Color.White.copy(alpha = 0.92f))
+                                .background(Color.White.copy(alpha = 0.94f))
                                 .pointerInput(clip.id, pxPerMs) {
                                     var initStart = 0L
                                     var initDur = 0L
@@ -1054,7 +1376,7 @@ private fun TrackRow(
                                 modifier = Modifier
                                     .size(width = 2.dp, height = 14.dp)
                                     .clip(CircleShape)
-                                    .background(trackColor)
+                                    .background(Color(0xFF101318))
                             )
                         }
 
@@ -1064,7 +1386,7 @@ private fun TrackRow(
                                 .align(Alignment.CenterEnd)
                                 .width(12.dp)
                                 .fillMaxHeight()
-                                .background(Color.White.copy(alpha = 0.92f))
+                                .background(Color.White.copy(alpha = 0.94f))
                                 .pointerInput(clip.id, pxPerMs) {
                                     var initDur = 0L
                                     var accumDx = 0f
@@ -1111,11 +1433,35 @@ private fun TrackRow(
                                 modifier = Modifier
                                     .size(width = 2.dp, height = 14.dp)
                                     .clip(CircleShape)
-                                    .background(trackColor)
+                                    .background(Color(0xFF101318))
                             )
                         }
                     }
                 }
+            }
+        }
+
+        // Crisp floating white "+" button right at the end of the Video track (matching mockup)
+        if (showInlineAddVideo) {
+            val endMs = track.clips.maxOfOrNull { it.startTimeMs + it.durationMs } ?: 0L
+            val addX = with(density) { (endMs * pxPerMs).toDp() } + if (track.clips.isNotEmpty()) 6.dp else 4.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = addX)
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White)
+                    .clickable(onClick = onAddClip)
+                    .testTag("timeline_add_clip"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Outlined.Add,
+                    contentDescription = "Add Video Clip",
+                    tint = Color(0xFF0A0C10),
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }

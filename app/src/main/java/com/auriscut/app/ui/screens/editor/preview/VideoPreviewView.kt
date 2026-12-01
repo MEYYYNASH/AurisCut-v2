@@ -20,6 +20,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -45,9 +49,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.auriscut.app.data.model.*
@@ -58,6 +65,26 @@ import com.auriscut.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.pow
+
+private fun computeEffectiveClipVolume(
+    clip: Clip,
+    track: Track,
+    playheadMs: Long,
+    masterMuted: Boolean
+): Float {
+    if (masterMuted || track.isMuted || clip.isMuted) return 0f
+    val baseVol = (clip.volume * track.volume).coerceIn(0f, 1f)
+    if (baseVol <= 0f) return 0f
+    val elapsed = (playheadMs - clip.startTimeMs).coerceAtLeast(0L)
+    val remaining = ((clip.startTimeMs + clip.durationMs) - playheadMs).coerceAtLeast(0L)
+    val fadeIn = if (clip.fadeInMs > 0L && elapsed < clip.fadeInMs) {
+        (elapsed.toFloat() / clip.fadeInMs.toFloat()).coerceIn(0f, 1f)
+    } else 1f
+    val fadeOut = if (clip.fadeOutMs > 0L && remaining < clip.fadeOutMs) {
+        (remaining.toFloat() / clip.fadeOutMs.toFloat()).coerceIn(0f, 1f)
+    } else 1f
+    return (baseVol * fadeIn * fadeOut).coerceIn(0f, 1f)
+}
 
 @Composable
 fun VideoPreviewView(
@@ -70,11 +97,15 @@ fun VideoPreviewView(
     isComparing: Boolean,
     activeToolPanel: ToolPanel = ToolPanel.NONE,
     selectedClip: Clip? = null,
+    canUndo: Boolean = false,
+    canRedo: Boolean = false,
     onPlayPause: () -> Unit,
     onPlaybackTick: (Long) -> Unit,
     onPlaybackEnded: () -> Unit,
     onStepBack: () -> Unit,
     onStepForward: () -> Unit,
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
     onToggleMute: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleSafeZones: () -> Unit,
@@ -93,11 +124,31 @@ fun VideoPreviewView(
     val haptic = rememberAurisHaptics()
     val context = LocalContext.current
 
-    val activeVideoClip = remember(project, playheadMs) {
+    val activeVideoPair = remember(project, playheadMs) {
         project?.tracks
+            ?.asSequence()
             ?.filter { !it.isHidden && (it.type == TrackType.VIDEO || it.type == TrackType.OVERLAY) }
-            ?.flatMap { it.clips }
-            ?.firstOrNull { playheadMs in it.startTimeMs..(it.startTimeMs + it.durationMs) }
+            ?.flatMap { track -> track.clips.asSequence().map { clip -> track to clip } }
+            ?.firstOrNull { (_, clip) -> playheadMs in clip.startTimeMs..(clip.startTimeMs + clip.durationMs) }
+    }
+    val activeVideoTrack = activeVideoPair?.first
+    val activeVideoClip = activeVideoPair?.second
+
+    // Active audio clips across Music (AUDIO), SFX, and VOICEOVER tracks
+    val activeAudioPairs = remember(project, playheadMs) {
+        project?.tracks
+            ?.filter {
+                it.type == TrackType.AUDIO || it.type == TrackType.SFX || it.type == TrackType.VOICEOVER
+            }
+            ?.mapNotNull { track ->
+                val clip = track.clips.firstOrNull { c ->
+                    c.mediaUri.isNotBlank() &&
+                        playheadMs >= c.startTimeMs &&
+                        playheadMs < (c.startTimeMs + c.durationMs)
+                }
+                clip?.let { track to it }
+            }
+            ?: emptyList()
     }
 
     val activeTextClips = remember(project, playheadMs) {
@@ -109,27 +160,42 @@ fun VideoPreviewView(
     }
 
     val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = false
-            repeatMode = Player.REPEAT_MODE_OFF
-        }
+        val attrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.CONTENT_TYPE_MOVIE)
+            .build()
+        ExoPlayer.Builder(context)
+            .setAudioAttributes(attrs, /* handleAudioFocus = */ false)
+            .build().apply {
+                playWhenReady = false
+                repeatMode = Player.REPEAT_MODE_OFF
+            }
     }
+
+    // Dedicated audio-only ExoPlayer pool (one per audio/sfx/voiceover track) so music, SFX, voiceover,
+    // and video audio mix cleanly together without fighting for audio focus.
+    val audioTrackPlayers = remember { mutableMapOf<String, ExoPlayer>() }
+
     var attachedTextureView by remember { mutableStateOf<TextureView?>(null) }
 
-    LaunchedEffect(activeVideoClip?.id, activeVideoClip?.mediaUri) {
+    LaunchedEffect(activeVideoClip?.id, activeVideoClip?.mediaUri, isPlaying) {
         val clip = activeVideoClip
         if (clip != null && clip.type == ClipType.VIDEO && clip.mediaUri.isNotBlank()) {
             val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
-            if (currentUri != clip.mediaUri) {
-                exoPlayer.setMediaItem(ExoMediaItem.fromUri(clip.mediaUri))
-                exoPlayer.prepare()
-            }
             val clipLocalMs = ((playheadMs - clip.startTimeMs).coerceAtLeast(0L) * clip.speed).toLong() + clip.trimStartMs
-            if (abs(exoPlayer.currentPosition - clipLocalMs) > 180L) {
+            if (currentUri != clip.mediaUri) {
+                exoPlayer.setMediaItem(ExoMediaItem.fromUri(clip.mediaUri), clipLocalMs)
+                exoPlayer.prepare()
+            } else if (abs(exoPlayer.currentPosition - clipLocalMs) > 220L) {
                 exoPlayer.seekTo(clipLocalMs)
             }
+            if (isPlaying) {
+                if (!exoPlayer.playWhenReady) exoPlayer.play()
+            } else {
+                if (exoPlayer.playWhenReady || exoPlayer.isPlaying) exoPlayer.pause()
+            }
         } else {
-            exoPlayer.pause()
+            if (exoPlayer.playWhenReady || exoPlayer.isPlaying) exoPlayer.pause()
         }
     }
 
@@ -143,13 +209,103 @@ fun VideoPreviewView(
         }
     }
 
-    LaunchedEffect(isMuted, activeVideoClip?.volume, activeVideoClip?.isMuted, activeVideoClip?.speed, activeVideoClip?.pitchSemitones) {
+    LaunchedEffect(
+        isMuted,
+        playheadMs,
+        activeVideoTrack?.isMuted,
+        activeVideoTrack?.volume,
+        activeVideoClip?.volume,
+        activeVideoClip?.isMuted,
+        activeVideoClip?.fadeInMs,
+        activeVideoClip?.fadeOutMs,
+        activeVideoClip?.speed,
+        activeVideoClip?.pitchSemitones
+    ) {
         val clip = activeVideoClip
-        val effectiveVol = if (isMuted || clip == null || clip.isMuted) 0f else clip.volume.coerceIn(0f, 1f)
-        exoPlayer.volume = effectiveVol
+        val track = activeVideoTrack
+        val effectiveVol = if (clip != null && track != null) {
+            computeEffectiveClipVolume(clip, track, playheadMs, isMuted)
+        } else 0f
+        if (abs(exoPlayer.volume - effectiveVol) > 0.005f) {
+            exoPlayer.volume = effectiveVol
+        }
         if (clip != null) {
-            val pitchFactor = 2.0.pow((clip.pitchSemitones / 12f).toDouble()).toFloat().coerceIn(0.5f, 2f)
-            exoPlayer.playbackParameters = PlaybackParameters(clip.speed.coerceIn(0.25f, 4f), pitchFactor)
+            val targetSpeed = clip.speed.coerceIn(0.25f, 4f)
+            val targetPitch = 2.0.pow((clip.pitchSemitones / 12f).toDouble()).toFloat().coerceIn(0.5f, 2f)
+            val currentParams = exoPlayer.playbackParameters
+            if (abs(currentParams.speed - targetSpeed) > 0.005f || abs(currentParams.pitch - targetPitch) > 0.005f) {
+                exoPlayer.playbackParameters = PlaybackParameters(targetSpeed, targetPitch)
+            }
+        }
+    }
+
+    // Synchronized multi-track audio mixer (Music, Extracted Audio, SFX, Voiceover)
+    LaunchedEffect(activeAudioPairs, playheadMs, isPlaying, isMuted) {
+        val activeTrackIds = activeAudioPairs.mapTo(mutableSetOf()) { it.first.id }
+
+        // Pause any audio track player whose playhead is currently outside all clips on that track
+        audioTrackPlayers.forEach { (trackId, player) ->
+            if (trackId !in activeTrackIds) {
+                if (player.playWhenReady || player.isPlaying) {
+                    player.pause()
+                }
+            }
+        }
+
+        // Clean up players for deleted tracks
+        val validTrackIds = project?.tracks?.mapTo(mutableSetOf()) { it.id } ?: emptySet()
+        val staleIds = audioTrackPlayers.keys.filter { it !in validTrackIds }
+        staleIds.forEach { staleId ->
+            audioTrackPlayers.remove(staleId)?.release()
+        }
+
+        // Sync every active audio clip with the current playhead
+        activeAudioPairs.forEach { (track, clip) ->
+            val player = audioTrackPlayers.getOrPut(track.id) {
+                val musicAttrs = AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.CONTENT_TYPE_MUSIC)
+                    .build()
+                ExoPlayer.Builder(context)
+                    .setAudioAttributes(musicAttrs, /* handleAudioFocus = */ false)
+                    .build().apply {
+                        playWhenReady = false
+                        repeatMode = Player.REPEAT_MODE_OFF
+                        trackSelectionParameters = TrackSelectionParameters.Builder(context)
+                            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                            .build()
+                    }
+            }
+
+            val targetMs = ((playheadMs - clip.startTimeMs).coerceAtLeast(0L) * clip.speed).toLong() + clip.trimStartMs
+            val currentUri = player.currentMediaItem?.localConfiguration?.uri?.toString()
+            if (currentUri != clip.mediaUri) {
+                player.setMediaItem(ExoMediaItem.fromUri(clip.mediaUri), targetMs)
+                player.prepare()
+            } else {
+                val maxDrift = if (isPlaying) 280L else 90L
+                if (abs(player.currentPosition - targetMs) > maxDrift) {
+                    player.seekTo(targetMs)
+                }
+            }
+
+            val effectiveVol = computeEffectiveClipVolume(clip, track, playheadMs, isMuted)
+            if (abs(player.volume - effectiveVol) > 0.005f) {
+                player.volume = effectiveVol
+            }
+
+            val targetSpeed = clip.speed.coerceIn(0.25f, 4f)
+            val targetPitch = 2.0.pow((clip.pitchSemitones / 12f).toDouble()).toFloat().coerceIn(0.5f, 2f)
+            val currentParams = player.playbackParameters
+            if (abs(currentParams.speed - targetSpeed) > 0.005f || abs(currentParams.pitch - targetPitch) > 0.005f) {
+                player.playbackParameters = PlaybackParameters(targetSpeed, targetPitch)
+            }
+
+            if (isPlaying) {
+                if (!player.playWhenReady) player.play()
+            } else {
+                if (player.playWhenReady || player.isPlaying) player.pause()
+            }
         }
     }
 
@@ -177,6 +333,7 @@ fun VideoPreviewView(
             }
         } else {
             exoPlayer.pause()
+            audioTrackPlayers.values.forEach { it.pause() }
         }
     }
 
@@ -184,6 +341,8 @@ fun VideoPreviewView(
         onDispose {
             attachedTextureView?.let { exoPlayer.clearVideoTextureView(it) }
             exoPlayer.release()
+            audioTrackPlayers.values.forEach { it.release() }
+            audioTrackPlayers.clear()
         }
     }
 
@@ -721,6 +880,29 @@ fun VideoPreviewView(
                             .testTag("preview_zoom_reset_pill")
                     )
                 }
+
+                // Subtle centered translucent Play overlay when paused (matches clean studio mockup)
+                if (!isPlaying && activeVideoClip != null && activeToolPanel == ToolPanel.NONE) {
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .clickable {
+                                haptic(AurisHaptics.CLICK)
+                                onPlayPause()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
             }
 
             // Calm collapsible top-right preview utility controls (secondary controls hidden until opened)
@@ -760,7 +942,7 @@ fun VideoPreviewView(
                     }
 
                     PreviewGlassPill(
-                        icon = if (isMuted) Icons.Outlined.VolumeOff else Icons.Outlined.VolumeUp,
+                        icon = if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                         contentDescription = "Mute Preview",
                         active = isMuted,
                         activeColor = colors.warning,
@@ -792,67 +974,65 @@ fun VideoPreviewView(
             }
         }
 
-        // ── Calm Glass Transport Bar (Timecode + Play Button) ──────────────────
+        // ── Clean Studio Transport Bar (Timecode / Total · Transport · Undo/Redo/Fullscreen) ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Current timecode
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surfaceElevated.copy(alpha = 0.85f))
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            // Left: Crisp current / total timecode
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = formatTimecode(playheadMs),
+                    style = typography.mono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1
+                )
+                Text(
+                    text = " / ${formatTimecode(project?.duration ?: 0L)}",
                     style = typography.mono.copy(fontSize = 11.sp),
-                    color = colors.textPrimary
+                    color = colors.textTertiary,
+                    maxLines = 1
                 )
             }
 
-            // Center transport cluster
+            // Center: Clean transport cluster (|<  ▶/⏸  >|)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onStepBack() },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Filled.SkipPrevious,
                         contentDescription = "Step Back",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(20.dp)
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
                 val playInteraction = remember { MutableInteractionSource() }
                 val playPressed by playInteraction.collectIsPressedAsState()
                 val playScale by animateFloatAsState(
-                    targetValue = if (playPressed && !reducedMotion) 0.90f else 1f,
+                    targetValue = if (playPressed && !reducedMotion) 0.88f else 1f,
                     animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
                     label = "playBtnScale"
                 )
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(40.dp)
                         .scale(playScale)
                         .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(colors.accent, colors.teal)
-                            )
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                         .clickable(
                             interactionSource = playInteraction,
-                            indication = ripple(color = Color.White.copy(alpha = 0.3f))
+                            indication = ripple(color = Color.White.copy(alpha = 0.25f))
                         ) {
                             haptic(AurisHaptics.CLICK)
                             onPlayPause()
@@ -863,37 +1043,65 @@ fun VideoPreviewView(
                     Icon(
                         if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(24.dp)
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
 
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onStepForward() },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         Icons.Filled.SkipNext,
                         contentDescription = "Step Forward",
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(20.dp)
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
 
-            // Total duration
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(colors.surface.copy(alpha = 0.75f))
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 9.dp, vertical = 5.dp)
+            // Right: Undo, Redo, Fullscreen
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = formatTimecode(project?.duration ?: 0L),
-                    style = typography.mono.copy(fontSize = 11.sp),
-                    color = colors.textTertiary
-                )
+                IconButton(
+                    onClick = { haptic(AurisHaptics.TICK); onUndo() },
+                    enabled = canUndo,
+                    modifier = Modifier.size(32.dp).testTag("preview_undo_button")
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.Undo,
+                        contentDescription = "Undo",
+                        tint = if (canUndo) colors.textPrimary else colors.textDisabled,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { haptic(AurisHaptics.TICK); onRedo() },
+                    enabled = canRedo,
+                    modifier = Modifier.size(32.dp).testTag("preview_redo_button")
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.Redo,
+                        contentDescription = "Redo",
+                        tint = if (canRedo) colors.textPrimary else colors.textDisabled,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { haptic(AurisHaptics.TICK); onToggleFullscreen() },
+                    modifier = Modifier.size(32.dp).testTag("preview_fullscreen_button")
+                ) {
+                    Icon(
+                        if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
+                        contentDescription = "Fullscreen Preview",
+                        tint = colors.textPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
     }

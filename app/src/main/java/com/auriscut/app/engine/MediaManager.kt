@@ -10,6 +10,7 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -54,14 +55,26 @@ object MediaManager {
         }
 
         val displayName = queryDisplayName(context, sourceUri)
-        val ext = displayName.substringAfterLast('.', if (isImage) "jpg" else if (isAudio) "m4a" else "mp4")
+        val rawNameExt = displayName.substringAfterLast('.', "").lowercase()
+        val mimeExt = context.contentResolver.getType(sourceUri)?.let { mime ->
+            MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.lowercase()
+        }
+        val fallbackExt = if (isImage) "jpg" else if (isAudio) "mp3" else "mp4"
+        val ext = when {
+            rawNameExt.matches(Regex("[a-z0-9]{2,5}")) -> rawNameExt
+            !mimeExt.isNullOrBlank() && mimeExt.matches(Regex("[a-z0-9]{2,5}")) -> mimeExt
+            else -> fallbackExt
+        }
         val mediaDir = File(context.filesDir, "media/$projectId").apply { mkdirs() }
         val localFile = File(mediaDir, "${UUID.randomUUID()}.$ext")
 
-        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+        val copiedBytes = context.contentResolver.openInputStream(sourceUri)?.use { input ->
             FileOutputStream(localFile).use { output ->
                 input.copyTo(output)
             }
+        } ?: 0L
+        if (copiedBytes <= 0L || !localFile.exists() || localFile.length() <= 0L) {
+            throw IllegalStateException("Could not read selected media file")
         }
 
         val localUri = Uri.fromFile(localFile).toString()

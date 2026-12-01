@@ -229,21 +229,18 @@ jobs:
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
-            ### Bug Fixes
-            - **Fixed Permanent Signing-Key Mismatch Across Releases**: Locked GitHub Actions APK builds to the exact deterministic debug keystore (`app/signing/auriscut-debug.keystore.b64` / `debug.keystore.base64`) instead of using stale or randomly generated CI keys — ensuring in-place APK upgrades work cleanly for every future release
-            - **Hardened Android 13–16 Certificate Verification**: Improved APK archive signer inspection to check both `apkContentsSigners` and `signingCertificateHistory` and display short certificate fingerprints when diagnosing mismatches
+            ### What's New
+            - **Studio Editor & Clean Timeline Redesign**: Sleek matte dark timeline with electric cyan-teal `Now` playhead & marker line, quick left-rail `Mute` and `Add Audio` cards, preserved video filmstrip with duration pill & inline `+` button, emerald-teal audio waveform pills, luminous violet text pills, dark obsidian overlay pills, and floating glass bottom tool dock with active cyan indicator
+            - **Refined Editor Top Bar & Transport Bar**: Streamlined close button, `1080P ⌄` resolution pill, electric sky-cyan `Export` pill, centered translucent preview play button, and unified current/total timecode + undo/redo/fullscreen transport row
 
-            ### What's New (Included from v1.6.0)
-            - **Zero-Lag Navigation & Smooth Transitions**: Eliminated root-level recomposition storms, unified the draw-phase ambient glow canvas, added directional spatial tab transitions, and rebuilt the floating glass bottom navigation bar with spring animations
-            - **Direct Hand-Adjustable Editor Canvas & Media3 Export Parity**: Drag crop edges, custom masks, clip transforms, and text overlays directly on the preview with full custom sliders and baked Media3 export effects
-            - **Settings-Only Software Updates**: Dedicated Software Updates card inside Settings with a subtle update indicator badge and Templates promoted to the bottom bar
+            ### Bug Fixes
+            - **Fixed Added Music & Audio Playback**: Built a synchronized multi-track Media3 `ExoPlayer` audio mixer for `AUDIO`, `SFX`, and `VOICEOVER` tracks with non-competing audio attributes, live volume/mute/fade-in/fade-out/speed/pitch sync, and seamless clip transitions — added music, extracted audio, SFX, and voiceovers now play audibly in real time during preview
+            - **Hardened Audio File Import**: Improved file extension detection using MIME type fallback and verified copied media integrity during import
 
             ### Improvements
-            - `versionCode = 8`, `versionName = 1.6.1`
-
-            ### Security Updates
-            - Deterministic signing-key verification logged during CI builds
-            - Published `SHA256SUMS.txt` alongside APK builds for Step 5 SHA-256 verification
+            - `versionCode = 9`, `versionName = 1.9.0`
+            - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
+            - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 
             ---
 

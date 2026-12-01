@@ -211,16 +211,13 @@ fun EditorScreen(
             .statusBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // ── Clean Top Toolbar: Back, Name, Fullscreen, Search, Settings, Export ──
+            // ── Clean Top Toolbar: Close, Resolution Pill, Search, Settings, Export ──
             if (!uiState.isFullscreenPreview) {
                 EditorTopBar(
-                    projectName = uiState.project?.name ?: "Untitled",
-                    aspectRatio = uiState.project?.aspectRatio ?: AspectRatio.VERTICAL_9_16,
-                    saveStatus = uiState.saveStatus,
+                    resolutionLabel = uiState.project?.resolution?.label?.uppercase() ?: "1080P",
                     exportProgress = uiState.exportProgress,
                     isQuickExporting = uiState.isQuickExporting,
                     onBack = { haptic(AurisHaptics.TICK); onBack() },
-                    onFullscreenClick = { haptic(AurisHaptics.TICK); viewModel.toggleFullscreenPreview() },
                     onSearchClick = { haptic(AurisHaptics.TICK); showSearchSheet = true },
                     onSettingsClick = { haptic(AurisHaptics.TICK); showProjectSettingsSheet = true },
                     onExportClick = {
@@ -256,11 +253,15 @@ fun EditorScreen(
                 isComparing = uiState.isComparingOriginal,
                 activeToolPanel = uiState.activeToolPanel,
                 selectedClip = uiState.selectedClip,
+                canUndo = uiState.canUndo,
+                canRedo = uiState.canRedo,
                 onPlayPause = { viewModel.togglePlayback() },
                 onPlaybackTick = { viewModel.seekTo(it) },
                 onPlaybackEnded = { viewModel.pausePlayback() },
                 onStepBack = { viewModel.stepFrame(-1) },
                 onStepForward = { viewModel.stepFrame(1) },
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
                 onToggleMute = { viewModel.togglePreviewMute() },
                 onToggleFullscreen = { viewModel.toggleFullscreenPreview() },
                 onToggleSafeZones = { viewModel.toggleSafeZones() },
@@ -344,6 +345,7 @@ fun EditorScreen(
                     onToggleExpanded = { viewModel.toggleTimelineExpanded() },
                     onAddMarker = { viewModel.addMarkerAtPlayhead() },
                     onAddClip = { pickVideoLauncher.launch("video/*") },
+                    onAddAudio = { pickAudioLauncher.launch("audio/*") },
                     onSplitClip = { viewModel.splitClipAtPlayhead() },
                     onOpenTrim = { viewModel.openToolPanel(ToolPanel.TRIM) },
                     onDuplicateClip = { viewModel.duplicateSelectedClip() },
@@ -360,11 +362,12 @@ fun EditorScreen(
                         .weight(if (uiState.activeToolPanel != ToolPanel.NONE) 0.28f else 0.36f)
                 )
 
-                // ── Contextual One-Handed Bottom Tool Panel ───────────────────
+                // ── Floating Dark Glass Bottom Tool Dock ──────────────────────
                 ContextualEditorToolDock(
                     selectedClip = uiState.selectedClip,
                     activePanel = uiState.activeToolPanel,
                     onPanelSelect = { viewModel.openToolPanel(it) },
+                    onOpenRatioSettings = { haptic(AurisHaptics.TICK); showProjectSettingsSheet = true },
                     onExtractAudio = { haptic(AurisHaptics.CLICK); viewModel.extractAudioFromSelectedClip() },
                     onReverseToggle = {
                         haptic(AurisHaptics.TICK)
@@ -516,13 +519,10 @@ fun EditorScreen(
 
 @Composable
 private fun EditorTopBar(
-    projectName: String,
-    aspectRatio: AspectRatio,
-    saveStatus: SaveStatus,
+    resolutionLabel: String,
     exportProgress: Float?,
     isQuickExporting: Boolean,
     onBack: () -> Unit,
-    onFullscreenClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onExportClick: () -> Unit,
@@ -536,108 +536,69 @@ private fun EditorTopBar(
         animationSpec = tween(if (reducedMotion) 0 else 200),
         label = "exportFillProgress"
     )
+    val exportCyan = Color(0xFF28B9F5)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.background)
-            .padding(horizontal = spacing.sm, vertical = 6.dp),
+            .padding(horizontal = spacing.md, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
             onClick = onBack,
             modifier = Modifier
                 .size(36.dp)
-                .clip(CircleShape)
-                .background(colors.surfaceElevated)
-                .border(1.dp, colors.borderSubtle, CircleShape)
                 .testTag("editor_back_button")
         ) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+            Icon(Icons.Outlined.Close, "Close Editor", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
         }
 
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
 
-        // Compact project title + ratio pill
-        Column(
+        // Sleek Resolution Pill (e.g. "1080P ⌄") matching mockup
+        Row(
             modifier = Modifier
-                .weight(1f)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (colors.isLight) colors.surfaceElevated else Color(0xFF171A22))
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                 .clickable(onClick = onSettingsClick)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Text(
-                    text = projectName,
-                    style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Text(
-                    text = aspectRatio.label,
-                    style = typography.mono.copy(fontSize = 9.sp),
-                    color = colors.accentLight,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(colors.accentContainer)
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when (saveStatus) {
-                                SaveStatus.SAVED -> colors.success
-                                SaveStatus.SAVING -> colors.warning
-                                SaveStatus.UNSAVED -> colors.textTertiary
-                            }
-                        )
-                )
-                Text(
-                    text = when (saveStatus) {
-                        SaveStatus.SAVED -> "Saved"
-                        SaveStatus.SAVING -> "Saving…"
-                        SaveStatus.UNSAVED -> "Unsaved"
-                    },
-                    style = typography.caption.copy(fontSize = 10.sp),
-                    color = colors.textTertiary
-                )
-            }
+            Text(
+                text = resolutionLabel,
+                style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+            Icon(
+                Icons.Outlined.KeyboardArrowDown,
+                contentDescription = "Resolution",
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp)
+            )
         }
 
-        // Top Toolbar Utility Icons: Fullscreen, Search, Project Settings
-        IconButton(onClick = onFullscreenClick, modifier = Modifier.size(34.dp).testTag("editor_fullscreen_button")) {
-            Icon(Icons.Outlined.Fullscreen, "Fullscreen Preview", tint = colors.textSecondary, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.weight(1f))
+
+        IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp).testTag("editor_search_button")) {
+            Icon(Icons.Outlined.Search, "Search Clips & Tools", tint = colors.textPrimary, modifier = Modifier.size(21.dp))
         }
-        IconButton(onClick = onSearchClick, modifier = Modifier.size(34.dp).testTag("editor_search_button")) {
-            Icon(Icons.Outlined.Search, "Search Clips & Tools", tint = colors.textSecondary, modifier = Modifier.size(19.dp))
-        }
-        IconButton(onClick = onSettingsClick, modifier = Modifier.size(34.dp).testTag("editor_settings_button")) {
-            Icon(Icons.Outlined.Settings, "Project Settings", tint = colors.textSecondary, modifier = Modifier.size(18.dp))
+        IconButton(onClick = onSettingsClick, modifier = Modifier.size(36.dp).testTag("editor_settings_button")) {
+            Icon(Icons.Outlined.Settings, "Project Settings", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
         }
 
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(6.dp))
 
-        // Export Button with animated left-to-right progress fill
-        val exportShape = RoundedCornerShape(13.dp)
+        // Electric Sky-Cyan Export Pill Button matching mockup
+        val exportShape = RoundedCornerShape(14.dp)
         Box(
             modifier = Modifier
                 .height(36.dp)
-                .widthIn(min = 84.dp)
+                .widthIn(min = 90.dp)
                 .clip(exportShape)
-                .background(if (isQuickExporting) colors.surfaceHighest else Color.Transparent)
-                .then(
-                    if (!isQuickExporting) {
-                        Modifier.background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
-                    } else Modifier
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.22f), exportShape)
+                .background(if (isQuickExporting) colors.surfaceHighest else exportCyan)
                 .clickable(onClick = onExportClick)
                 .testTag("editor_export_button"),
             contentAlignment = Alignment.Center
@@ -648,25 +609,25 @@ private fun EditorTopBar(
                         .fillMaxHeight()
                         .fillMaxWidth(animatedProgress.coerceAtLeast(0.05f))
                         .align(Alignment.CenterStart)
-                        .background(Brush.horizontalGradient(listOf(colors.accent, colors.teal)))
+                        .background(exportCyan)
                 )
             }
 
             Row(
-                modifier = Modifier.padding(horizontal = 11.dp),
+                modifier = Modifier.padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    if (isQuickExporting) Icons.Outlined.StopCircle else Icons.Outlined.FileUpload,
+                    if (isQuickExporting) Icons.Outlined.StopCircle else Icons.Outlined.ArrowUpward,
                     contentDescription = "Export",
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
+                    tint = if (isQuickExporting) Color.White else Color(0xFF04131A),
+                    modifier = Modifier.size(15.dp)
                 )
                 Text(
                     text = if (isQuickExporting) "${(animatedProgress * 100).roundToInt()}%" else "Export",
-                    style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = Color.White
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (isQuickExporting) Color.White else Color(0xFF04131A)
                 )
             }
         }
@@ -678,6 +639,7 @@ private fun ContextualEditorToolDock(
     selectedClip: Clip?,
     activePanel: ToolPanel,
     onPanelSelect: (ToolPanel) -> Unit,
+    onOpenRatioSettings: () -> Unit,
     onExtractAudio: () -> Unit,
     onReverseToggle: () -> Unit,
     onClearSelection: () -> Unit,
@@ -686,24 +648,27 @@ private fun ContextualEditorToolDock(
     modifier: Modifier = Modifier
 ) {
     val haptic = rememberAurisHaptics()
+    val activeIndicatorCyan = Color(0xFF2EEEDB)
+    val dockBg = if (colors.isLight) colors.surfaceElevated else Color(0xFF11141B)
+    val selectedCardBg = if (colors.isLight) colors.accentContainer else Color(0xFF1B202B)
 
     val tools = remember(selectedClip?.id, selectedClip?.type, selectedClip?.isReversed) {
         when (selectedClip?.type) {
             ClipType.VIDEO, ClipType.IMAGE -> listOf(
+                ContextualToolItem("Edit", Icons.Outlined.ContentCut, ToolPanel.TRIM, tag = "tool_trim"),
+                ContextualToolItem("Audio", Icons.Outlined.MusicNote, ToolPanel.AUDIO, tag = "tool_volume"),
                 ContextualToolItem("Filters", Icons.Outlined.AutoAwesome, ToolPanel.FILTERS, tag = "tool_filters"),
                 ContextualToolItem("Adjust", Icons.Outlined.Tune, ToolPanel.ADJUST, tag = "tool_adjust"),
                 ContextualToolItem("Crop", Icons.Outlined.Crop, ToolPanel.CROP, tag = "tool_crop"),
                 ContextualToolItem("Transform", Icons.Outlined.Transform, ToolPanel.TRANSFORM, tag = "tool_transform"),
                 ContextualToolItem("Speed", Icons.Outlined.Speed, ToolPanel.SPEED, tag = "tool_speed"),
                 ContextualToolItem("Animation", Icons.Outlined.Animation, ToolPanel.ANIMATION, tag = "tool_animation"),
-                ContextualToolItem("Volume", Icons.Outlined.VolumeUp, ToolPanel.AUDIO, tag = "tool_volume"),
-                ContextualToolItem("Extract Audio", Icons.Outlined.MusicNote, null, tag = "tool_extract_audio", onDirectAction = onExtractAudio),
+                ContextualToolItem("Extract", Icons.Outlined.GraphicEq, null, tag = "tool_extract_audio", onDirectAction = onExtractAudio),
                 ContextualToolItem("Stabilize", Icons.Outlined.CenterFocusStrong, ToolPanel.STABILIZE, tag = "tool_stabilize"),
-                ContextualToolItem("Effects", Icons.Outlined.AutoFixHigh, ToolPanel.EFFECTS, tag = "tool_effects"),
+                ContextualToolItem("Effects", Icons.Outlined.StarOutline, ToolPanel.EFFECTS, tag = "tool_effects"),
                 ContextualToolItem("Overlay", Icons.Outlined.Layers, ToolPanel.OVERLAY, tag = "tool_overlay"),
                 ContextualToolItem("Mask", Icons.Outlined.FilterTiltShift, ToolPanel.MASK, tag = "tool_mask"),
                 ContextualToolItem("Reverse", Icons.Outlined.Replay, null, active = selectedClip.isReversed, tag = "tool_reverse", onDirectAction = onReverseToggle),
-                ContextualToolItem("Trim", Icons.Outlined.ContentCut, ToolPanel.TRIM, tag = "tool_trim"),
                 ContextualToolItem("Keyframes", Icons.Outlined.Diamond, ToolPanel.KEYFRAMES, tag = "tool_keyframes"),
                 ContextualToolItem("Trans.", Icons.Outlined.AutoAwesomeMotion, ToolPanel.TRANSITIONS, tag = "tool_transitions")
             )
@@ -721,28 +686,31 @@ private fun ContextualEditorToolDock(
                 ContextualToolItem("Keyframes", Icons.Outlined.Diamond, ToolPanel.KEYFRAMES, tag = "tool_keyframes")
             )
             null -> listOf(
-                ContextualToolItem("Media", Icons.Outlined.PermMedia, ToolPanel.MEDIA, tag = "tool_media"),
+                ContextualToolItem("Edit", Icons.Outlined.ContentCut, ToolPanel.TRIM, tag = "tool_edit"),
                 ContextualToolItem("Audio", Icons.Outlined.MusicNote, ToolPanel.AUDIO, tag = "tool_audio"),
                 ContextualToolItem("Text", Icons.Outlined.Title, ToolPanel.TEXT, tag = "tool_text"),
-                ContextualToolItem("Captions", Icons.Outlined.ClosedCaption, ToolPanel.CAPTIONS, tag = "tool_captions"),
                 ContextualToolItem("Overlay", Icons.Outlined.Layers, ToolPanel.OVERLAY, tag = "tool_overlay"),
+                ContextualToolItem("Effects", Icons.Outlined.StarOutline, ToolPanel.EFFECTS, tag = "tool_effects"),
+                ContextualToolItem("Ratio", Icons.Outlined.CropSquare, null, tag = "tool_ratio", onDirectAction = onOpenRatioSettings),
+                ContextualToolItem("Media", Icons.Outlined.PermMedia, ToolPanel.MEDIA, tag = "tool_media"),
+                ContextualToolItem("Captions", Icons.Outlined.ClosedCaption, ToolPanel.CAPTIONS, tag = "tool_captions"),
                 ContextualToolItem("Filters", Icons.Outlined.AutoAwesome, ToolPanel.FILTERS, tag = "tool_filters"),
-                ContextualToolItem("Effects", Icons.Outlined.AutoFixHigh, ToolPanel.EFFECTS, tag = "tool_effects"),
                 ContextualToolItem("Stickers", Icons.Outlined.EmojiEmotions, ToolPanel.STICKERS, tag = "tool_stickers"),
                 ContextualToolItem("AI", Icons.Outlined.AutoFixNormal, ToolPanel.AI_STUDIO, tag = "tool_ai")
             )
         }
     }
 
-    Column(modifier = modifier.background(colors.surface)) {
-        HorizontalDivider(color = colors.borderSubtle, thickness = 0.5.dp)
-
-        // Subtle selection context indicator
+    Column(
+        modifier = modifier
+            .background(if (colors.isLight) colors.surface else Color(0xFF090B0E))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
         if (selectedClip != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -751,7 +719,7 @@ private fun ContextualEditorToolDock(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(colors.teal)
+                            .background(activeIndicatorCyan)
                     )
                     Text(
                         text = "${selectedClip.type.name.lowercase().replaceFirstChar { it.uppercase() }} · ${selectedClip.label.ifBlank { "Clip" }.take(24)}",
@@ -764,7 +732,7 @@ private fun ContextualEditorToolDock(
                 Text(
                     text = "All Tools",
                     style = typography.labelSmall,
-                    color = colors.accentLight,
+                    color = activeIndicatorCyan,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onClearSelection)
@@ -773,24 +741,27 @@ private fun ContextualEditorToolDock(
             }
         }
 
-        // One-handed horizontally scrollable contextual tool strip
+        // Floating rounded dark glass dock matching mockup
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+                .background(dockBg)
+                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            tools.forEach { item ->
-                val isSelected = (item.panel != null && item.panel == activePanel) || item.active
+            tools.forEachIndexed { idx, item ->
+                val isSelected = (item.panel != null && item.panel == activePanel) || item.active || (activePanel == ToolPanel.NONE && idx == 0)
                 val bg by animateColorAsState(
-                    targetValue = if (isSelected) colors.accentContainer else Color.Transparent,
+                    targetValue = if (isSelected) selectedCardBg else Color.Transparent,
                     animationSpec = tween(180),
                     label = "ctxToolBg"
                 )
                 val tint by animateColorAsState(
-                    targetValue = if (isSelected) colors.accentLight else colors.textSecondary,
+                    targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
                     animationSpec = tween(180),
                     label = "ctxToolTint"
                 )
@@ -798,13 +769,9 @@ private fun ContextualEditorToolDock(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .widthIn(min = 56.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(bg)
-                        .border(
-                            width = if (isSelected) 1.dp else 0.dp,
-                            color = if (isSelected) colors.accent.copy(alpha = 0.45f) else Color.Transparent,
-                            shape = RoundedCornerShape(14.dp)
-                        )
                         .clickable {
                             haptic(AurisHaptics.TICK)
                             if (item.onDirectAction != null) {
@@ -813,16 +780,27 @@ private fun ContextualEditorToolDock(
                                 onPanelSelect(item.panel)
                             }
                         }
-                        .padding(horizontal = 11.dp, vertical = 7.dp)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
                         .testTag(item.tag)
                 ) {
-                    Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.height(3.dp))
+                    Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = item.label,
-                        style = typography.labelSmall.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                        style = typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                        ),
                         color = tint,
                         maxLines = 1
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) activeIndicatorCyan else Color.Transparent)
                     )
                 }
             }
