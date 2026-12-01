@@ -25,6 +25,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.SpeedChangingAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Contrast
@@ -445,7 +446,11 @@ object MediaExportEngine {
                 val clipConfig = MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
                     .apply {
-                        val endMs = clip.trimStartMs + (clip.durationMs * clip.speed).toLong().coerceAtLeast(250L)
+                        val endMs = if (clip.hasSpeedCurve) {
+                            SpeedCurveEngine.mapTimelineMsToSourceMs(clip, clip.durationMs)
+                        } else {
+                            clip.trimStartMs + (clip.durationMs * clip.speed).toLong().coerceAtLeast(250L)
+                        }
                         if (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) {
                             setEndPositionMs(endMs)
                         }
@@ -477,7 +482,11 @@ object MediaExportEngine {
                 val clipConfig = MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
                     .apply {
-                        val endMs = clip.trimStartMs + (clip.durationMs * clip.speed).toLong().coerceAtLeast(250L)
+                        val endMs = if (clip.hasSpeedCurve) {
+                            SpeedCurveEngine.mapTimelineMsToSourceMs(clip, clip.durationMs)
+                        } else {
+                            clip.trimStartMs + (clip.durationMs * clip.speed).toLong().coerceAtLeast(250L)
+                        }
                         if (clip.sourceDurationMs > 0L && endMs < clip.sourceDurationMs) {
                             setEndPositionMs(endMs)
                         }
@@ -555,15 +564,22 @@ object MediaExportEngine {
 
     @OptIn(UnstableApi::class)
     private fun buildAudioProcessorsForClip(clip: Clip): List<AudioProcessor> = buildList {
-        val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
         val pitchFactor = 2.0.pow(clip.pitchSemitones.coerceIn(-12f, 12f) / 12.0).toFloat().coerceIn(0.5f, 2f)
-        if (abs(clampedSpeed - 1f) >= 0.01f || abs(pitchFactor - 1f) >= 0.01f) {
-            add(
-                SonicAudioProcessor().apply {
-                    setSpeed(clampedSpeed)
-                    setPitch(pitchFactor)
-                }
-            )
+        if (clip.hasSpeedCurve) {
+            add(SpeedChangingAudioProcessor(SpeedCurveEngine.createMedia3SpeedProvider(clip)))
+            if (abs(pitchFactor - 1f) >= 0.01f) {
+                add(SonicAudioProcessor().apply { setPitch(pitchFactor) })
+            }
+        } else {
+            val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
+            if (abs(clampedSpeed - 1f) >= 0.01f || abs(pitchFactor - 1f) >= 0.01f) {
+                add(
+                    SonicAudioProcessor().apply {
+                        setSpeed(clampedSpeed)
+                        setPitch(pitchFactor)
+                    }
+                )
+            }
         }
         val hasFadeOrVolume = clip.fadeInMs > 0L || clip.fadeOutMs > 0L || abs(clip.volume - 1f) > 0.01f || clip.isMuted
         if (hasFadeOrVolume) {
@@ -635,10 +651,16 @@ object MediaExportEngine {
 
     @OptIn(UnstableApi::class)
     private fun buildVideoEffectsForClip(clip: Clip, settings: ExportSettings): List<Effect> = buildList {
-        // 1. Speed parity
-        val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
-        if (abs(clampedSpeed - 1f) > 0.01f && clip.type != ClipType.IMAGE) {
-            add(SpeedChangeEffect(clampedSpeed))
+        // 1. Speed parity (Velocity Speed Curve OR constant speed)
+        if (clip.type != ClipType.IMAGE) {
+            if (clip.hasSpeedCurve) {
+                add(SpeedChangeEffect(SpeedCurveEngine.createMedia3SpeedProvider(clip)))
+            } else {
+                val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
+                if (abs(clampedSpeed - 1f) > 0.01f) {
+                    add(SpeedChangeEffect(clampedSpeed))
+                }
+            }
         }
 
         // 2. Hand-adjusted Crop (normalized 0..0.45 -> OpenGL NDC -1..1)
@@ -746,6 +768,11 @@ object MediaExportEngine {
                         .build()
                 )
             }
+        }
+
+        // 6b. GPU Pro Color & Keying Shader (8-Channel HSL Selective Color, .cube 3D LUT, Chroma Key)
+        if (clip.colorGrade.hasHslAdjustments() || clip.colorGrade.hasLut() || clip.chromaKey.enabled) {
+            add(ProColorAndKeyGlEffect(clip))
         }
 
         // 7. Real GPU Multi-Frame Motion Blur Shader (video clips only; never simulated with GaussianBlur)

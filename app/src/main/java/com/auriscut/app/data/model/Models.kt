@@ -86,8 +86,15 @@ data class Clip(
     val motionBlurDirectionDeg: Float = 0f,
     val motionBlurSamples: Int = 8,
     val motionBlurGenerated: Boolean = false,
-    val motionBlur: MotionBlurConfig = MotionBlurConfig()
+    val motionBlur: MotionBlurConfig = MotionBlurConfig(),
+    val speedCurve: List<SpeedCurvePoint> = emptyList(),
+    val speedCurvePreset: String = "Normal",
+    val chromaKey: ChromaKeyConfig = ChromaKeyConfig()
 ) {
+    /** True when the clip has an active multi-point velocity speed ramp curve. */
+    val hasSpeedCurve: Boolean
+        get() = speedCurve.size >= 2 && speedCurve.any { kotlin.math.abs(it.speed - 1f) > 0.03f }
+
     /** True only when this clip is an actual video clip that supports frame-based Motion Blur. */
     val supportsMotionBlur: Boolean
         get() = type == ClipType.VIDEO
@@ -292,6 +299,27 @@ data class Transform(
     val cropBottom: Float = 0f
 )
 
+data class SpeedCurvePoint(
+    val position: Float,                // 0f..1f normalized timeline position along clip
+    val speed: Float                    // 0.2f..4.0f playback speed multiplier
+)
+
+data class ChromaKeyConfig(
+    val enabled: Boolean = false,
+    val keyColor: Long = 0xFF00D856,    // ARGB key color (default chroma green)
+    val strength: Float = 0.36f,        // 0..1 keying threshold
+    val feather: Float = 0.22f,         // 0..1 edge softness
+    val spillSuppression: Float = 0.45f // 0..1 edge color spill removal
+)
+
+data class HslChannelAdjustment(
+    val hue: Float = 0f,                // -1..1 (-30°..+30°)
+    val saturation: Float = 0f,         // -1..1
+    val luminance: Float = 0f           // -1..1
+) {
+    fun isDefault(): Boolean = hue == 0f && saturation == 0f && luminance == 0f
+}
+
 data class ColorGrade(
     val brightness: Float = 0f,         // -1..1
     val contrast: Float = 0f,           // -1..1
@@ -306,13 +334,20 @@ data class ColorGrade(
     val sharpen: Float = 0f,            // 0..1
     val fade: Float = 0f,               // 0..1
     val vignette: Float = 0f,           // 0..1
-    val grain: Float = 0f               // 0..1
+    val grain: Float = 0f,              // 0..1
+    val hslChannels: Map<String, HslChannelAdjustment> = emptyMap(),
+    val lutPath: String = "",
+    val lutName: String = "",
+    val lutIntensity: Float = 0.85f
 ) {
+    fun hasHslAdjustments(): Boolean = hslChannels.values.any { !it.isDefault() }
+    fun hasLut(): Boolean = lutPath.isNotBlank() && lutIntensity > 0.01f
+
     fun isDefault(): Boolean =
         brightness == 0f && contrast == 0f && saturation == 0f && exposure == 0f &&
         temperature == 0f && tint == 0f && highlights == 0f && shadows == 0f &&
         whites == 0f && blacks == 0f && sharpen == 0f && fade == 0f &&
-        vignette == 0f && grain == 0f
+        vignette == 0f && grain == 0f && !hasHslAdjustments() && !hasLut()
 }
 
 enum class ColorPreset(val label: String, val grade: ColorGrade) {
@@ -590,7 +625,7 @@ data class TimelineState(
 
 // ── Tool Panel ─────────────────────────────────────────────────────────────────
 enum class ToolPanel {
-    TRIM, SPEED, FILTERS, ADJUST, CROP, ANIMATION, STABILIZE, MASK, OVERLAY,
+    TRIM, SPEED, FILTERS, ADJUST, CROP, ANIMATION, STABILIZE, MASK, OVERLAY, CHROMA_KEY,
     TEXT, AUDIO, CAPTIONS, MOTION_BLUR,
     MEDIA, STICKERS, EFFECTS, TRANSITIONS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
 }

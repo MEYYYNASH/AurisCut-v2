@@ -424,7 +424,13 @@ fun EditorScreen(
                 is EditorSheet.Tool -> Triple(
                     toolPanelTitle(sheet.panel),
                     StudioSheetType.TOOL,
-                    if (sheet.panel == ToolPanel.TEXT || sheet.panel == ToolPanel.KEYFRAMES || sheet.panel == ToolPanel.EFFECTS || sheet.panel == ToolPanel.AI_STUDIO) {
+                    if (sheet.panel == ToolPanel.TEXT ||
+                        sheet.panel == ToolPanel.KEYFRAMES ||
+                        sheet.panel == ToolPanel.EFFECTS ||
+                        sheet.panel == ToolPanel.AI_STUDIO ||
+                        sheet.panel == ToolPanel.SPEED ||
+                        sheet.panel == ToolPanel.ADJUST
+                    ) {
                         StudioSheetHeight.FULL
                     } else StudioSheetHeight.HALF
                 )
@@ -582,6 +588,9 @@ fun EditorScreen(
                                 style = captionStyleDraft,
                                 wordHighlight = captionWordHighlightDraft
                             )
+                        },
+                        onTranslateAiCaptions = {
+                            viewModel.translateExistingCaptionsWithAi(uiState.captionLanguage)
                         },
                         onSwitchNextGeminiModel = {
                             viewModel.switchToNextGeminiModel()
@@ -1048,6 +1057,7 @@ private fun EditorToolBar(
                 add(StudioToolButton("Speed", Icons.Outlined.Speed, activePanel == ToolPanel.SPEED, tag = "tool_speed") { onOpenTool(ToolPanel.SPEED) })
                 add(StudioToolButton("Crop", Icons.Outlined.Crop, activePanel == ToolPanel.CROP, tag = "tool_crop") { onOpenTool(ToolPanel.CROP) })
                 add(StudioToolButton("Mask", Icons.Outlined.FilterTiltShift, activePanel == ToolPanel.MASK, tag = "tool_mask") { onOpenTool(ToolPanel.MASK) })
+                add(StudioToolButton("Chroma Key", Icons.Outlined.FilterBAndW, activePanel == ToolPanel.CHROMA_KEY, tag = "tool_chroma_key") { onOpenTool(ToolPanel.CHROMA_KEY) })
                 add(StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() })
             }
         } else {

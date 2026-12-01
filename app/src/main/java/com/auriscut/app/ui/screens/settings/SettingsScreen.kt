@@ -478,8 +478,11 @@ fun SettingsScreen(
                                     settings.geminiProPlanEnabled
                                 )
                             }
-                            val exhaustedCount = availableModels.count { it.id in tokenState.exhaustedModelIds }
-                            val readyCount = (availableModels.size - exhaustedCount).coerceAtLeast(0)
+                            val exhaustedIds = tokenState.exhaustedModelIds
+                            val unavailableIds = tokenState.unavailableModelIds
+                            val exhaustedCount = availableModels.count { it.id in exhaustedIds }
+                            val unavailableCount = availableModels.count { it.id in unavailableIds }
+                            val readyCount = (availableModels.size - exhaustedCount - unavailableCount).coerceAtLeast(0)
 
                             Spacer(Modifier.height(14.dp))
                             HorizontalDivider(color = colors.borderSubtle)
@@ -582,9 +585,44 @@ fun SettingsScreen(
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text("Quota Health", style = typography.caption, color = colors.textTertiary)
                                         Text(
-                                            text = if (exhaustedCount > 0) "$readyCount Ready · $exhaustedCount អស់" else "$readyCount/${availableModels.size} Ready",
+                                            text = when {
+                                                exhaustedCount > 0 -> "$readyCount Ready · $exhaustedCount 429"
+                                                unavailableCount > 0 -> "$readyCount Ready · $unavailableCount N/A"
+                                                else -> "$readyCount/${availableModels.size} Ready"
+                                            },
                                             style = typography.mono.copy(fontWeight = FontWeight.Bold),
                                             color = if (exhaustedCount > 0) colors.warning else colors.success
+                                        )
+                                    }
+                                }
+
+                                // If Google API actually returned 429 on this key, show the exact reason & a Refresh action
+                                if (exhaustedCount > 0 && !tokenState.lastQuotaErrorDetail.isNullOrBlank()) {
+                                    HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.5f))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Google API 429: ${tokenState.lastQuotaErrorDetail}",
+                                            style = typography.caption,
+                                            color = colors.warning,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = "Reset",
+                                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.accentLight,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(colors.accent.copy(alpha = 0.2f))
+                                                .clickable {
+                                                    haptic(AurisHaptics.TICK)
+                                                    com.auriscut.app.engine.GeminiAiEngine.clearQuotaCooldowns()
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
                                 }
@@ -665,14 +703,15 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 availableModels.forEach { model ->
                                     val isSelected = model.id == activeModelSpec.id
-                                    val isExhausted = model.id in tokenState.exhaustedModelIds
+                                    val isUnavailable = model.id in unavailableIds
+                                    val isExhausted = !isUnavailable && model.id in exhaustedIds
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(
-                                                if (isSelected) colors.accentContainer.copy(alpha = 0.7f)
-                                                else colors.surfaceElevated.copy(alpha = 0.75f)
+                                                if (isSelected) colors.accent.copy(alpha = 0.18f)
+                                                else colors.surfaceElevated.copy(alpha = 0.78f)
                                             )
                                             .border(
                                                 width = if (isSelected) 1.5.dp else 1.dp,
@@ -721,26 +760,38 @@ fun SettingsScreen(
                                                         color = if (model.isProPlanOnly) colors.accentLight else colors.teal
                                                     )
                                                 }
+                                                val statusBg = when {
+                                                    isUnavailable -> colors.borderSubtle.copy(alpha = 0.45f)
+                                                    isExhausted -> colors.warning.copy(alpha = 0.20f)
+                                                    else -> colors.success.copy(alpha = 0.16f)
+                                                }
+                                                val statusFg = when {
+                                                    isUnavailable -> colors.textTertiary
+                                                    isExhausted -> colors.warning
+                                                    else -> colors.success
+                                                }
+                                                val statusText = when {
+                                                    isUnavailable -> "Unavailable"
+                                                    isExhausted -> "អស់ Token (429)"
+                                                    else -> "Ready"
+                                                }
                                                 Box(
                                                     modifier = Modifier
                                                         .clip(RoundedCornerShape(5.dp))
-                                                        .background(
-                                                            if (isExhausted) colors.warning.copy(alpha = 0.18f)
-                                                            else colors.success.copy(alpha = 0.16f)
-                                                        )
+                                                        .background(statusBg)
                                                         .padding(horizontal = 6.dp, vertical = 1.dp)
                                                 ) {
                                                     Text(
-                                                        text = if (isExhausted) "អស់ Token" else "Tokens Ready",
+                                                        text = statusText,
                                                         style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                                        color = if (isExhausted) colors.warning else colors.success
+                                                        color = statusFg
                                                     )
                                                 }
                                             }
                                             Text(
                                                 text = model.subtitle,
                                                 style = typography.caption,
-                                                color = colors.textTertiary
+                                                color = if (isSelected) colors.textSecondary else colors.textTertiary
                                             )
                                         }
                                         if (isSelected) {

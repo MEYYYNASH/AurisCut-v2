@@ -68,6 +68,8 @@ import coil.compose.AsyncImage
 import com.auriscut.app.data.model.*
 import com.auriscut.app.engine.KeyframeEngine
 import com.auriscut.app.engine.MotionBlurFrameEngine
+import com.auriscut.app.engine.ProColorAndLutEngine
+import com.auriscut.app.engine.SpeedCurveEngine
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.theme.*
@@ -194,7 +196,10 @@ fun VideoPreviewView(
         val clip = activeVideoClip
         if (clip != null && clip.type == ClipType.VIDEO && clip.mediaUri.isNotBlank()) {
             val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
-            val clipLocalMs = ((playheadMs - clip.startTimeMs).coerceAtLeast(0L) * clip.speed).toLong() + clip.trimStartMs
+            val clipLocalMs = SpeedCurveEngine.mapTimelineMsToSourceMs(
+                clip,
+                (playheadMs - clip.startTimeMs).coerceAtLeast(0L)
+            )
             if (currentUri != clip.mediaUri) {
                 exoPlayer.setMediaItem(ExoMediaItem.fromUri(clip.mediaUri), clipLocalMs)
                 exoPlayer.prepare()
@@ -214,7 +219,10 @@ fun VideoPreviewView(
     LaunchedEffect(playheadMs, isPlaying) {
         val clip = activeVideoClip
         if (!isPlaying && clip != null && clip.type == ClipType.VIDEO && clip.mediaUri.isNotBlank()) {
-            val targetMs = ((playheadMs - clip.startTimeMs).coerceAtLeast(0L) * clip.speed).toLong() + clip.trimStartMs
+            val targetMs = SpeedCurveEngine.mapTimelineMsToSourceMs(
+                clip,
+                (playheadMs - clip.startTimeMs).coerceAtLeast(0L)
+            )
             if (abs(exoPlayer.currentPosition - targetMs) > 90L) {
                 exoPlayer.seekTo(targetMs)
             }
@@ -231,6 +239,7 @@ fun VideoPreviewView(
         activeVideoClip?.fadeInMs,
         activeVideoClip?.fadeOutMs,
         activeVideoClip?.speed,
+        activeVideoClip?.speedCurve,
         activeVideoClip?.pitchSemitones
     ) {
         val clip = activeVideoClip
@@ -242,7 +251,8 @@ fun VideoPreviewView(
             exoPlayer.volume = effectiveVol
         }
         if (clip != null) {
-            val targetSpeed = clip.speed.coerceIn(0.25f, 4f)
+            val localMs = (playheadMs - clip.startTimeMs).coerceAtLeast(0L)
+            val targetSpeed = SpeedCurveEngine.evaluateClipSpeedAt(clip, localMs).coerceIn(0.25f, 4f)
             val targetPitch = 2.0.pow((clip.pitchSemitones / 12f).toDouble()).toFloat().coerceIn(0.5f, 2f)
             val currentParams = exoPlayer.playbackParameters
             if (abs(currentParams.speed - targetSpeed) > 0.005f || abs(currentParams.pitch - targetPitch) > 0.005f) {
@@ -704,6 +714,65 @@ fun VideoPreviewView(
                             splitHalfOnly = false,
                             modifier = Modifier.fillMaxSize().then(rightSplitClipModifier)
                         )
+                    }
+
+                    // Live Chroma Key active matte indicator & preview status pill
+                    if (!isComparing && activeVideoClip.chromaKey.enabled) {
+                        val ck = activeVideoClip.chromaKey
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                            contentAlignment = Alignment.TopStart
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(1.dp, Color(ck.keyColor).copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(ck.keyColor))
+                                        .border(1.dp, Color.White, CircleShape)
+                                )
+                                Text(
+                                    text = "CHROMA KEY · ${(ck.strength * 100).toInt()}% · GPU Export",
+                                    style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Live Velocity Speed Curve readout badge when curve is active
+                    if (!isComparing && activeVideoClip.hasSpeedCurve && (isPlaying || activeToolPanel == ToolPanel.SPEED)) {
+                        val curSpd = SpeedCurveEngine.evaluateClipSpeedAt(
+                            activeVideoClip,
+                            (playheadMs - activeVideoClip.startTimeMs).coerceAtLeast(0L)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = 8.dp, end = 8.dp),
+                            contentAlignment = Alignment.BottomEnd
+                        ) {
+                            Text(
+                                text = String.format("VELOCITY %.2fx · %s", curSpd, activeVideoClip.speedCurvePreset),
+                                style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                color = colors.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.74f))
+                                    .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     // Clear indication when Times > 2 (4 Times / 6 Times) uses real-time preview approximation
@@ -1707,6 +1776,7 @@ private fun LiveFilterLookOverlay(
     modifier: Modifier = Modifier
 ) {
     val k = intensity.coerceIn(0f, 1f)
+    val effGrade = remember(grade) { ProColorAndLutEngine.estimatePreviewColorAdjustment(grade) }
     Box(modifier = modifier) {
         // Curated preset look washes scaled by user's custom Filter Intensity
         if (k > 0.01f) {
@@ -1774,30 +1844,35 @@ private fun LiveFilterLookOverlay(
             }
         }
 
-        // Custom slider fine-grade overlays
-        val bright = ((grade.brightness + grade.exposure * 0.5f) * k).coerceIn(-1f, 1f)
+        // Custom slider, 8-channel HSL, and .cube 3D LUT live preview wash
+        val bright = ((effGrade.brightness + effGrade.exposure * 0.5f) * k).coerceIn(-1f, 1f)
         if (bright > 0.02f) {
             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = (bright * 0.34f).coerceIn(0f, 0.42f))))
         } else if (bright < -0.02f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (-bright * 0.45f).coerceIn(0f, 0.52f))))
         }
 
-        if (preset == ColorPreset.NONE) {
-            if (grade.temperature > 0.04f) {
-                Box(Modifier.fillMaxSize().background(Color(0xFFFF9800).copy(alpha = (grade.temperature * 0.22f).coerceIn(0f, 0.32f))))
-            } else if (grade.temperature < -0.04f) {
-                Box(Modifier.fillMaxSize().background(Color(0xFF2196F3).copy(alpha = (-grade.temperature * 0.22f).coerceIn(0f, 0.32f))))
+        if (preset == ColorPreset.NONE || grade.hasLut() || grade.hasHslAdjustments()) {
+            if (effGrade.temperature > 0.04f) {
+                Box(Modifier.fillMaxSize().background(Color(0xFFFF9800).copy(alpha = (effGrade.temperature * 0.22f).coerceIn(0f, 0.32f))))
+            } else if (effGrade.temperature < -0.04f) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF2196F3).copy(alpha = (-effGrade.temperature * 0.22f).coerceIn(0f, 0.32f))))
             }
-            if (grade.saturation < -0.5f && !isImageClip) {
-                Box(Modifier.fillMaxSize().background(Color(0xFF222228).copy(alpha = (-grade.saturation * 0.45f).coerceIn(0f, 0.55f))))
+            if (effGrade.tint > 0.04f) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF4CAF50).copy(alpha = (effGrade.tint * 0.16f).coerceIn(0f, 0.24f))))
+            } else if (effGrade.tint < -0.04f) {
+                Box(Modifier.fillMaxSize().background(Color(0xFFE040FB).copy(alpha = (-effGrade.tint * 0.16f).coerceIn(0f, 0.24f))))
+            }
+            if (effGrade.saturation < -0.5f && !isImageClip) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF222228).copy(alpha = (-effGrade.saturation * 0.45f).coerceIn(0f, 0.55f))))
             }
         }
 
-        if (grade.fade > 0.04f) {
-            Box(Modifier.fillMaxSize().background(Color(0xFF2B2838).copy(alpha = (grade.fade * 0.35f * k).coerceIn(0f, 0.38f))))
+        if (effGrade.fade > 0.04f) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF2B2838).copy(alpha = (effGrade.fade * 0.35f * k).coerceIn(0f, 0.38f))))
         }
 
-        if (grade.vignette > 0.05f) {
+        if (effGrade.vignette > 0.05f) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -1805,7 +1880,7 @@ private fun LiveFilterLookOverlay(
                         Brush.radialGradient(
                             colors = listOf(
                                 Color.Transparent,
-                                Color.Black.copy(alpha = (grade.vignette * 0.72f * k).coerceIn(0f, 0.82f))
+                                Color.Black.copy(alpha = (effGrade.vignette * 0.72f * k).coerceIn(0f, 0.82f))
                             )
                         )
                     )
@@ -2070,19 +2145,21 @@ private fun LiveVfxEffectsOverlay(
 
 private fun buildLiveColorFilter(grade: ColorGrade, preset: ColorPreset, intensity: Float = 1f): ColorFilter {
     val k = intensity.coerceIn(0f, 1f)
-    val sat = if (preset == ColorPreset.BW) (1f - k).coerceIn(0f, 1f) else (1f + grade.saturation * k).coerceIn(0f, 2.2f)
+    val eff = ProColorAndLutEngine.estimatePreviewColorAdjustment(grade)
+    val sat = if (preset == ColorPreset.BW) (1f - k).coerceIn(0f, 1f) else (1f + eff.saturation * k).coerceIn(0f, 2.2f)
     val cm = ColorMatrix().apply {
         setToSaturation(sat)
     }
-    val contrast = (1f + grade.contrast * 0.6f * k).coerceIn(0.4f, 1.8f)
-    val translate = (grade.brightness * 60f * k) + ((-0.5f * contrast + 0.5f) * 255f)
-    val warmR = (1f + grade.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
-    val coolB = (1f - grade.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
+    val contrast = (1f + eff.contrast * 0.6f * k).coerceIn(0.4f, 1.8f)
+    val translate = (eff.brightness * 60f * k) + ((-0.5f * contrast + 0.5f) * 255f)
+    val warmR = (1f + eff.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
+    val tintG = (1f + eff.tint * 0.14f * k).coerceIn(0.78f, 1.25f)
+    val coolB = (1f - eff.temperature * 0.18f * k).coerceIn(0.75f, 1.25f)
 
     val adjust = ColorMatrix(
         floatArrayOf(
             contrast * warmR, 0f, 0f, 0f, translate,
-            0f, contrast, 0f, 0f, translate,
+            0f, contrast * tintG, 0f, 0f, translate,
             0f, 0f, contrast * coolB, 0f, translate,
             0f, 0f, 0f, 1f, 0f
         )

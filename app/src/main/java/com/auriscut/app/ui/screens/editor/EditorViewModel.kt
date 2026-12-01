@@ -571,8 +571,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 showBanner("Effects & motion blur cleared")
             }
             ToolPanel.SPEED -> clip?.let {
+                clearClipSpeedCurve(it.id)
                 updateClipSpeed(it.id, 1f)
-                showBanner("Speed reset to 1.0x")
+                showBanner("Speed & curve reset to 1.0x")
+            }
+            ToolPanel.CHROMA_KEY -> clip?.let {
+                updateClipChromaKey(it.id, ChromaKeyConfig())
+                showBanner("Chroma Key reset")
             }
             ToolPanel.AUDIO -> clip?.let {
                 updateClipInProject(it.id, recordUndo = true) { c ->
@@ -2391,6 +2396,355 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             clip.copy(textData = td.copy(wordHighlightEnabled = enabled))
         }
         showBanner(if (enabled) "Word highlight on" else "Word highlight off")
+    }
+
+    // ── Pro Creator Tools: Velocity Curve, Chroma Key, 8-Channel HSL, 3D LUT, Auto-Cut Silences, AI Translate ──
+
+    fun updateClipSpeedCurve(
+        clipId: String,
+        points: List<SpeedCurvePoint>,
+        presetName: String = "Custom"
+    ) {
+        val normalized = com.auriscut.app.engine.SpeedCurveEngine.normalizedPoints(points)
+        val avgSpeed = com.auriscut.app.engine.SpeedCurveEngine.computeAverageSpeed(normalized)
+        updateClipContinuous(clipId) { clip ->
+            val sourceSpan = (clip.sourceDurationMs - clip.trimStartMs - clip.trimEndMs)
+                .takeIf { it > 250L }
+                ?: (clip.durationMs * clip.speed).roundToLong().coerceAtLeast(250L)
+            val newDurationMs = (sourceSpan / avgSpeed).roundToLong().coerceAtLeast(250L)
+            clip.copy(
+                speedCurve = normalized,
+                speedCurvePreset = presetName,
+                speed = avgSpeed,
+                durationMs = newDurationMs
+            )
+        }
+    }
+
+    fun clearClipSpeedCurve(clipId: String) {
+        updateClipInProject(clipId, recordUndo = true) { clip ->
+            val sourceSpan = (clip.sourceDurationMs - clip.trimStartMs - clip.trimEndMs)
+                .takeIf { it > 250L }
+                ?: clip.sourceDurationMs.coerceAtLeast(500L)
+            clip.copy(
+                speedCurve = emptyList(),
+                speedCurvePreset = "Normal",
+                speed = 1f,
+                durationMs = sourceSpan.coerceAtLeast(250L)
+            )
+        }
+        showBanner("Velocity curve cleared (1.0x)")
+    }
+
+    fun updateClipChromaKey(clipId: String, config: ChromaKeyConfig) {
+        updateClipContinuous(clipId) { clip ->
+            clip.copy(chromaKey = config)
+        }
+    }
+
+    fun updateClipHslChannel(
+        clipId: String,
+        channelKey: String,
+        adjustment: HslChannelAdjustment
+    ) {
+        updateClipContinuous(clipId) { clip ->
+            val nextMap = clip.colorGrade.hslChannels.toMutableMap()
+            if (adjustment.isDefault()) {
+                nextMap.remove(channelKey)
+            } else {
+                nextMap[channelKey] = adjustment
+            }
+            clip.copy(colorGrade = clip.colorGrade.copy(hslChannels = nextMap))
+        }
+    }
+
+    fun applyClipLut(
+        clipId: String,
+        lutPath: String,
+        lutName: String,
+        intensity: Float = 0.85f
+    ) {
+        updateClipContinuous(clipId) { clip ->
+            clip.copy(
+                colorGrade = clip.colorGrade.copy(
+                    lutPath = lutPath,
+                    lutName = lutName,
+                    lutIntensity = intensity.coerceIn(0f, 1f)
+                )
+            )
+        }
+    }
+
+    fun clearClipLut(clipId: String) {
+        updateClipInProject(clipId, recordUndo = true) { clip ->
+            clip.copy(
+                colorGrade = clip.colorGrade.copy(
+                    lutPath = "",
+                    lutName = "",
+                    lutIntensity = 0.85f
+                )
+            )
+        }
+        showBanner("3D LUT removed")
+    }
+
+    /**
+     * On-device DSP Auto-Cut Silences: scans the selected video or audio clip's real audio energy,
+     * removes silent pauses, and stitches active talking/sound segments tightly together with Undo support.
+     */
+    fun autoCutSilencesForSelectedClip() {
+        val state = _uiState.value
+        val project = state.project ?: return
+        val targetClip = state.selectedClip?.takeIf { it.type == ClipType.VIDEO || it.type == ClipType.AUDIO }
+            ?: project.tracks.flatMap { it.clips }.firstOrNull { it.type == ClipType.VIDEO || it.type == ClipType.AUDIO }
+        if (targetClip == null) {
+            showBanner("Select a video or audio clip to auto-cut silences")
+            return
+        }
+        val trackIdx = project.tracks.indexOfFirst { t -> t.clips.any { it.id == targetClip.id } }
+        if (trackIdx < 0 || project.tracks[trackIdx].isLocked) {
+            showBanner("Unlock the track to auto-cut silences")
+            return
+        }
+
+        activeAiTaskJob?.cancel()
+        activeAiTaskJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    activeBackgroundTask = com.auriscut.app.ui.components.StudioBackgroundTask(
+                        id = "autocut_silence_${System.currentTimeMillis()}",
+                        title = "Auto-Cut Silences",
+                        stepMessage = "Scanning audio energy on \"${targetClip.label.take(18)}\"…",
+                        progress = 0.25f,
+                        modelLabel = "On-Device DSP",
+                        isRunning = true
+                    )
+                )
+            }
+
+            val segments = com.auriscut.app.engine.ProColorAndLutEngine.detectNonSilentSegments(
+                context = getApplication(),
+                clip = targetClip
+            )
+
+            if (segments.size <= 1) {
+                _uiState.update { it.copy(activeBackgroundTask = null) }
+                showBanner("No long silent pauses detected in this clip")
+                return@launch
+            }
+
+            _uiState.update { s ->
+                s.copy(
+                    activeBackgroundTask = s.activeBackgroundTask?.copy(
+                        stepMessage = "Trimming ${segments.size} active sound segments…",
+                        progress = 0.78f
+                    )
+                )
+            }
+
+            var cursorTimelineMs = targetClip.startTimeMs
+            val originalEndMs = targetClip.startTimeMs + targetClip.durationMs
+            val newSegments = segments.mapIndexed { idx, (segStartLocal, segEndLocal) ->
+                val segDur = (segEndLocal - segStartLocal).coerceAtLeast(250L)
+                val segSourceStart = com.auriscut.app.engine.SpeedCurveEngine.mapTimelineMsToSourceMs(
+                    targetClip,
+                    segStartLocal
+                )
+                val segSourceEnd = com.auriscut.app.engine.SpeedCurveEngine.mapTimelineMsToSourceMs(
+                    targetClip,
+                    segEndLocal
+                )
+                val segTrimEnd = (targetClip.sourceDurationMs - segSourceEnd).coerceAtLeast(0L)
+                val piece = targetClip.copy(
+                    id = UUID.randomUUID().toString(),
+                    label = "${targetClip.label.take(16)} #${idx + 1}",
+                    startTimeMs = cursorTimelineMs,
+                    durationMs = segDur,
+                    trimStartMs = segSourceStart,
+                    trimEndMs = segTrimEnd,
+                    speedCurve = emptyList(),
+                    speedCurvePreset = "Normal",
+                    transition = if (idx == 0) targetClip.transition else null
+                )
+                cursorTimelineMs += segDur
+                piece
+            }
+
+            val savedMs = (targetClip.durationMs - (cursorTimelineMs - targetClip.startTimeMs)).coerceAtLeast(0L)
+            val currentProj = _uiState.value.project ?: project
+            val track = currentProj.tracks.getOrNull(trackIdx) ?: return@launch
+            val shiftedFollowing = track.clips
+                .filter { it.id != targetClip.id }
+                .map { c ->
+                    if (c.startTimeMs >= originalEndMs - 50L) {
+                        c.copy(startTimeMs = (c.startTimeMs - savedMs).coerceAtLeast(0L))
+                    } else c
+                }
+            val mergedClips = (shiftedFollowing + newSegments).sortedBy { it.startTimeMs }
+            val updatedTracks = currentProj.tracks.toMutableList()
+            updatedTracks[trackIdx] = track.copy(clips = mergedClips)
+
+            commitProjectChange(
+                currentProj.copy(tracks = updatedTracks),
+                recordUndo = true,
+                selectedClipId = newSegments.firstOrNull()?.id
+            )
+
+            val savedSec = String.format("%.1fs", savedMs / 1000f)
+            _uiState.update { s ->
+                s.copy(
+                    activeBackgroundTask = s.activeBackgroundTask?.copy(
+                        stepMessage = "Cut silences · Kept ${newSegments.size} segments (saved $savedSec)",
+                        progress = 1f,
+                        isRunning = false,
+                        isError = false
+                    )
+                )
+            }
+            showBanner(
+                message = "Auto-cut silences: ${newSegments.size} clips (saved $savedSec)",
+                actionLabel = "Undo",
+                isUndoAction = true
+            )
+            delay(2600L)
+            _uiState.update { s ->
+                if (s.activeBackgroundTask?.isRunning == false) s.copy(activeBackgroundTask = null) else s
+            }
+        }
+    }
+
+    /**
+     * AI Timed Caption Translator (Verified Gemini Key-Gated):
+     * Translates all existing timeline SUBTITLE clips into [targetLanguage] while preserving exact timings.
+     */
+    fun translateExistingCaptionsWithAi(targetLanguage: String) {
+        val state = _uiState.value
+        val project = state.project ?: return
+        if (!state.hasGeminiApiKey) {
+            showBanner("Verify your Gemini API Key in Settings first")
+            return
+        }
+        val subTrackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+        val existingSubClips = if (subTrackIdx >= 0) {
+            project.tracks[subTrackIdx].clips.sortedBy { it.startTimeMs }
+        } else emptyList()
+
+        if (existingSubClips.isEmpty()) {
+            showBanner("Generate or add captions first before translating")
+            return
+        }
+
+        val cues = existingSubClips.map { clip ->
+            com.auriscut.app.engine.AiTimedCaptionCue(
+                startMs = clip.startTimeMs,
+                endMs = clip.startTimeMs + clip.durationMs,
+                text = clip.textData?.text.orEmpty().ifBlank { clip.label }
+            )
+        }
+
+        activeAiTaskJob?.cancel()
+        val initialModel = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+            state.selectedGeminiModelId,
+            state.geminiProPlanEnabled
+        )
+        _uiState.update {
+            it.copy(
+                activeBackgroundTask = com.auriscut.app.ui.components.StudioBackgroundTask(
+                    id = "ai_translate_caps_${System.currentTimeMillis()}",
+                    title = "AI Translate Captions ($targetLanguage)",
+                    stepMessage = "Starting ${initialModel.displayName}…",
+                    progress = 0.08f,
+                    modelLabel = initialModel.displayName,
+                    isRunning = true
+                )
+            )
+        }
+
+        activeAiTaskJob = viewModelScope.launch {
+            var lastAutoSwitchNotice: String? = null
+            com.auriscut.app.engine.GeminiAiEngine.translateTimedCaptions(
+                cues = cues,
+                targetLanguage = targetLanguage,
+                apiKey = state.geminiApiKey,
+                selectedModelId = state.selectedGeminiModelId,
+                isProPlan = state.geminiProPlanEnabled,
+                autoSwitchOnQuota = state.autoSwitchGeminiModel,
+                onProgress = { progress, stepMsg, activeModel ->
+                    _uiState.update { s ->
+                        s.copy(
+                            activeBackgroundTask = s.activeBackgroundTask?.copy(
+                                stepMessage = stepMsg,
+                                progress = progress,
+                                modelLabel = activeModel.displayName,
+                                autoSwitchMessage = lastAutoSwitchNotice,
+                                isRunning = true,
+                                isError = false
+                            )
+                        )
+                    }
+                },
+                onModelAutoSwitched = { from, to, _ ->
+                    settingsRepo.setSelectedGeminiModelId(to.id)
+                    lastAutoSwitchNotice = "Token limit on ${from.displayName} → Switched to ${to.displayName}"
+                }
+            ).onSuccess { res ->
+                val currentProj = _uiState.value.project ?: project
+                val idx = currentProj.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+                if (idx >= 0) {
+                    val sortedNow = currentProj.tracks[idx].clips.sortedBy { it.startTimeMs }
+                    val updatedClips = sortedNow.mapIndexed { i, clip ->
+                        val translatedText = res.cues.getOrNull(i)?.text ?: clip.textData?.text.orEmpty()
+                        val td = clip.textData ?: TextClipData(text = translatedText)
+                        clip.copy(
+                            label = "Sub: ${translatedText.take(18)}",
+                            textData = td.copy(text = translatedText)
+                        )
+                    }
+                    val updatedTracks = currentProj.tracks.toMutableList()
+                    updatedTracks[idx] = updatedTracks[idx].copy(clips = updatedClips)
+                    commitProjectChange(
+                        currentProj.copy(tracks = updatedTracks),
+                        recordUndo = true,
+                        selectedClipId = updatedClips.firstOrNull()?.id
+                    )
+                }
+
+                _uiState.update { s ->
+                    s.copy(
+                        activeBackgroundTask = s.activeBackgroundTask?.copy(
+                            stepMessage = "Translated ${res.cues.size} captions → $targetLanguage",
+                            progress = 1f,
+                            modelLabel = res.modelUsed.displayName,
+                            autoSwitchMessage = lastAutoSwitchNotice,
+                            isRunning = false,
+                            isError = false
+                        )
+                    )
+                }
+                showBanner(
+                    message = "Translated ${res.cues.size} captions to $targetLanguage (${res.modelUsed.displayName})",
+                    actionLabel = "Undo",
+                    isUndoAction = true
+                )
+                delay(3000L)
+                _uiState.update { s ->
+                    if (s.activeBackgroundTask?.isRunning == false) s.copy(activeBackgroundTask = null) else s
+                }
+            }.onFailure { err ->
+                val msg = err.message ?: "AI Caption translation failed"
+                _uiState.update { s ->
+                    s.copy(
+                        activeBackgroundTask = s.activeBackgroundTask?.copy(
+                            stepMessage = msg,
+                            progress = 1f,
+                            isRunning = false,
+                            isError = true
+                        )
+                    )
+                }
+                showBanner(msg)
+            }
+        }
     }
 
     // ── Background Foreground-Service Export (Live Notification Progress + Cancel) ──

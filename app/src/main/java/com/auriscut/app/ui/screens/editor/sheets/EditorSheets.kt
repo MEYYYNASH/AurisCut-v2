@@ -89,6 +89,7 @@ fun CaptionsFormSheetBody(
     activeGeminiModelName: String = "",
     autoSwitchEnabled: Boolean = true,
     onGenerateAiVideoCaptions: (() -> Unit)? = null,
+    onTranslateAiCaptions: (() -> Unit)? = null,
     onSwitchNextGeminiModel: (() -> Unit)? = null
 ) {
     val colors = AURIScutTheme.colors
@@ -178,6 +179,15 @@ fun CaptionsFormSheetBody(
                 onClick = onGenerateAiVideoCaptions,
                 modifier = Modifier.fillMaxWidth().testTag("captions_ai_generate_video_button")
             )
+            if (onTranslateAiCaptions != null) {
+                StudioActionButton(
+                    text = "AI Translate Existing Captions → $captionLanguage",
+                    icon = Icons.Outlined.Translate,
+                    variant = StudioButtonVariant.SECONDARY,
+                    onClick = onTranslateAiCaptions,
+                    modifier = Modifier.fillMaxWidth().testTag("captions_ai_translate_button")
+                )
+            }
         }
     }
 
@@ -754,8 +764,12 @@ fun ProjectSettingsSheetBody(
                 selectedItem = activeModel,
                 labelOf = { m ->
                     val proSuffix = if (m.isProPlanOnly) " [PRO]" else ""
-                    val quotaSuffix = if (m.id in tokenState.exhaustedModelIds) " (អស់)" else ""
-                    "${m.displayName}$proSuffix$quotaSuffix"
+                    val statusSuffix = when {
+                        m.id in tokenState.unavailableModelIds -> " (N/A)"
+                        m.id in tokenState.exhaustedModelIds -> " (429)"
+                        else -> ""
+                    }
+                    "${m.displayName}$proSuffix$statusSuffix"
                 },
                 onSelect = { viewModel.setSelectedGeminiModelId(it.id) }
             )
@@ -942,6 +956,7 @@ fun MoreToolsSheetBody(
         add(Triple("Keyframes", Icons.Outlined.Diamond) { onSelectPanel(ToolPanel.KEYFRAMES) })
         add(Triple("Transitions", Icons.Outlined.AutoAwesomeMotion) { onSelectPanel(ToolPanel.TRANSITIONS) })
         add(Triple("Mask", Icons.Outlined.FilterTiltShift) { onSelectPanel(ToolPanel.MASK) })
+        add(Triple("Chroma Key", Icons.Outlined.FilterBAndW) { onSelectPanel(ToolPanel.CHROMA_KEY) })
         add(Triple("Stabilize", Icons.Outlined.CenterFocusStrong) { onSelectPanel(ToolPanel.STABILIZE) })
         add(Triple("Stickers", Icons.Outlined.EmojiEmotions) { onSelectPanel(ToolPanel.STICKERS) })
         add(Triple("Settings", Icons.Outlined.Settings) { onOpenProjectSettings() })

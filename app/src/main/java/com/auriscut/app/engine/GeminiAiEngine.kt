@@ -49,9 +49,21 @@ data class GeminiTokenUsageState(
     val sessionTotalTokens: Long = 0L,
     val totalRequests: Int = 0,
     val lastUsedModelId: String = "",
-    val exhaustedModelIds: Set<String> = emptySet(),
+    /** Models that genuinely returned HTTP 429 / RESOURCE_EXHAUSTED, mapped to cooldown expiry epoch ms. */
+    val exhaustedUntilMs: Map<String, Long> = emptyMap(),
+    /** Models not available on the user's API key (HTTP 404 / deprecated / absent from /v1beta/models). */
+    val unavailableModelIds: Set<String> = emptySet(),
+    /** Exact concise message returned by Google API when HTTP 429 occurred, so the user knows why. */
+    val lastQuotaErrorDetail: String? = null,
     val discoveredServerModels: Int = 0
-)
+) {
+    /** Active quota-exhausted model IDs (automatically expires temporary 60s RPM limits). */
+    val exhaustedModelIds: Set<String>
+        get() {
+            val now = System.currentTimeMillis()
+            return exhaustedUntilMs.filterValues { it > now }.keys
+        }
+}
 
 data class GeminiKeyVerificationResult(
     val isVerified: Boolean,
@@ -89,6 +101,15 @@ object GeminiAiEngine {
 
     fun resetTokenTracker() {
         _tokenUsageState.value = GeminiTokenUsageState()
+    }
+
+    fun clearQuotaCooldowns() {
+        _tokenUsageState.update {
+            it.copy(
+                exhaustedUntilMs = emptyMap(),
+                lastQuotaErrorDetail = null
+            )
+        }
     }
 
     val allModels: List<GeminiModelSpec> = listOf(
@@ -167,16 +188,25 @@ object GeminiAiEngine {
     ): GeminiModelSpec? {
         val allowed = availableModels(isProPlan)
         if (allowed.size <= 1) return null
-        val exhausted = _tokenUsageState.value.exhaustedModelIds
+        val state = _tokenUsageState.value
+        val exhausted = state.exhaustedModelIds
+        val unavailable = state.unavailableModelIds
         val currentIdx = allowed.indexOfFirst { it.id == currentModelId }.coerceAtLeast(0)
-        // First pass: prefer models not marked as quota-exhausted (អស់ token)
+        // First pass: prefer models that are available and NOT quota-exhausted (អស់ token)
         for (offset in 1 until allowed.size) {
             val candidate = allowed[(currentIdx + offset) % allowed.size]
-            if (candidate.id !in attemptedIds && candidate.id !in exhausted) {
+            if (candidate.id !in attemptedIds && candidate.id !in exhausted && candidate.id !in unavailable) {
                 return candidate
             }
         }
-        // Second pass: any unattempted model in the allowed tier
+        // Second pass: any unattempted model that isn't 404-unavailable
+        for (offset in 1 until allowed.size) {
+            val candidate = allowed[(currentIdx + offset) % allowed.size]
+            if (candidate.id !in attemptedIds && candidate.id !in unavailable) {
+                return candidate
+            }
+        }
+        // Final pass: any unattempted model in the allowed tier
         for (offset in 1 until allowed.size) {
             val candidate = allowed[(currentIdx + offset) % allowed.size]
             if (candidate.id !in attemptedIds) {
@@ -201,6 +231,15 @@ object GeminiAiEngine {
             val cleanKey = apiKey.trim()
             require(cleanKey.length >= 20 && !cleanKey.contains(" ")) {
                 "Invalid API key format. Paste a valid Google Gemini API Key (starts with AIza…)."
+            }
+
+            // Fresh verification: clear any stale quota cooldowns from previous keys/sessions
+            _tokenUsageState.update {
+                it.copy(
+                    exhaustedUntilMs = emptyMap(),
+                    unavailableModelIds = emptySet(),
+                    lastQuotaErrorDetail = null
+                )
             }
 
             // Stage 1: Verify key authenticity via GET /v1beta/models (0 token cost)
@@ -236,26 +275,48 @@ object GeminiAiEngine {
                 listConn.disconnect()
             }
 
-            // Stage 2: Minimal 1-token probe on gemini-2.5-pro to auto-detect whether Pro Plan quota is active
-            val probeParts = JSONArray().put(JSONObject().put("text", "OK"))
+            // Mark models that do NOT exist on Google's server for this key as unavailable (NOT "អស់ Token")
+            val missingFromServer = allModels
+                .map { it.id }
+                .filter { it !in serverModelIds }
+                .toSet()
+
+            _tokenUsageState.update {
+                it.copy(
+                    discoveredServerModels = serverModelIds.size,
+                    unavailableModelIds = missingFromServer
+                )
+            }
+
+            // Stage 2: Minimal probe to auto-detect whether Pro Plan quota is active.
+            // Use recordQuotaStatus = false during tier probing so a free-tier Pro check NEVER falsely
+            // marks models as "អស់ Token" before the user even uses them.
+            val probeParts = JSONArray().put(JSONObject().put("text", "Hi"))
             var detectedProTier = false
             var workingModel: GeminiModelSpec? = null
             val initialTokens = _tokenUsageState.value.sessionTotalTokens
 
-            try {
-                callGeminiGenerateContent(
-                    apiKey = cleanKey,
-                    modelId = "gemini-2.5-pro",
-                    parts = probeParts,
-                    jsonResponse = false,
-                    maxOutputTokens = 2
-                )
-                detectedProTier = true
-                workingModel = allModels.first { it.id == "gemini-2.5-pro" }
-            } catch (_: Exception) {
-                // Pro model returned 429/403 (limit: 0 on Free Tier) -> probe Standard Free Tier models
-                detectedProTier = false
-                val freeCandidates = allModels.filter { !it.isProPlanOnly }
+            if ("gemini-2.5-pro" in serverModelIds) {
+                try {
+                    callGeminiGenerateContent(
+                        apiKey = cleanKey,
+                        modelId = "gemini-2.5-pro",
+                        parts = probeParts,
+                        jsonResponse = false,
+                        maxOutputTokens = 16,
+                        recordQuotaStatus = false
+                    )
+                    detectedProTier = true
+                    workingModel = allModels.first { it.id == "gemini-2.5-pro" }
+                } catch (_: Exception) {
+                    detectedProTier = false
+                }
+            }
+
+            if (!detectedProTier) {
+                // Probe ONLY standard models that actually exist on server; stop at the first working one!
+                val freeCandidates = allModels.filter { !it.isProPlanOnly && it.id in serverModelIds }
+                var lastFree429Msg: String? = null
                 for (candidate in freeCandidates) {
                     try {
                         callGeminiGenerateContent(
@@ -263,34 +324,49 @@ object GeminiAiEngine {
                             modelId = candidate.id,
                             parts = probeParts,
                             jsonResponse = false,
-                            maxOutputTokens = 2
+                            maxOutputTokens = 16,
+                            recordQuotaStatus = true
                         )
                         workingModel = candidate
+                        // Clear any transient notice once a working standard model is confirmed
+                        _tokenUsageState.update { it.copy(lastQuotaErrorDetail = null) }
                         break
-                    } catch (_: QuotaOrTierException) {
-                        // Try next standard model
+                    } catch (e: QuotaOrTierException) {
+                        if (e.httpCode == 429) {
+                            lastFree429Msg = e.message
+                        }
+                    } catch (_: Exception) {
+                        // Try next server-supported standard model
+                    }
+                }
+                if (workingModel == null && lastFree429Msg != null) {
+                    _tokenUsageState.update {
+                        it.copy(lastQuotaErrorDetail = lastFree429Msg)
                     }
                 }
             }
 
             val resolvedActive = workingModel
+                ?: availableModels(detectedProTier).firstOrNull { it.id in serverModelIds }
                 ?: resolveActiveModel(preferredModelId, detectedProTier)
 
             val finalSelected = if (detectedProTier) {
                 resolveActiveModel(preferredModelId, true)
             } else {
-                workingModel ?: resolveActiveModel(preferredModelId, false)
+                workingModel
+                    ?: availableModels(false).firstOrNull { it.id == preferredModelId && it.id in serverModelIds }
+                    ?: availableModels(false).firstOrNull { it.id in serverModelIds }
+                    ?: resolveActiveModel(preferredModelId, false)
             }
 
-            val deltaTokens = (_tokenUsageState.value.sessionTotalTokens - initialTokens).toInt().coerceAtLeast(1)
-            _tokenUsageState.update {
-                it.copy(discoveredServerModels = serverModelIds.size)
-            }
+            val deltaTokens = (_tokenUsageState.value.sessionTotalTokens - initialTokens).toInt().coerceAtLeast(0)
 
             val tierLabel = if (detectedProTier) {
                 "PRO PLAN Detected (Pro + Standard models unlocked)"
+            } else if (workingModel != null) {
+                "STANDARD FREE TIER Verified · Ready: ${workingModel.displayName}"
             } else {
-                "STANDARD FREE TIER Detected (Non-Pro models unlocked)"
+                "Key Verified ✓ · Note: Google API returned 429 quota limit on Free Tier right now"
             }
 
             GeminiKeyVerificationResult(
@@ -299,7 +375,7 @@ object GeminiAiEngine {
                 activeModel = finalSelected,
                 discoveredModelCount = serverModelIds.size,
                 probeTokensUsed = deltaTokens,
-                message = "Verified ✓ · $tierLabel · Active: ${resolvedActive.displayName}"
+                message = "Verified ✓ · $tierLabel"
             )
         }
     }
@@ -446,6 +522,116 @@ object GeminiAiEngine {
             onProgress(1.0f, "Generated ${parsedCues.size} timed captions with ${usedModel.displayName}", usedModel)
             AiCaptionGenerationResult(
                 cues = parsedCues,
+                modelUsed = usedModel,
+                autoSwitchedFrom = switchedFrom,
+                switchReason = switchReason
+            )
+        }
+    }
+
+    /**
+     * AI Timed Caption Translator: translates existing timeline subtitle cues into [targetLanguage]
+     * while strictly preserving every cue's exact [AiTimedCaptionCue.startMs] and [AiTimedCaptionCue.endMs].
+     * Uses verified Gemini API key + automatic model fallback on token exhaustion.
+     */
+    suspend fun translateTimedCaptions(
+        cues: List<AiTimedCaptionCue>,
+        targetLanguage: String,
+        apiKey: String,
+        selectedModelId: String,
+        isProPlan: Boolean,
+        autoSwitchOnQuota: Boolean,
+        onProgress: suspend (progress: Float, stepMessage: String, activeModel: GeminiModelSpec) -> Unit,
+        onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
+    ): Result<AiCaptionGenerationResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) { "Enter your Gemini API Key in Settings first." }
+            require(cues.isNotEmpty()) { "No captions on the timeline to translate." }
+
+            var activeModel = resolveActiveModel(selectedModelId, isProPlan)
+            onProgress(0.18f, "Preparing ${cues.size} caption cues for $targetLanguage translation…", activeModel)
+
+            val inputArray = JSONArray()
+            cues.forEachIndexed { idx, cue ->
+                inputArray.put(
+                    JSONObject()
+                        .put("index", idx)
+                        .put("text", cue.text)
+                )
+            }
+
+            val prompt = buildString {
+                appendLine("You are AURIScut's professional subtitle translator.")
+                appendLine("Translate the following ${cues.size} video caption lines naturally and idiomatically into $targetLanguage.")
+                appendLine("Rules:")
+                appendLine("1. Keep the EXACT same number of items (${cues.size}) in the exact same order (index 0..${cues.lastIndex}).")
+                appendLine("2. Keep each translated caption concise and punchy for mobile video subtitles.")
+                appendLine("3. Return ONLY a valid JSON array of objects: [{\"index\":0,\"text\":\"...\"}, ...]. No markdown fences.")
+                appendLine("Input captions JSON:")
+                appendLine(inputArray.toString())
+            }
+
+            val parts = JSONArray().put(JSONObject().put("text", prompt))
+            onProgress(0.45f, "Translating ${cues.size} cues to $targetLanguage with ${activeModel.displayName}…", activeModel)
+
+            val (rawText, usedModel, switchedFrom, switchReason) = executeWithAutoSwitch(
+                apiKey = cleanKey,
+                initialModelId = activeModel.id,
+                isProPlan = isProPlan,
+                autoSwitchOnQuota = autoSwitchOnQuota,
+                parts = parts,
+                jsonResponse = true,
+                onModelAutoSwitched = { from, to, reason ->
+                    activeModel = to
+                    onModelAutoSwitched(from, to, reason)
+                    onProgress(
+                        0.62f,
+                        "Token limit on ${from.displayName} → Auto-switched to ${to.displayName}…",
+                        to
+                    )
+                }
+            )
+
+            coroutineContext.ensureActive()
+            onProgress(0.86f, "Applying $targetLanguage translations to timeline…", usedModel)
+
+            val cleaned = stripMarkdownCodeFences(rawText)
+            val arrText = when {
+                cleaned.startsWith("[") -> cleaned
+                cleaned.contains("[") && cleaned.contains("]") -> {
+                    cleaned.substring(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1)
+                }
+                else -> cleaned
+            }
+
+            val translatedByIndex = mutableMapOf<Int, String>()
+            runCatching {
+                val arr = JSONArray(arrText)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i)
+                    if (obj != null) {
+                        val idx = obj.optInt("index", i)
+                        val txt = obj.optString("text", "").trim()
+                        if (txt.isNotBlank()) translatedByIndex[idx] = txt
+                    } else {
+                        val txt = arr.optString(i, "").trim()
+                        if (txt.isNotBlank()) translatedByIndex[i] = txt
+                    }
+                }
+            }
+
+            require(translatedByIndex.isNotEmpty()) {
+                "Gemini did not return valid translated captions. Please try again."
+            }
+
+            val translatedCues = cues.mapIndexed { idx, original ->
+                original.copy(text = translatedByIndex[idx]?.takeIf { it.isNotBlank() } ?: original.text)
+            }
+
+            onProgress(1.0f, "Translated ${translatedCues.size} captions to $targetLanguage", usedModel)
+            AiCaptionGenerationResult(
+                cues = translatedCues,
                 modelUsed = usedModel,
                 autoSwitchedFrom = switchedFrom,
                 switchReason = switchReason
@@ -715,7 +901,8 @@ object GeminiAiEngine {
         modelId: String,
         parts: JSONArray,
         jsonResponse: Boolean,
-        maxOutputTokens: Int? = null
+        maxOutputTokens: Int? = null,
+        recordQuotaStatus: Boolean = true
     ): String {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
         val payload = JSONObject().apply {
@@ -733,6 +920,10 @@ object GeminiAiEngine {
                     put("temperature", 0.35)
                     if (maxOutputTokens != null) {
                         put("maxOutputTokens", maxOutputTokens)
+                        // Disable thinking tokens on 2.5 Flash probes so a 16-token probe succeeds cleanly
+                        if (modelId.startsWith("gemini-2.5-flash")) {
+                            put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
+                        }
                     }
                     if (jsonResponse) {
                         put("responseMimeType", "application/json")
@@ -766,23 +957,54 @@ object GeminiAiEngine {
                     JSONObject(body).optJSONObject("error")?.optString("message")
                 }.getOrNull().orEmpty().ifBlank { "HTTP $code" }
 
-                val isQuotaOrModelLimit = code in listOf(429, 403, 404, 503) ||
-                    apiMsg.contains("quota", ignoreCase = true) ||
-                    apiMsg.contains("exhausted", ignoreCase = true) ||
-                    apiMsg.contains("rate", ignoreCase = true) ||
-                    apiMsg.contains("token", ignoreCase = true) ||
-                    apiMsg.contains("limit", ignoreCase = true) ||
-                    apiMsg.contains("billing", ignoreCase = true) ||
-                    apiMsg.contains("overloaded", ignoreCase = true) ||
-                    apiMsg.contains("not found", ignoreCase = true)
+                val isInvalidKey = apiMsg.contains("API_KEY_INVALID", ignoreCase = true) ||
+                    apiMsg.contains("API key not valid", ignoreCase = true)
 
-                if (isQuotaOrModelLimit && !apiMsg.contains("API_KEY_INVALID", ignoreCase = true) && !apiMsg.contains("API key not valid", ignoreCase = true)) {
-                    // Mark this model as out of tokens / quota exhausted in the live token tracker
+                val isNotFound = code == 404 ||
+                    apiMsg.contains("not found", ignoreCase = true) ||
+                    apiMsg.contains("is not supported for generateContent", ignoreCase = true)
+
+                val isTrueQuotaLimit = !isInvalidKey && !isNotFound && (
+                    code == 429 ||
+                        apiMsg.contains("RESOURCE_EXHAUSTED", ignoreCase = true) ||
+                        apiMsg.contains("quota", ignoreCase = true) ||
+                        apiMsg.contains("rate limit", ignoreCase = true) ||
+                        apiMsg.contains("exhausted", ignoreCase = true)
+                    )
+
+                val isTemporaryOrTierFallback = !isInvalidKey && (
+                    isNotFound || code == 503 || code == 403 ||
+                        apiMsg.contains("overloaded", ignoreCase = true) ||
+                        apiMsg.contains("billing", ignoreCase = true)
+                    )
+
+                if (isNotFound) {
+                    // Model is retired/unavailable on this endpoint — NEVER label it "អស់ Token"
                     _tokenUsageState.update { state ->
-                        state.copy(exhaustedModelIds = state.exhaustedModelIds + modelId)
+                        state.copy(unavailableModelIds = state.unavailableModelIds + modelId)
                     }
-                    throw QuotaOrTierException(code, apiMsg.take(120))
+                    throw QuotaOrTierException(code, "Model unavailable ($modelId)")
                 }
+
+                if (isTrueQuotaLimit) {
+                    if (recordQuotaStatus) {
+                        // Mark quota cooldown for 60 seconds (RPM limits reset every minute; daily limits re-trigger on next call)
+                        val cooldownUntil = System.currentTimeMillis() + 60_000L
+                        _tokenUsageState.update { state ->
+                            state.copy(
+                                exhaustedUntilMs = state.exhaustedUntilMs + (modelId to cooldownUntil),
+                                lastQuotaErrorDetail = apiMsg.take(160)
+                            )
+                        }
+                    }
+                    throw QuotaOrTierException(429, apiMsg.take(140))
+                }
+
+                if (isTemporaryOrTierFallback) {
+                    // Do NOT mark as "អស់ Token" for 403/503 — still allow auto-switch to try next model
+                    throw QuotaOrTierException(code, apiMsg.take(140))
+                }
+
                 throw IllegalStateException("Gemini API ($modelId): $apiMsg")
             }
 
@@ -802,7 +1024,8 @@ object GeminiAiEngine {
                     sessionTotalTokens = state.sessionTotalTokens + totalTokens.coerceAtLeast(1),
                     totalRequests = state.totalRequests + 1,
                     lastUsedModelId = modelId,
-                    exhaustedModelIds = state.exhaustedModelIds - modelId
+                    exhaustedUntilMs = state.exhaustedUntilMs - modelId,
+                    unavailableModelIds = state.unavailableModelIds - modelId
                 )
             }
 

@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -43,6 +45,7 @@ import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.CustomFontRepository
 import com.auriscut.app.data.repository.ImportedFont
 import com.auriscut.app.engine.GeminiAiEngine
+import com.auriscut.app.engine.SpeedCurveEngine
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.screens.editor.EditorSheet
 import com.auriscut.app.ui.screens.editor.EditorViewModel
@@ -77,6 +80,7 @@ fun toolPanelTitle(panel: ToolPanel): String = when (panel) {
     ToolPanel.STICKERS    -> "Stickers"
     ToolPanel.AI_STUDIO   -> "AI Studio"
     ToolPanel.MOTION_BLUR -> "Motion Blur"
+    ToolPanel.CHROMA_KEY  -> "Chroma Key"
     ToolPanel.NONE        -> ""
 }
 
@@ -123,6 +127,7 @@ fun ToolPanelBody(
         ToolPanel.KEYFRAMES   -> KeyframesPanel(selectedClip, playheadMs, hasCopiedKeyframes, onPeekChange, viewModel, colors, typography)
         ToolPanel.STICKERS    -> StickersPanel(viewModel, colors, typography)
         ToolPanel.AI_STUDIO   -> AIStudioPanel(viewModel, colors, typography)
+        ToolPanel.CHROMA_KEY  -> ChromaKeyPanel(selectedClip, onPeekChange, viewModel, colors, typography)
         ToolPanel.CAPTIONS,
         ToolPanel.MOTION_BLUR,
         ToolPanel.NONE        -> Unit
@@ -223,18 +228,33 @@ private fun TrimPanel(
                     modifier = Modifier.weight(1f)
                 )
             }
-            StudioActionButton(
-                text = "Remove clip",
-                icon = Icons.Outlined.DeleteOutline,
-                variant = StudioButtonVariant.DANGER,
-                onClick = { viewModel.deleteSelectedClip(ripple = false) },
-                modifier = Modifier.weight(1f).testTag("trim_remove_clip_button")
-            )
+            if (selectedClip.type == ClipType.VIDEO || selectedClip.type == ClipType.AUDIO) {
+                StudioActionButton(
+                    text = "Auto-cut silences",
+                    icon = Icons.Outlined.GraphicEq,
+                    variant = StudioButtonVariant.SECONDARY,
+                    onClick = { viewModel.autoCutSilencesForSelectedClip() },
+                    modifier = Modifier.weight(1f).testTag("trim_autocut_silences_button")
+                )
+            }
         }
+
+        StudioActionButton(
+            text = "Remove clip",
+            icon = Icons.Outlined.DeleteOutline,
+            variant = StudioButtonVariant.DANGER,
+            onClick = { viewModel.deleteSelectedClip(ripple = false) },
+            modifier = Modifier.fillMaxWidth().testTag("trim_remove_clip_button")
+        )
     }
 }
 
-// ── 2. Speed Panel ─────────────────────────────────────────────────────────────
+// ── 2. Speed Panel (Standard + Interactive Velocity Speed Curve Editor) ───────
+private enum class SpeedEditorMode(val label: String) {
+    STANDARD("Standard"),
+    CURVE("Velocity Curve")
+}
+
 @Composable
 private fun SpeedPanel(
     selectedClip: Clip?,
@@ -247,52 +267,353 @@ private fun SpeedPanel(
         return
     }
 
+    val haptic = rememberAurisHaptics()
+    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
+    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
+    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
+    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+
+    var mode by remember(selectedClip.id) {
+        mutableStateOf(if (selectedClip.hasSpeedCurve) SpeedEditorMode.CURVE else SpeedEditorMode.STANDARD)
+    }
+
     val presets = listOf(0.25f, 0.5f, 1.0f, 1.5f, 2.0f, 4.0f)
     var speedVal by remember(selectedClip.id, selectedClip.speed) {
         mutableStateOf(selectedClip.speed.coerceIn(0.25f, 4.0f))
     }
     val nearestPreset = presets.minByOrNull { abs(it - speedVal) } ?: 1.0f
 
+    var curvePoints by remember(selectedClip.id, selectedClip.speedCurve) {
+        mutableStateOf(
+            if (selectedClip.speedCurve.size >= 2) {
+                SpeedCurveEngine.normalizedPoints(selectedClip.speedCurve)
+            } else {
+                SpeedCurveEngine.presets.first().points
+            }
+        )
+    }
+    var activePresetName by remember(selectedClip.id, selectedClip.speedCurvePreset) {
+        mutableStateOf(selectedClip.speedCurvePreset)
+    }
+    var selectedPointIdx by remember(selectedClip.id) { mutableStateOf(1) }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        StudioChipGroup(
-            items = presets,
-            selectedItem = nearestPreset,
-            labelOf = { spd ->
-                when (spd) {
-                    1.0f -> "1x"
-                    2.0f -> "2x"
-                    4.0f -> "4x"
-                    else -> "${spd}x"
-                }
-            },
-            onSelect = { spd ->
-                speedVal = spd
-                viewModel.updateClipSpeed(selectedClip.id, spd)
-            }
+        SlidingSegmentedControl(
+            items = SpeedEditorMode.entries,
+            selectedItem = mode,
+            labelOf = { it.label },
+            onSelect = { mode = it },
+            modifier = Modifier.fillMaxWidth().testTag("speed_mode_switcher")
         )
 
-        CompactSlider(
-            label = "Fine speed",
-            value = speedVal,
-            range = 0.25f..4.0f,
-            valueText = String.format("%.2fx", speedVal)
-        ) { newSpd ->
-            speedVal = newSpd
-            viewModel.updateClipSpeed(selectedClip.id, newSpd)
-        }
-
-        if (selectedClip.type == ClipType.VIDEO) {
-            StudioSwitchRow(
-                title = "Reverse playback",
-                subtitle = "Plays clip backwards on export",
-                checked = selectedClip.isReversed,
-                onCheckedChange = { viewModel.toggleClipReverse(selectedClip.id) }
+        if (mode == SpeedEditorMode.STANDARD) {
+            StudioChipGroup(
+                items = presets,
+                selectedItem = nearestPreset,
+                labelOf = { spd ->
+                    when (spd) {
+                        1.0f -> "1x"
+                        2.0f -> "2x"
+                        4.0f -> "4x"
+                        else -> "${spd}x"
+                    }
+                },
+                onSelect = { spd ->
+                    speedVal = spd
+                    viewModel.updateClipSpeed(selectedClip.id, spd)
+                }
             )
+
+            CompactSlider(
+                label = "Fine speed",
+                value = speedVal,
+                range = 0.25f..4.0f,
+                valueText = String.format("%.2fx", speedVal)
+            ) { newSpd ->
+                speedVal = newSpd
+                viewModel.updateClipSpeed(selectedClip.id, newSpd)
+            }
+
+            if (selectedClip.type == ClipType.VIDEO) {
+                StudioSwitchRow(
+                    title = "Reverse playback",
+                    subtitle = "Plays clip backwards on export",
+                    checked = selectedClip.isReversed,
+                    onCheckedChange = { viewModel.toggleClipReverse(selectedClip.id) }
+                )
+            }
+        } else {
+            val avgSpeed = remember(curvePoints) { SpeedCurveEngine.computeAverageSpeed(curvePoints) }
+            val safeSelIdx = selectedPointIdx.coerceIn(0, curvePoints.lastIndex.coerceAtLeast(0))
+            val selPt = curvePoints.getOrNull(safeSelIdx)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Velocity Graph ($activePresetName)",
+                        style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    Text(
+                        text = if (selPt != null) {
+                            String.format("Point #%d: %.0f%% · %.2fx  |  Avg: %.2fx", safeSelIdx + 1, selPt.position * 100f, selPt.speed, avgSpeed)
+                        } else {
+                            String.format("Avg speed: %.2fx", avgSpeed)
+                        },
+                        style = typography.mono.copy(fontSize = 10.sp),
+                        color = accent
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallActionPill("+ Point", Icons.Outlined.Add, colors, typography) {
+                        haptic(AurisHaptics.TICK)
+                        if (curvePoints.size < 8) {
+                            val idxA = safeSelIdx.coerceIn(0, (curvePoints.lastIndex - 1).coerceAtLeast(0))
+                            val a = curvePoints[idxA]
+                            val b = curvePoints[(idxA + 1).coerceAtMost(curvePoints.lastIndex)]
+                            val midPos = ((a.position + b.position) * 0.5f).coerceIn(0.05f, 0.95f)
+                            val midSpd = SpeedCurveEngine.evaluateSpeedAt(midPos, curvePoints)
+                            val updated = SpeedCurveEngine.normalizedPoints(curvePoints + SpeedCurvePoint(midPos, midSpd))
+                            curvePoints = updated
+                            activePresetName = "Custom"
+                            selectedPointIdx = updated.indexOfFirst { abs(it.position - midPos) < 0.01f }.coerceAtLeast(0)
+                            viewModel.updateClipSpeedCurve(selectedClip.id, updated, "Custom")
+                        }
+                    }
+                    if (curvePoints.size > 2 && safeSelIdx in 1 until curvePoints.lastIndex) {
+                        SmallActionPill("Del", Icons.Outlined.DeleteOutline, colors, typography) {
+                            haptic(AurisHaptics.TICK)
+                            val updated = curvePoints.toMutableList().apply { removeAt(safeSelIdx) }
+                            curvePoints = SpeedCurveEngine.normalizedPoints(updated)
+                            selectedPointIdx = (safeSelIdx - 1).coerceAtLeast(0)
+                            activePresetName = "Custom"
+                            viewModel.updateClipSpeedCurve(selectedClip.id, curvePoints, "Custom")
+                        }
+                    }
+                    SmallActionPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
+                        haptic(AurisHaptics.TICK)
+                        curvePoints = SpeedCurveEngine.presets.first().points
+                        activePresetName = "Normal"
+                        viewModel.clearClipSpeedCurve(selectedClip.id)
+                    }
+                }
+            }
+
+            // Interactive Velocity Curve Canvas (Drag points up/down for 0.2x..4.0x, left/right for timing)
+            val latestPoints by rememberUpdatedState(curvePoints)
+            var draggingIdx by remember { mutableStateOf(-1) }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(148.dp)
+                    .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                    .background(raised)
+                    .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                    .testTag("velocity_curve_canvas")
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .pointerInput(selectedClip.id) {
+                            detectDragGestures(
+                                onDragStart = { start ->
+                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                    val pts = latestPoints
+                                    var closest = -1
+                                    var bestDist = Float.MAX_VALUE
+                                    pts.forEachIndexed { idx, pt ->
+                                        val px = pt.position * w
+                                        val py = speedToCanvasY(pt.speed, h)
+                                        val d = kotlin.math.hypot(start.x - px, start.y - py)
+                                        if (d < bestDist && d < 64f) {
+                                            bestDist = d
+                                            closest = idx
+                                        }
+                                    }
+                                    draggingIdx = closest
+                                    if (closest >= 0) selectedPointIdx = closest
+                                },
+                                onDragEnd = { draggingIdx = -1 },
+                                onDragCancel = { draggingIdx = -1 },
+                                onDrag = { change, _ ->
+                                    val idx = draggingIdx
+                                    if (idx < 0) return@detectDragGestures
+                                    change.consume()
+                                    val w = size.width.coerceAtLeast(1).toFloat()
+                                    val h = size.height.coerceAtLeast(1).toFloat()
+                                    val pts = latestPoints.toMutableList()
+                                    if (idx !in pts.indices) return@detectDragGestures
+
+                                    val newSpeed = canvasYToSpeed(change.position.y, h)
+                                    val newPos = when (idx) {
+                                        0 -> 0f
+                                        pts.lastIndex -> 1f
+                                        else -> {
+                                            val minX = pts[idx - 1].position + 0.05f
+                                            val maxX = pts[idx + 1].position - 0.05f
+                                            (change.position.x / w).coerceIn(minX, maxX)
+                                        }
+                                    }
+                                    pts[idx] = SpeedCurvePoint(newPos, newSpeed)
+                                    val norm = SpeedCurveEngine.normalizedPoints(pts)
+                                    curvePoints = norm
+                                    activePresetName = "Custom"
+                                    viewModel.updateClipSpeedCurve(selectedClip.id, norm, "Custom")
+                                }
+                            )
+                        }
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+
+                    // Horizontal speed guide lines (4x, 2x, 1x, 0.5x)
+                    listOf(4.0f, 2.0f, 1.0f, 0.5f).forEach { spd ->
+                        val y = speedToCanvasY(spd, h)
+                        val isBase = abs(spd - 1.0f) < 0.01f
+                        drawLine(
+                            color = if (isBase) accent.copy(alpha = 0.45f) else line.copy(alpha = 0.6f),
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = if (isBase) 1.5.dp.toPx() else 1.dp.toPx(),
+                            pathEffect = if (isBase) dash else null
+                        )
+                    }
+
+                    // Sample smooth velocity curve path
+                    val samples = 60
+                    val strokePath = Path()
+                    val fillPath = Path()
+                    for (i in 0..samples) {
+                        val t = i.toFloat() / samples.toFloat()
+                        val spd = SpeedCurveEngine.evaluateSpeedAt(t, curvePoints)
+                        val x = t * w
+                        val y = speedToCanvasY(spd, h)
+                        if (i == 0) {
+                            strokePath.moveTo(x, y)
+                            fillPath.moveTo(x, h)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            strokePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(w, h)
+                    fillPath.close()
+
+                    drawPath(
+                        path = fillPath,
+                        brush = Brush.verticalGradient(
+                            colors = listOf(accent.copy(alpha = 0.28f), accent.copy(alpha = 0.02f))
+                        )
+                    )
+                    drawPath(
+                        path = strokePath,
+                        color = accent,
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
+
+                    // Control points
+                    curvePoints.forEachIndexed { idx, pt ->
+                        val cx = pt.position * w
+                        val cy = speedToCanvasY(pt.speed, h)
+                        val isSel = idx == safeSelIdx
+                        if (isSel) {
+                            drawCircle(
+                                color = accent.copy(alpha = 0.28f),
+                                radius = 12.dp.toPx(),
+                                center = Offset(cx, cy)
+                            )
+                        }
+                        drawCircle(
+                            color = if (isSel) Color.White else accent,
+                            radius = if (isSel) 6.5.dp.toPx() else 5.dp.toPx(),
+                            center = Offset(cx, cy)
+                        )
+                        drawCircle(
+                            color = accent,
+                            radius = if (isSel) 6.5.dp.toPx() else 5.dp.toPx(),
+                            center = Offset(cx, cy),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
+
+                // Speed scale labels on left edge
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight()
+                        .padding(start = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("4.0x", style = typography.mono.copy(fontSize = 8.sp), color = muted)
+                    Text("1.0x", style = typography.mono.copy(fontSize = 8.sp), color = accent)
+                    Text("0.2x", style = typography.mono.copy(fontSize = 8.sp), color = muted)
+                }
+            }
+
+            // Velocity Presets
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth().testTag("velocity_presets_row")
+            ) {
+                items(SpeedCurveEngine.presets, key = { it.name }) { preset ->
+                    val isSelected = activePresetName.equals(preset.name, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
+                            .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                            .background(if (isSelected) accentSoft else raised)
+                            .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(StudioTokens.ChipRadius))
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                activePresetName = preset.name
+                                curvePoints = preset.points
+                                selectedPointIdx = (preset.points.size / 2).coerceIn(0, preset.points.lastIndex)
+                                if (preset.name == "Normal") {
+                                    viewModel.clearClipSpeedCurve(selectedClip.id)
+                                } else {
+                                    viewModel.updateClipSpeedCurve(selectedClip.id, preset.points, preset.name)
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = preset.name,
+                            style = typography.labelMedium.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
+                            color = if (isSelected) accent else textCol
+                        )
+                    }
+                }
+            }
         }
     }
+}
+
+private fun speedToCanvasY(speed: Float, height: Float): Float {
+    val norm = ((speed - SpeedCurveEngine.MIN_SPEED) / (SpeedCurveEngine.MAX_SPEED - SpeedCurveEngine.MIN_SPEED))
+        .coerceIn(0f, 1f)
+    return height * (1f - norm)
+}
+
+private fun canvasYToSpeed(y: Float, height: Float): Float {
+    val norm = (1f - (y / height.coerceAtLeast(1f))).coerceIn(0f, 1f)
+    return (SpeedCurveEngine.MIN_SPEED + norm * (SpeedCurveEngine.MAX_SPEED - SpeedCurveEngine.MIN_SPEED))
+        .coerceIn(SpeedCurveEngine.MIN_SPEED, SpeedCurveEngine.MAX_SPEED)
 }
 
 // ── 3. Filters Panel (Peek Mode enabled) ──────────────────────────────────────
@@ -1056,6 +1377,12 @@ private fun AudioPanel(
                 SmallActionPill("Extract audio", Icons.Outlined.AudioFile, colors, typography) {
                     haptic(AurisHaptics.CLICK)
                     viewModel.extractAudioFromSelectedClip()
+                }
+            }
+            if (targetClip != null && (targetClip.type == ClipType.VIDEO || targetClip.type == ClipType.AUDIO)) {
+                SmallActionPill("Auto-cut silences", Icons.Outlined.ContentCut, colors, typography) {
+                    haptic(AurisHaptics.CLICK)
+                    viewModel.autoCutSilencesForSelectedClip()
                 }
             }
             SmallActionPill(
@@ -2715,8 +3042,12 @@ private fun AIStudioPanel(
                 selectedItem = activeModel,
                 labelOf = { m ->
                     val proTag = if (m.isProPlanOnly) " [PRO]" else ""
-                    val quotaTag = if (m.id in tokenState.exhaustedModelIds) " (អស់)" else ""
-                    "${m.displayName}$proTag$quotaTag"
+                    val statusTag = when {
+                        m.id in tokenState.unavailableModelIds -> " (N/A)"
+                        m.id in tokenState.exhaustedModelIds -> " (429)"
+                        else -> ""
+                    }
+                    "${m.displayName}$proTag$statusTag"
                 },
                 onSelect = { viewModel.setSelectedGeminiModelId(it.id) },
                 modifier = Modifier.testTag("ai_studio_model_chips")
@@ -2773,6 +3104,63 @@ private fun AIStudioPanel(
                     variant = StudioButtonVariant.SECONDARY,
                     onClick = { viewModel.openSheet(EditorSheet.Captions) }
                 )
+            }
+        }
+
+        // ── AI Timed Caption Translator (Verified Key-Gated) ──
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(raised)
+                .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.Translate, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Translate Captions (បកប្រែអក្សររត់)",
+                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    Text(
+                        text = "Translates existing timeline subtitles while keeping exact timestamps.",
+                        style = typography.caption,
+                        color = muted
+                    )
+                }
+            }
+            val translateLangs = remember {
+                listOf("Khmer", "English", "Thai", "Vietnamese", "Japanese", "Korean", "Spanish", "French")
+            }
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth().testTag("ai_translate_language_chips")
+            ) {
+                items(translateLangs) { lang ->
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
+                            .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                            .background(accentSoft)
+                            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(StudioTokens.ChipRadius))
+                            .clickable { viewModel.translateExistingCaptionsWithAi(lang) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .testTag("ai_translate_${lang.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "→ $lang",
+                            style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent
+                        )
+                    }
+                }
             }
         }
 
