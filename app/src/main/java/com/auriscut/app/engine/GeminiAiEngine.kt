@@ -18,6 +18,10 @@ import com.auriscut.app.data.model.KeyframeProperty
 import com.auriscut.app.data.model.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,6 +40,26 @@ data class GeminiModelSpec(
     val badge: String,
     val subtitle: String,
     val isProPlanOnly: Boolean
+)
+
+data class GeminiTokenUsageState(
+    val lastPromptTokens: Int = 0,
+    val lastOutputTokens: Int = 0,
+    val lastTotalTokens: Int = 0,
+    val sessionTotalTokens: Long = 0L,
+    val totalRequests: Int = 0,
+    val lastUsedModelId: String = "",
+    val exhaustedModelIds: Set<String> = emptySet(),
+    val discoveredServerModels: Int = 0
+)
+
+data class GeminiKeyVerificationResult(
+    val isVerified: Boolean,
+    val isProTier: Boolean,
+    val activeModel: GeminiModelSpec,
+    val discoveredModelCount: Int,
+    val probeTokensUsed: Int,
+    val message: String
 )
 
 data class AiTimedCaptionCue(
@@ -59,6 +83,13 @@ data class AiEnhancementResult(
 )
 
 object GeminiAiEngine {
+
+    private val _tokenUsageState = MutableStateFlow(GeminiTokenUsageState())
+    val tokenUsageState: StateFlow<GeminiTokenUsageState> = _tokenUsageState.asStateFlow()
+
+    fun resetTokenTracker() {
+        _tokenUsageState.value = GeminiTokenUsageState()
+    }
 
     val allModels: List<GeminiModelSpec> = listOf(
         GeminiModelSpec(
@@ -136,7 +167,16 @@ object GeminiAiEngine {
     ): GeminiModelSpec? {
         val allowed = availableModels(isProPlan)
         if (allowed.size <= 1) return null
+        val exhausted = _tokenUsageState.value.exhaustedModelIds
         val currentIdx = allowed.indexOfFirst { it.id == currentModelId }.coerceAtLeast(0)
+        // First pass: prefer models not marked as quota-exhausted (អស់ token)
+        for (offset in 1 until allowed.size) {
+            val candidate = allowed[(currentIdx + offset) % allowed.size]
+            if (candidate.id !in attemptedIds && candidate.id !in exhausted) {
+                return candidate
+            }
+        }
+        // Second pass: any unattempted model in the allowed tier
         for (offset in 1 until allowed.size) {
             val candidate = allowed[(currentIdx + offset) % allowed.size]
             if (candidate.id !in attemptedIds) {
@@ -147,7 +187,125 @@ object GeminiAiEngine {
     }
 
     /**
-     * Verifies a user-supplied Gemini API key and returns the responding model name.
+     * Two-stage live verification & automatic Pro vs. Standard tier detection:
+     * 1. Queries `GET /v1beta/models?key=...` (0 tokens) to verify the API key is authentic and inspect accessible models.
+     * 2. Sends a 1-token minimal probe to `gemini-2.5-pro` to check if the account has paid/Pro tier execution quota,
+     *    falling back to `gemini-2.5-flash` / `gemini-2.0-flash` to confirm Standard Free Tier execution.
+     * Users cannot manually fake Pro Plan — the tier is strictly determined by the API response.
+     */
+    suspend fun verifyAndDetectTier(
+        apiKey: String,
+        preferredModelId: String = DEFAULT_MODEL_ID
+    ): Result<GeminiKeyVerificationResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.length >= 20 && !cleanKey.contains(" ")) {
+                "Invalid API key format. Paste a valid Google Gemini API Key (starts with AIza…)."
+            }
+
+            // Stage 1: Verify key authenticity via GET /v1beta/models (0 token cost)
+            val listUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey"
+            val listConn = (URL(listUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+            }
+            val serverModelIds = mutableSetOf<String>()
+            try {
+                val code = listConn.responseCode
+                val body = (if (code in 200..299) listConn.inputStream else listConn.errorStream)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+                if (code !in 200..299) {
+                    val apiErr = runCatching {
+                        JSONObject(body).optJSONObject("error")?.optString("message")
+                    }.getOrNull().orEmpty().ifBlank { "HTTP $code" }
+                    throw IllegalArgumentException("Invalid Gemini API Key: $apiErr")
+                }
+                val modelsArr = JSONObject(body).optJSONArray("models") ?: JSONArray()
+                for (i in 0 until modelsArr.length()) {
+                    val name = modelsArr.optJSONObject(i)?.optString("name").orEmpty()
+                        .removePrefix("models/")
+                    if (name.isNotBlank()) serverModelIds.add(name)
+                }
+                if (serverModelIds.isEmpty()) {
+                    throw IllegalArgumentException("API Key returned no accessible Gemini models.")
+                }
+            } finally {
+                listConn.disconnect()
+            }
+
+            // Stage 2: Minimal 1-token probe on gemini-2.5-pro to auto-detect whether Pro Plan quota is active
+            val probeParts = JSONArray().put(JSONObject().put("text", "OK"))
+            var detectedProTier = false
+            var workingModel: GeminiModelSpec? = null
+            val initialTokens = _tokenUsageState.value.sessionTotalTokens
+
+            try {
+                callGeminiGenerateContent(
+                    apiKey = cleanKey,
+                    modelId = "gemini-2.5-pro",
+                    parts = probeParts,
+                    jsonResponse = false,
+                    maxOutputTokens = 2
+                )
+                detectedProTier = true
+                workingModel = allModels.first { it.id == "gemini-2.5-pro" }
+            } catch (_: Exception) {
+                // Pro model returned 429/403 (limit: 0 on Free Tier) -> probe Standard Free Tier models
+                detectedProTier = false
+                val freeCandidates = allModels.filter { !it.isProPlanOnly }
+                for (candidate in freeCandidates) {
+                    try {
+                        callGeminiGenerateContent(
+                            apiKey = cleanKey,
+                            modelId = candidate.id,
+                            parts = probeParts,
+                            jsonResponse = false,
+                            maxOutputTokens = 2
+                        )
+                        workingModel = candidate
+                        break
+                    } catch (_: QuotaOrTierException) {
+                        // Try next standard model
+                    }
+                }
+            }
+
+            val resolvedActive = workingModel
+                ?: resolveActiveModel(preferredModelId, detectedProTier)
+
+            val finalSelected = if (detectedProTier) {
+                resolveActiveModel(preferredModelId, true)
+            } else {
+                workingModel ?: resolveActiveModel(preferredModelId, false)
+            }
+
+            val deltaTokens = (_tokenUsageState.value.sessionTotalTokens - initialTokens).toInt().coerceAtLeast(1)
+            _tokenUsageState.update {
+                it.copy(discoveredServerModels = serverModelIds.size)
+            }
+
+            val tierLabel = if (detectedProTier) {
+                "PRO PLAN Detected (Pro + Standard models unlocked)"
+            } else {
+                "STANDARD FREE TIER Detected (Non-Pro models unlocked)"
+            }
+
+            GeminiKeyVerificationResult(
+                isVerified = true,
+                isProTier = detectedProTier,
+                activeModel = finalSelected,
+                discoveredModelCount = serverModelIds.size,
+                probeTokensUsed = deltaTokens,
+                message = "Verified ✓ · $tierLabel · Active: ${resolvedActive.displayName}"
+            )
+        }
+    }
+
+    /**
+     * Backwards-compatible wrapper that verifies the API key and auto-detects the tier.
      */
     suspend fun verifyApiKey(
         apiKey: String,
@@ -155,30 +313,7 @@ object GeminiAiEngine {
         isProPlan: Boolean,
         autoSwitchOnQuota: Boolean,
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit = { _, _, _ -> }
-    ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanKey = apiKey.trim()
-            require(cleanKey.length >= 16) { "Please enter a valid Gemini API key." }
-
-            val parts = JSONArray().apply {
-                put(JSONObject().put("text", "Reply with the single word READY."))
-            }
-            val (_, usedModel, switchedFrom) = executeWithAutoSwitch(
-                apiKey = cleanKey,
-                initialModelId = selectedModelId,
-                isProPlan = isProPlan,
-                autoSwitchOnQuota = autoSwitchOnQuota,
-                parts = parts,
-                jsonResponse = false,
-                onModelAutoSwitched = onModelAutoSwitched
-            )
-            if (switchedFrom != null) {
-                "Verified · Auto-switched from ${switchedFrom.displayName} to ${usedModel.displayName}"
-            } else {
-                "Verified with ${usedModel.displayName}"
-            }
-        }
-    }
+    ): Result<String> = verifyAndDetectTier(apiKey, selectedModelId).map { it.message }
 
     /**
      * Generates timed running video captions (អក្សររត់តាមវីដេអូ) from the active project's video/audio clips
@@ -579,7 +714,8 @@ object GeminiAiEngine {
         apiKey: String,
         modelId: String,
         parts: JSONArray,
-        jsonResponse: Boolean
+        jsonResponse: Boolean,
+        maxOutputTokens: Int? = null
     ): String {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
         val payload = JSONObject().apply {
@@ -595,6 +731,9 @@ object GeminiAiEngine {
                 "generationConfig",
                 JSONObject().apply {
                     put("temperature", 0.35)
+                    if (maxOutputTokens != null) {
+                        put("maxOutputTokens", maxOutputTokens)
+                    }
                     if (jsonResponse) {
                         put("responseMimeType", "application/json")
                     }
@@ -638,21 +777,44 @@ object GeminiAiEngine {
                     apiMsg.contains("not found", ignoreCase = true)
 
                 if (isQuotaOrModelLimit && !apiMsg.contains("API_KEY_INVALID", ignoreCase = true) && !apiMsg.contains("API key not valid", ignoreCase = true)) {
+                    // Mark this model as out of tokens / quota exhausted in the live token tracker
+                    _tokenUsageState.update { state ->
+                        state.copy(exhaustedModelIds = state.exhaustedModelIds + modelId)
+                    }
                     throw QuotaOrTierException(code, apiMsg.take(120))
                 }
                 throw IllegalStateException("Gemini API ($modelId): $apiMsg")
             }
 
             val root = JSONObject(body)
+            // Parse live usageMetadata token counts returned by Google Gemini API
+            val usageObj = root.optJSONObject("usageMetadata")
+            val promptTokens = usageObj?.optInt("promptTokenCount", 0) ?: 0
+            val candidateTokens = usageObj?.optInt("candidatesTokenCount", 0) ?: 0
+            val totalTokens = usageObj?.optInt("totalTokenCount", promptTokens + candidateTokens)
+                ?: (promptTokens + candidateTokens)
+
+            _tokenUsageState.update { state ->
+                state.copy(
+                    lastPromptTokens = promptTokens,
+                    lastOutputTokens = candidateTokens,
+                    lastTotalTokens = totalTokens,
+                    sessionTotalTokens = state.sessionTotalTokens + totalTokens.coerceAtLeast(1),
+                    totalRequests = state.totalRequests + 1,
+                    lastUsedModelId = modelId,
+                    exhaustedModelIds = state.exhaustedModelIds - modelId
+                )
+            }
+
             val candidates = root.optJSONArray("candidates")
             val firstCandidate = candidates?.optJSONObject(0)
             val content = firstCandidate?.optJSONObject("content")
             val respParts = content?.optJSONArray("parts")
             val text = respParts?.optJSONObject(0)?.optString("text").orEmpty().trim()
-            if (text.isBlank()) {
+            if (text.isBlank() && maxOutputTokens == null) {
                 throw IllegalStateException("Gemini ($modelId) returned an empty response.")
             }
-            return text
+            return text.ifBlank { "OK" }
         } finally {
             conn.disconnect()
         }

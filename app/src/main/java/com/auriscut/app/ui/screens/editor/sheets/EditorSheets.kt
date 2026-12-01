@@ -648,14 +648,14 @@ fun ProjectSettingsSheetBody(
                 modifier = Modifier.weight(1f)
             )
             StudioActionButton(
-                text = "Save Key",
-                icon = Icons.Outlined.Check,
+                text = if (uiState.isVerifyingGeminiKey) "Verifying…" else "Verify & Unlock",
+                icon = Icons.Outlined.VerifiedUser,
                 variant = StudioButtonVariant.PRIMARY,
-                enabled = keyDraft.trim().isNotBlank(),
+                enabled = keyDraft.trim().isNotBlank() && !uiState.isVerifyingGeminiKey,
                 onClick = { viewModel.setGeminiApiKey(keyDraft.trim()) },
-                modifier = Modifier.weight(1f).testTag("project_settings_save_gemini_key")
+                modifier = Modifier.weight(1.2f).testTag("project_settings_save_gemini_key")
             )
-            if (uiState.hasGeminiApiKey) {
+            if (uiState.geminiApiKey.isNotEmpty() || keyDraft.isNotEmpty()) {
                 StudioActionButton(
                     text = "Clear",
                     icon = Icons.Outlined.DeleteOutline,
@@ -668,34 +668,77 @@ fun ProjectSettingsSheetBody(
             }
         }
 
-        // ── STRICT KEY-GATE: Show Pro Plan, Auto-Switch (អស់ token), and Model Selector ONLY when key is active ──
+        if (!uiState.geminiVerifyMessage.isNullOrBlank()) {
+            Text(
+                text = uiState.geminiVerifyMessage,
+                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                color = if (uiState.hasGeminiApiKey) colors.success else accent
+            )
+        }
+
+        // ── STRICT VERIFIED KEY-GATE: Show Auto-Detected Tier, Token Tracker, Auto-Switch (អស់ token), and Models ONLY when token is VERIFIED true ──
         if (uiState.hasGeminiApiKey) {
-            HorizontalDivider(color = line)
-            StudioSwitchRow(
-                title = "Gemini Pro Plan Account",
-                subtitle = if (uiState.geminiProPlanEnabled) "Showing Pro + Standard models" else "Free tier: showing non-Pro models only",
-                checked = uiState.geminiProPlanEnabled,
-                onCheckedChange = { viewModel.setGeminiProPlanEnabled(it) }
-            )
-            StudioSwitchRow(
-                title = "Auto-Switch Model (អស់ Token)",
-                subtitle = "Automatically switch to next AI model on quota limit",
-                checked = uiState.autoSwitchGeminiModel,
-                onCheckedChange = { viewModel.setAutoSwitchGeminiModel(it) }
-            )
+            val tokenState by GeminiAiEngine.tokenUsageState.collectAsState()
             val availableModels = remember(uiState.geminiProPlanEnabled) {
                 GeminiAiEngine.availableModels(uiState.geminiProPlanEnabled)
             }
             val activeModel = remember(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled) {
                 GeminiAiEngine.resolveActiveModel(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled)
             }
+            val exhaustedCount = availableModels.count { it.id in tokenState.exhaustedModelIds }
+
+            HorizontalDivider(color = line)
+
+            // Read-Only Auto-Detected Tier & Live API Token Tracker (No manual Pro Plan switch)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surface)
+                    .border(1.dp, line, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (uiState.geminiProPlanEnabled) "Pro Plan (Auto-Detected)" else "Free Tier (Auto-Detected)",
+                        style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    Text(
+                        text = "Tokens used: ${tokenState.sessionTotalTokens} · Last: ${tokenState.lastPromptTokens} in / ${tokenState.lastOutputTokens} out",
+                        style = typography.caption,
+                        color = muted
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (exhaustedCount > 0) colors.warning.copy(alpha = 0.16f) else colors.success.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (exhaustedCount > 0) "$exhaustedCount អស់ Token" else "Tokens Ready",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (exhaustedCount > 0) colors.warning else colors.success
+                    )
+                }
+            }
+
+            StudioSwitchRow(
+                title = "Auto-Switch Model (អស់ Token)",
+                subtitle = "Automatically switch to next ready AI model on quota limit",
+                checked = uiState.autoSwitchGeminiModel,
+                onCheckedChange = { viewModel.setAutoSwitchGeminiModel(it) }
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "AI Model (${availableModels.size} available)",
+                    text = "Verified Models (${availableModels.size})",
                     style = typography.labelMedium,
                     color = muted
                 )
@@ -709,7 +752,11 @@ fun ProjectSettingsSheetBody(
             StudioChipGroup(
                 items = availableModels,
                 selectedItem = activeModel,
-                labelOf = { m -> if (m.isProPlanOnly) "${m.displayName} [PRO]" else m.displayName },
+                labelOf = { m ->
+                    val proSuffix = if (m.isProPlanOnly) " [PRO]" else ""
+                    val quotaSuffix = if (m.id in tokenState.exhaustedModelIds) " (អស់)" else ""
+                    "${m.displayName}$proSuffix$quotaSuffix"
+                },
                 onSelect = { viewModel.setSelectedGeminiModelId(it.id) }
             )
         }

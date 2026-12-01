@@ -128,36 +128,19 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { repo.setReducedMotion(enabled) }
 
     fun saveGeminiApiKey(rawKey: String) {
-        viewModelScope.launch {
-            val clean = rawKey.trim()
-            repo.setGeminiApiKey(clean)
-            _geminiVerifyStatus.value = if (clean.isNotEmpty()) {
-                "AI Feature Key saved · AI Captions & Studio tools unlocked"
-            } else {
-                "AI Feature Key removed · AI tools hidden"
-            }
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) {
+            clearGeminiApiKey()
+            return
         }
+        verifyGeminiApiKey(clean)
     }
 
     fun clearGeminiApiKey() {
         viewModelScope.launch {
             repo.setGeminiApiKey("")
+            com.auriscut.app.engine.GeminiAiEngine.resetTokenTracker()
             _geminiVerifyStatus.value = "AI Feature Key cleared · AI tools hidden"
-        }
-    }
-
-    fun setGeminiProPlan(enabled: Boolean) {
-        viewModelScope.launch {
-            repo.setGeminiProPlanEnabled(enabled)
-            val resolved = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
-                settings.value.selectedGeminiModelId,
-                enabled
-            )
-            _geminiVerifyStatus.value = if (enabled) {
-                "Pro Plan enabled · Pro & Standard AI models available"
-            } else {
-                "Standard Plan · Showing non-Pro models (active: ${resolved.displayName})"
-            }
         }
     }
 
@@ -205,21 +188,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _isVerifyingGeminiKey.value = true
-            _geminiVerifyStatus.value = "Verifying key with Gemini API…"
+            _geminiVerifyStatus.value = "Verifying token & auto-detecting Pro/Standard plan tier…"
+            // Lock AI features while verifying
             repo.setGeminiApiKey(clean)
             val current = settings.value
-            com.auriscut.app.engine.GeminiAiEngine.verifyApiKey(
+            com.auriscut.app.engine.GeminiAiEngine.verifyAndDetectTier(
                 apiKey = clean,
-                selectedModelId = current.selectedGeminiModelId,
-                isProPlan = current.geminiProPlanEnabled,
-                autoSwitchOnQuota = current.autoSwitchGeminiModel,
-                onModelAutoSwitched = { _, to, _ ->
-                    repo.setSelectedGeminiModelId(to.id)
-                }
-            ).onSuccess { msg ->
-                _geminiVerifyStatus.value = msg
+                preferredModelId = current.selectedGeminiModelId
+            ).onSuccess { res ->
+                repo.setVerifiedGeminiKeyResult(
+                    apiKey = clean,
+                    isVerified = true,
+                    isProPlan = res.isProTier,
+                    activeModelId = res.activeModel.id
+                )
+                _geminiVerifyStatus.value = res.message
             }.onFailure { err ->
-                _geminiVerifyStatus.value = err.message ?: "Verification failed"
+                repo.setVerifiedGeminiKeyResult(
+                    apiKey = clean,
+                    isVerified = false,
+                    isProPlan = false,
+                    activeModelId = com.auriscut.app.engine.GeminiAiEngine.DEFAULT_MODEL_ID
+                )
+                _geminiVerifyStatus.value = "${err.message ?: "Verification failed"} · AI features remain hidden"
             }
             _isVerifyingGeminiKey.value = false
         }
@@ -431,29 +422,18 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f).testTag("settings_paste_gemini_key_button")
                             )
                             StudioActionButton(
-                                text = "Save Key",
-                                icon = Icons.Outlined.Key,
+                                text = if (isVerifyingGeminiKey) "Verifying…" else "Verify & Unlock",
+                                icon = Icons.Outlined.VerifiedUser,
                                 variant = StudioButtonVariant.PRIMARY,
-                                enabled = geminiKeyDraft.trim().isNotEmpty(),
+                                enabled = geminiKeyDraft.trim().isNotEmpty() && !isVerifyingGeminiKey,
                                 onClick = {
                                     haptic(AurisHaptics.CLICK)
                                     showRawGeminiKey = false
                                     viewModel.saveGeminiApiKey(geminiKeyDraft)
                                 },
-                                modifier = Modifier.weight(1.1f).testTag("settings_save_gemini_key_button")
+                                modifier = Modifier.weight(1.3f).testTag("settings_save_gemini_key_button")
                             )
-                            if (settings.hasGeminiApiKey) {
-                                StudioActionButton(
-                                    text = if (isVerifyingGeminiKey) "…" else "Verify",
-                                    icon = Icons.Outlined.CheckCircleOutline,
-                                    variant = StudioButtonVariant.SECONDARY,
-                                    enabled = !isVerifyingGeminiKey,
-                                    onClick = {
-                                        haptic(AurisHaptics.CLICK)
-                                        viewModel.verifyGeminiApiKey(geminiKeyDraft)
-                                    },
-                                    modifier = Modifier.weight(0.95f).testTag("settings_verify_gemini_key_button")
-                                )
+                            if (settings.geminiApiKey.isNotEmpty() || geminiKeyDraft.isNotEmpty()) {
                                 IconButton(
                                     onClick = {
                                         haptic(AurisHaptics.CLICK)
@@ -482,38 +462,140 @@ fun SettingsScreen(
                             Text(
                                 text = geminiVerifyStatus!!,
                                 style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.accentLight
+                                color = if (settings.hasGeminiApiKey) colors.success else colors.accentLight
                             )
                         }
 
-                        // ── STRICT VISIBILITY GATE: Only show AI Models, Pro Plan & Auto-Switch when Key is entered! ──
+                        // ── STRICT VERIFIED VISIBILITY GATE: Only show AI Models, Auto-Detected Plan & Token Tracker when Key is VERIFIED true! ──
                         if (settings.hasGeminiApiKey) {
+                            val tokenState by com.auriscut.app.engine.GeminiAiEngine.tokenUsageState.collectAsState()
+                            val availableModels = remember(settings.geminiProPlanEnabled) {
+                                com.auriscut.app.engine.GeminiAiEngine.availableModels(settings.geminiProPlanEnabled)
+                            }
+                            val activeModelSpec = remember(settings.selectedGeminiModelId, settings.geminiProPlanEnabled) {
+                                com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+                                    settings.selectedGeminiModelId,
+                                    settings.geminiProPlanEnabled
+                                )
+                            }
+                            val exhaustedCount = availableModels.count { it.id in tokenState.exhaustedModelIds }
+                            val readyCount = (availableModels.size - exhaustedCount).coerceAtLeast(0)
+
                             Spacer(Modifier.height(14.dp))
                             HorizontalDivider(color = colors.borderSubtle)
                             Spacer(Modifier.height(12.dp))
 
-                            // 1. Pro Plan Toggle ("user have Pro plan app Show Model AI and Ai have in pro plan When use no pro plane just show model AI ដែល មិនមាន pro plan")
-                            SettingToggleRow(
-                                title = "Gemini Pro Plan Account",
-                                subtitle = if (settings.geminiProPlanEnabled) {
-                                    "Pro Plan ON · Showing all Pro & Standard Gemini AI models"
-                                } else {
-                                    "No Pro Plan (Free Tier) · Showing only non-Pro Gemini AI models"
-                                },
-                                checked = settings.geminiProPlanEnabled,
-                                onCheckedChange = {
-                                    haptic(AurisHaptics.CLICK)
-                                    viewModel.setGeminiProPlan(it)
-                                },
-                                tag = "toggle_gemini_pro_plan"
-                            )
+                            // 1. Read-Only Auto-Detected Tier & Live API Token Usage Tracker Card (No manual Pro Plan toggle)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.surfaceElevated.copy(alpha = 0.85f))
+                                    .border(1.dp, colors.accent.copy(alpha = 0.38f), RoundedCornerShape(14.dp))
+                                    .padding(12.dp)
+                                    .testTag("verified_tier_and_token_tracker_card"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (settings.geminiProPlanEnabled) Icons.Outlined.WorkspacePremium else Icons.Outlined.Verified,
+                                            contentDescription = null,
+                                            tint = if (settings.geminiProPlanEnabled) colors.accentLight else colors.success,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = if (settings.geminiProPlanEnabled) {
+                                                    "Gemini Pro Plan (Auto-Detected)"
+                                                } else {
+                                                    "Standard Free Tier (Auto-Detected)"
+                                                },
+                                                style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.textPrimary
+                                            )
+                                            Text(
+                                                text = if (settings.geminiProPlanEnabled) {
+                                                    "Verified via API · Pro & Standard AI models unlocked"
+                                                } else {
+                                                    "Verified via API · Showing non-Pro models only (locked)"
+                                                },
+                                                style = typography.caption,
+                                                color = colors.textTertiary
+                                            )
+                                        }
+                                    }
 
-                            SettingsRowDivider()
+                                    // Locked Read-Only Tier Badge
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                if (settings.geminiProPlanEnabled) colors.accent.copy(alpha = 0.22f)
+                                                else colors.tealContainer
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (settings.geminiProPlanEnabled) colors.accent else colors.teal.copy(alpha = 0.45f),
+                                                RoundedCornerShape(999.dp)
+                                            )
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = if (settings.geminiProPlanEnabled) "PRO VERIFIED" else "FREE VERIFIED",
+                                            style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                            color = if (settings.geminiProPlanEnabled) colors.accentLight else colors.teal
+                                        )
+                                    }
+                                }
+
+                                HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.6f))
+
+                                // Live API Token Usage Telemetry Row
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text("Session Tokens", style = typography.caption, color = colors.textTertiary)
+                                        Text(
+                                            text = "${tokenState.sessionTotalTokens} tok",
+                                            style = typography.mono.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.accentLight
+                                        )
+                                    }
+                                    Column {
+                                        Text("Last Request", style = typography.caption, color = colors.textTertiary)
+                                        Text(
+                                            text = "${tokenState.lastPromptTokens} in / ${tokenState.lastOutputTokens} out",
+                                            style = typography.mono.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colors.textPrimary
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("Quota Health", style = typography.caption, color = colors.textTertiary)
+                                        Text(
+                                            text = if (exhaustedCount > 0) "$readyCount Ready · $exhaustedCount អស់" else "$readyCount/${availableModels.size} Ready",
+                                            style = typography.mono.copy(fontWeight = FontWeight.Bold),
+                                            color = if (exhaustedCount > 0) colors.warning else colors.success
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
 
                             // 2. Auto-Switch Gemini Model when Out of Tokens ("have button auto switch Gemini model when អស់ token")
                             SettingToggleRow(
                                 title = "Auto-Switch Model When Out of Tokens (អស់ Token)",
-                                subtitle = "Automatically fall back to the next available model on quota / 429 error",
+                                subtitle = "Automatically fall back to the next ready model on HTTP 429 quota limit",
                                 checked = settings.autoSwitchGeminiModel,
                                 onCheckedChange = {
                                     haptic(AurisHaptics.CLICK)
@@ -524,16 +606,6 @@ fun SettingsScreen(
 
                             Spacer(Modifier.height(10.dp))
 
-                            val availableModels = remember(settings.geminiProPlanEnabled) {
-                                com.auriscut.app.engine.GeminiAiEngine.availableModels(settings.geminiProPlanEnabled)
-                            }
-                            val activeModelSpec = remember(settings.selectedGeminiModelId, settings.geminiProPlanEnabled) {
-                                com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
-                                    settings.selectedGeminiModelId,
-                                    settings.geminiProPlanEnabled
-                                )
-                            }
-
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -542,9 +614,9 @@ fun SettingsScreen(
                                 Column {
                                     Text(
                                         text = if (settings.geminiProPlanEnabled) {
-                                            "Select AI Model (Pro + Standard · ${availableModels.size})"
+                                            "Verified AI Models (Pro + Standard · ${availableModels.size})"
                                         } else {
-                                            "Select AI Model (Non-Pro Free Tier · ${availableModels.size})"
+                                            "Verified AI Models (Non-Pro Tier · ${availableModels.size})"
                                         },
                                         style = typography.labelLarge,
                                         color = colors.textPrimary
@@ -593,6 +665,7 @@ fun SettingsScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 availableModels.forEach { model ->
                                     val isSelected = model.id == activeModelSpec.id
+                                    val isExhausted = model.id in tokenState.exhaustedModelIds
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -646,6 +719,21 @@ fun SettingsScreen(
                                                         text = model.badge,
                                                         style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
                                                         color = if (model.isProPlanOnly) colors.accentLight else colors.teal
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(
+                                                            if (isExhausted) colors.warning.copy(alpha = 0.18f)
+                                                            else colors.success.copy(alpha = 0.16f)
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (isExhausted) "អស់ Token" else "Tokens Ready",
+                                                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                        color = if (isExhausted) colors.warning else colors.success
                                                     )
                                                 }
                                             }

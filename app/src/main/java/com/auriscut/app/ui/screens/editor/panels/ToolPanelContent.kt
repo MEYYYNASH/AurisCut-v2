@@ -2537,6 +2537,7 @@ private fun AIStudioPanel(
         return
     }
 
+    val tokenState by GeminiAiEngine.tokenUsageState.collectAsState()
     val availableModels = remember(uiState.geminiProPlanEnabled) {
         GeminiAiEngine.availableModels(uiState.geminiProPlanEnabled)
     }
@@ -2548,7 +2549,7 @@ private fun AIStudioPanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ── Active Gemini Model & Auto-Switch (អស់ Token) Control Card ──
+        // ── Active Gemini Model, Verified Tier & Auto-Switch (អស់ Token) Control Card ──
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2598,7 +2599,7 @@ private fun AIStudioPanel(
                             }
                         }
                         Text(
-                            text = "${activeModel.badge} · ${if (uiState.autoSwitchGeminiModel) "Auto-Switch ON (អស់ token)" else "Manual model"}",
+                            text = "${activeModel.badge} · ${tokenState.sessionTotalTokens} tok used · ${if (uiState.autoSwitchGeminiModel) "Auto-Switch ON" else "Manual"}",
                             style = typography.caption,
                             color = muted
                         )
@@ -2631,42 +2632,37 @@ private fun AIStudioPanel(
                 }
             }
 
-            // Plan & Auto-Switch quick toggles
+            // Read-Only Auto-Detected Tier & Auto-Switch toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Pro Plan vs No Pro Plan toggle pill
+                // Read-Only Auto-Detected Tier & Live Token Status (Not manually toggleable)
                 Row(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (uiState.geminiProPlanEnabled) accentSoft else colors.surface)
-                        .border(
-                            1.dp,
-                            if (uiState.geminiProPlanEnabled) accent else line,
-                            RoundedCornerShape(10.dp)
-                        )
-                        .clickable { viewModel.setGeminiProPlanEnabled(!uiState.geminiProPlanEnabled) }
+                        .background(colors.surface)
+                        .border(1.dp, line, RoundedCornerShape(10.dp))
                         .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .testTag("ai_studio_pro_plan_toggle"),
+                        .testTag("ai_studio_verified_tier_badge"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.WorkspacePremium,
+                        imageVector = if (uiState.geminiProPlanEnabled) Icons.Outlined.WorkspacePremium else Icons.Outlined.Verified,
                         contentDescription = null,
-                        tint = if (uiState.geminiProPlanEnabled) accent else muted,
+                        tint = if (uiState.geminiProPlanEnabled) accent else colors.success,
                         modifier = Modifier.size(15.dp)
                     )
                     Column {
                         Text(
-                            text = if (uiState.geminiProPlanEnabled) "Pro Plan: ON" else "No Pro Plan",
+                            text = if (uiState.geminiProPlanEnabled) "Pro Plan (Verified)" else "Free Tier (Verified)",
                             style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (uiState.geminiProPlanEnabled) accent else textCol
+                            color = textCol
                         )
                         Text(
-                            text = if (uiState.geminiProPlanEnabled) "Pro + Standard AI" else "Non-Pro models only",
+                            text = "Tokens: ${tokenState.sessionTotalTokens} · ${tokenState.totalRequests} req",
                             style = typography.caption.copy(fontSize = 10.sp),
                             color = muted,
                             maxLines = 1
@@ -2713,11 +2709,15 @@ private fun AIStudioPanel(
                 }
             }
 
-            // Model selector chips (filtered by Pro Plan vs Non-Pro Plan)
+            // Model selector chips (filtered by verified Pro Plan vs Non-Pro Plan + live token status)
             StudioChipGroup(
                 items = availableModels,
                 selectedItem = activeModel,
-                labelOf = { m -> if (m.isProPlanOnly) "${m.displayName} [PRO]" else m.displayName },
+                labelOf = { m ->
+                    val proTag = if (m.isProPlanOnly) " [PRO]" else ""
+                    val quotaTag = if (m.id in tokenState.exhaustedModelIds) " (អស់)" else ""
+                    "${m.displayName}$proTag$quotaTag"
+                },
                 onSelect = { viewModel.setSelectedGeminiModelId(it.id) },
                 modifier = Modifier.testTag("ai_studio_model_chips")
             )

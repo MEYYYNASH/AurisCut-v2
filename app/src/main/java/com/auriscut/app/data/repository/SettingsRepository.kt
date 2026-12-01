@@ -32,13 +32,18 @@ data class AppSettings(
     val savedCaptionPresets: List<CaptionStylePreset> = emptyList(),
     val hasSeenOnboarding: Boolean = false,
     val geminiApiKey: String = "",
+    val geminiApiKeyVerified: Boolean = false,
     val geminiProPlanEnabled: Boolean = false,
     val selectedGeminiModelId: String = "gemini-2.5-flash",
     val autoSwitchGeminiModel: Boolean = true
 ) {
-    /** True strictly when the user has entered a non-empty Gemini API Key. */
+    /**
+     * True STRICTLY when the user has entered a non-empty Gemini API Key AND it has been verified
+     * against the real Google Gemini API (`geminiApiKeyVerified == true`).
+     * Unverified or invalid tokens keep all AI features hidden.
+     */
     val hasGeminiApiKey: Boolean
-        get() = geminiApiKey.trim().isNotEmpty()
+        get() = geminiApiKey.trim().isNotEmpty() && geminiApiKeyVerified
 }
 
 class SettingsRepository(private val context: Context) {
@@ -62,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val SAVED_CAPTION_PRESETS = stringPreferencesKey("saved_caption_presets")
         val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
         val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val GEMINI_API_KEY_VERIFIED = booleanPreferencesKey("gemini_api_key_verified")
         val GEMINI_PRO_PLAN_ENABLED = booleanPreferencesKey("gemini_pro_plan_enabled")
         val SELECTED_GEMINI_MODEL_ID = stringPreferencesKey("selected_gemini_model_id")
         val AUTO_SWITCH_GEMINI_MODEL = booleanPreferencesKey("auto_switch_gemini_model")
@@ -76,7 +82,9 @@ class SettingsRepository(private val context: Context) {
             }.getOrDefault(emptyList())
         } else emptyList()
 
-        val proPlan = prefs[Keys.GEMINI_PRO_PLAN_ENABLED] ?: false
+        val rawKey = prefs[Keys.GEMINI_API_KEY]?.trim().orEmpty()
+        val keyVerified = (prefs[Keys.GEMINI_API_KEY_VERIFIED] ?: false) && rawKey.isNotEmpty()
+        val proPlan = (prefs[Keys.GEMINI_PRO_PLAN_ENABLED] ?: false) && keyVerified
         val rawModelId = prefs[Keys.SELECTED_GEMINI_MODEL_ID] ?: "gemini-2.5-flash"
         val resolvedModelId = com.auriscut.app.engine.GeminiAiEngine
             .resolveActiveModel(rawModelId, proPlan).id
@@ -96,7 +104,8 @@ class SettingsRepository(private val context: Context) {
             captionLanguage = prefs[Keys.CAPTION_LANGUAGE] ?: "English",
             savedCaptionPresets = presets,
             hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
-            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
+            geminiApiKey = rawKey,
+            geminiApiKeyVerified = keyVerified,
             geminiProPlanEnabled = proPlan,
             selectedGeminiModelId = resolvedModelId,
             autoSwitchGeminiModel = prefs[Keys.AUTO_SWITCH_GEMINI_MODEL] ?: true
@@ -104,7 +113,34 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setGeminiApiKey(apiKey: String) {
-        context.dataStore.edit { it[Keys.GEMINI_API_KEY] = apiKey.trim() }
+        val clean = apiKey.trim()
+        context.dataStore.edit { prefs ->
+            val oldKey = prefs[Keys.GEMINI_API_KEY]?.trim().orEmpty()
+            prefs[Keys.GEMINI_API_KEY] = clean
+            if (clean.isEmpty() || clean != oldKey) {
+                prefs[Keys.GEMINI_API_KEY_VERIFIED] = false
+                prefs[Keys.GEMINI_PRO_PLAN_ENABLED] = false
+            }
+        }
+    }
+
+    suspend fun setVerifiedGeminiKeyResult(
+        apiKey: String,
+        isVerified: Boolean,
+        isProPlan: Boolean,
+        activeModelId: String
+    ) {
+        val clean = apiKey.trim()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GEMINI_API_KEY] = clean
+            prefs[Keys.GEMINI_API_KEY_VERIFIED] = isVerified && clean.isNotEmpty()
+            prefs[Keys.GEMINI_PRO_PLAN_ENABLED] = isVerified && isProPlan
+            val validModel = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+                activeModelId,
+                isVerified && isProPlan
+            )
+            prefs[Keys.SELECTED_GEMINI_MODEL_ID] = validModel.id
+        }
     }
 
     suspend fun setGeminiProPlanEnabled(enabled: Boolean) {

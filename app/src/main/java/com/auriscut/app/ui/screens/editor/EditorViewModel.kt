@@ -80,6 +80,9 @@ data class EditorUiState(
     val reducedMotion: Boolean = false,
     val appTheme: AppTheme = AppTheme.AURORA,
     val geminiApiKey: String = "",
+    val geminiApiKeyVerified: Boolean = false,
+    val isVerifyingGeminiKey: Boolean = false,
+    val geminiVerifyMessage: String? = null,
     val hasGeminiApiKey: Boolean = false,
     val geminiProPlanEnabled: Boolean = false,
     val selectedGeminiModelId: String = "gemini-2.5-flash",
@@ -103,7 +106,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             settingsRepo.settings.collect { appSettings ->
                 autosaveEnabled = appSettings.autosaveEnabled
                 _uiState.update { state ->
-                    // If the user cleared their Gemini API key while AI Studio was open, close AI Studio immediately
+                    // If the user cleared or invalidated their Gemini API key while AI Studio was open, close AI Studio immediately
                     val clearAiPanel = !appSettings.hasGeminiApiKey &&
                         (state.activeToolPanel == ToolPanel.AI_STUDIO ||
                             (state.activeSheet as? EditorSheet.Tool)?.panel == ToolPanel.AI_STUDIO)
@@ -114,6 +117,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         reducedMotion = appSettings.reducedMotion,
                         appTheme = appSettings.appTheme,
                         geminiApiKey = appSettings.geminiApiKey,
+                        geminiApiKeyVerified = appSettings.geminiApiKeyVerified,
                         hasGeminiApiKey = appSettings.hasGeminiApiKey,
                         geminiProPlanEnabled = appSettings.geminiProPlanEnabled,
                         selectedGeminiModelId = appSettings.selectedGeminiModelId,
@@ -1826,15 +1830,65 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // ── Gemini AI Configuration & Auto-Switch (Strictly gated behind user API Key) ──
+    // ── Gemini AI Configuration & Auto-Switch (Strictly gated behind VERIFIED API Key) ──
     fun setGeminiApiKey(rawKey: String) {
         viewModelScope.launch {
             val clean = rawKey.trim()
+            if (clean.isEmpty()) {
+                settingsRepo.setGeminiApiKey("")
+                com.auriscut.app.engine.GeminiAiEngine.resetTokenTracker()
+                _uiState.update {
+                    it.copy(
+                        isVerifyingGeminiKey = false,
+                        geminiVerifyMessage = "AI Feature Key cleared · AI tools hidden"
+                    )
+                }
+                showBanner("AI Feature Key cleared · AI features hidden")
+                return@launch
+            }
+
+            // Lock AI features until real API verification completes
             settingsRepo.setGeminiApiKey(clean)
-            if (clean.isNotEmpty()) {
-                showBanner("AI Feature Key saved · AI Captions & Studio unlocked")
-            } else {
-                showBanner("AI Feature Key cleared")
+            _uiState.update {
+                it.copy(
+                    isVerifyingGeminiKey = true,
+                    geminiVerifyMessage = "Verifying token & detecting Pro/Standard tier…"
+                )
+            }
+            showBanner("Verifying Gemini API token…")
+
+            com.auriscut.app.engine.GeminiAiEngine.verifyAndDetectTier(
+                apiKey = clean,
+                preferredModelId = _uiState.value.selectedGeminiModelId
+            ).onSuccess { res ->
+                settingsRepo.setVerifiedGeminiKeyResult(
+                    apiKey = clean,
+                    isVerified = true,
+                    isProPlan = res.isProTier,
+                    activeModelId = res.activeModel.id
+                )
+                _uiState.update {
+                    it.copy(
+                        isVerifyingGeminiKey = false,
+                        geminiVerifyMessage = res.message
+                    )
+                }
+                showBanner(res.message)
+            }.onFailure { err ->
+                settingsRepo.setVerifiedGeminiKeyResult(
+                    apiKey = clean,
+                    isVerified = false,
+                    isProPlan = false,
+                    activeModelId = com.auriscut.app.engine.GeminiAiEngine.DEFAULT_MODEL_ID
+                )
+                val msg = err.message ?: "Invalid Gemini token · AI features locked"
+                _uiState.update {
+                    it.copy(
+                        isVerifyingGeminiKey = false,
+                        geminiVerifyMessage = msg
+                    )
+                }
+                showBanner(msg)
             }
         }
     }
