@@ -85,7 +85,7 @@ private data class OnboardingPageSpec(
 
 private val OnboardingPages = listOf(
     OnboardingPageSpec(
-        badge = "WELCOME TO AURISCUT 2.0.1",
+        badge = "WELCOME TO AURISCUT 2.2.0",
         title = "Calm, precision mobile video editing",
         subtitle = "Every tool, effect, and setting opens in a smooth timeline-capped bottom sheet—so your 9:16 video preview never jumps or shrinks.",
         highlights = listOf(

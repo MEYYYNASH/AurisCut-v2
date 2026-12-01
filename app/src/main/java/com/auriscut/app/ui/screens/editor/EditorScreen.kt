@@ -735,6 +735,19 @@ fun EditorScreen(
                                 customLabel = label
                             )
                         },
+                        onImportTrimmedAudioUri = { uri, label, trimStartMs, trimEndOffsetMs, fadeInMs, fadeOutMs ->
+                            viewModel.importMediaToTimeline(
+                                uri = uri,
+                                isImage = false,
+                                isAudio = true,
+                                asOverlay = false,
+                                customLabel = label,
+                                initialTrimStartMs = trimStartMs,
+                                initialTrimEndOffsetMs = trimEndOffsetMs,
+                                initialFadeInMs = fadeInMs,
+                                initialFadeOutMs = fadeOutMs
+                            )
+                        },
                         onPickLocalAudioFile = {
                             viewModel.closeSheet()
                             pickAudioLauncher.launch("audio/*")

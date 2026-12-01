@@ -983,7 +983,7 @@ private fun ImportedFontPreviewCard(
     }
 }
 
-// ── 5. Audio Panel (Volume, Pitch, Beat Sync, Music/VO/SFX) ───────────────────
+// ── 5. Audio Panel (Trim Segment, Fade In/Out, Volume, Pitch, Beat Sync, Music/VO/SFX) ──
 @Composable
 private fun AudioPanel(
     selectedClip: Clip?,
@@ -996,6 +996,7 @@ private fun AudioPanel(
     typography: AURISTypography
 ) {
     val haptic = rememberAurisHaptics()
+    val uiState by viewModel.uiState.collectAsState()
     val accent = colors.accent
     val accentSoft = colors.accentContainer
     val raised = colors.surfaceElevated
@@ -1004,35 +1005,33 @@ private fun AudioPanel(
     val muted = colors.textSecondary
 
     var selectedBpm by remember { mutableStateOf(120) }
-    var showExtras by remember { mutableStateOf(false) }
+    var showSfxRow by remember { mutableStateOf(false) }
+
+    // Collect all audio clips in the project so the user can always trim & fade imported music
+    // even if they opened the Audio panel before tapping a clip on the timeline.
+    val allAudioClips = remember(uiState.project) {
+        uiState.project?.tracks
+            ?.filter { it.type == TrackType.AUDIO || it.type == TrackType.VOICEOVER || it.type == TrackType.SFX }
+            ?.flatMap { it.clips }
+            .orEmpty()
+    }
+
+    val targetClip = remember(selectedClip, allAudioClips, uiState.timelineState.playheadMs) {
+        when {
+            selectedClip != null && (selectedClip.type == ClipType.AUDIO || selectedClip.type == ClipType.VIDEO) -> selectedClip
+            allAudioClips.isNotEmpty() -> {
+                val ph = uiState.timelineState.playheadMs
+                allAudioClips.firstOrNull { ph in it.startTimeMs..(it.startTimeMs + it.durationMs) }
+                    ?: allAudioClips.first()
+            }
+            else -> selectedClip
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (selectedClip != null) {
-            var vol by remember(selectedClip.id, selectedClip.volume) { mutableStateOf(selectedClip.volume) }
-            var pitch by remember(selectedClip.id, selectedClip.pitchSemitones) { mutableStateOf(selectedClip.pitchSemitones) }
-            CompactSlider(
-                label = "Volume",
-                value = vol,
-                range = 0f..2f,
-                valueText = "${(vol * 100).roundToInt()}%"
-            ) {
-                vol = it
-                viewModel.updateClipAudio(selectedClip.id, it, selectedClip.fadeInMs, selectedClip.fadeOutMs, selectedClip.isMuted)
-            }
-            CompactSlider(
-                label = "Pitch",
-                value = pitch,
-                range = -12f..12f,
-                valueText = "${if (pitch > 0f) "+" else ""}${pitch.roundToInt()} st"
-            ) {
-                pitch = it
-                viewModel.updateClipPitch(selectedClip.id, it)
-            }
-        }
-
         // Audio Library, YouTube Popular Song Search, TikTok/YT Link Import & Voiceover actions
         Row(
             modifier = Modifier
@@ -1051,21 +1050,116 @@ private fun AudioPanel(
                 highlighted = isRecordingVoiceover,
                 onClick = onToggleVoiceoverRecord
             )
-            if (selectedClip?.type == ClipType.VIDEO) {
+            if (targetClip?.type == ClipType.VIDEO) {
                 SmallActionPill("Extract audio", Icons.Outlined.AudioFile, colors, typography) {
                     haptic(AurisHaptics.CLICK)
                     viewModel.extractAudioFromSelectedClip()
                 }
             }
             SmallActionPill(
-                label = if (showExtras) "Hide SFX" else "Fades & SFX",
-                icon = Icons.Outlined.Tune,
+                label = if (showSfxRow) "Hide SFX" else "Built-in SFX",
+                icon = Icons.Outlined.GraphicEq,
                 colors = colors,
                 typography = typography,
-                highlighted = showExtras
+                highlighted = showSfxRow
             ) {
                 haptic(AurisHaptics.TICK)
-                showExtras = !showExtras
+                showSfxRow = !showSfxRow
+            }
+        }
+
+        // Quick Audio Clip Switcher if multiple audio clips exist on timeline
+        if (allAudioClips.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Clips:", style = typography.labelSmall, color = muted)
+                allAudioClips.forEach { audioClip ->
+                    val isCurrent = targetClip?.id == audioClip.id
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                            .background(if (isCurrent) accentSoft else raised)
+                            .border(1.dp, if (isCurrent) accent else line, RoundedCornerShape(StudioTokens.ChipRadius))
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                viewModel.selectClip(audioClip.id)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = audioClip.label.ifBlank { "Audio Clip" }.take(20),
+                            style = typography.labelSmall.copy(
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isCurrent) accent else textCol
+                        )
+                    }
+                }
+            }
+        }
+
+        if (targetClip != null && (targetClip.type == ClipType.AUDIO || targetClip.type == ClipType.VIDEO)) {
+            // ── 1. Interactive Audio Segment Trimmer UI Component ─────────────────
+            AudioSegmentTrimmerCard(
+                clip = targetClip,
+                viewModel = viewModel,
+                colors = colors,
+                typography = typography
+            )
+
+            // ── 2. Fade-In & Fade-Out Studio Card ─────────────────────────────────
+            AudioFadeInOutCard(
+                clip = targetClip,
+                viewModel = viewModel,
+                colors = colors,
+                typography = typography
+            )
+
+            // ── 3. Volume & Pitch Sliders ─────────────────────────────────────────
+            var vol by remember(targetClip.id, targetClip.volume) { mutableStateOf(targetClip.volume) }
+            var pitch by remember(targetClip.id, targetClip.pitchSemitones) { mutableStateOf(targetClip.pitchSemitones) }
+            CompactSlider(
+                label = "Volume",
+                value = vol,
+                range = 0f..2f,
+                valueText = "${(vol * 100).roundToInt()}%"
+            ) {
+                vol = it
+                viewModel.updateClipAudio(targetClip.id, it, targetClip.fadeInMs, targetClip.fadeOutMs, targetClip.isMuted)
+            }
+            CompactSlider(
+                label = "Pitch",
+                value = pitch,
+                range = -12f..12f,
+                valueText = "${if (pitch > 0f) "+" else ""}${pitch.roundToInt()} st"
+            ) {
+                pitch = it
+                viewModel.updateClipPitch(targetClip.id, it)
+            }
+        } else {
+            StudioHintLine("Import a song from YouTube, a TikTok/YouTube link, or your device to trim its start/end segment and apply Fade-In & Fade-Out effects.")
+        }
+
+        AnimatedVisibility(
+            visible = showSfxRow,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Built-in sound effects", style = typography.labelMedium, color = muted)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("Pop", "Whoosh", "Chime", "Riser", "Click")) { sfx ->
+                        SmallActionPill(sfx, Icons.Outlined.GraphicEq, colors, typography) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.addBuiltInSfx(sfx)
+                        }
+                    }
+                }
             }
         }
 
@@ -1126,35 +1220,556 @@ private fun AudioPanel(
                 selectedBpm = it.roundToInt()
             }
         }
+    }
+}
 
-        AnimatedVisibility(
-            visible = showExtras,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+/**
+ * Interactive Audio Trimming UI Component:
+ * Allows selecting a specific start and end time segment from an imported music or audio clip
+ * using both an interactive draggable waveform canvas (showing trimmed regions + fade envelope)
+ * and precision Start / End sliders with fine +/- 0.5s nudge controls.
+ */
+@Composable
+private fun AudioSegmentTrimmerCard(
+    clip: Clip,
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography
+) {
+    val haptic = rememberAurisHaptics()
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
+
+    val sourceMs = clip.sourceDurationMs.coerceAtLeast(clip.trimStartMs + clip.durationMs).coerceAtLeast(1000L)
+    var inMs by remember(clip.id, clip.trimStartMs) {
+        mutableFloatStateOf(clip.trimStartMs.coerceIn(0L, (sourceMs - 250L).coerceAtLeast(0L)).toFloat())
+    }
+    var outMs by remember(clip.id, clip.trimStartMs, clip.durationMs) {
+        mutableFloatStateOf((clip.trimStartMs + clip.durationMs).coerceIn(250L, sourceMs).toFloat())
+    }
+
+    val selectedDurationMs = (outMs - inMs).roundToLong().coerceAtLeast(250L)
+
+    fun applyTrimSegment(newStartMs: Float, newEndMs: Float, commit: Boolean) {
+        val safeIn = newStartMs.coerceIn(0f, (sourceMs - 250L).toFloat())
+        val safeOut = newEndMs.coerceIn(safeIn + 250f, sourceMs.toFloat())
+        inMs = safeIn
+        outMs = safeOut
+        val dur = (safeOut - safeIn).roundToLong().coerceAtLeast(250L)
+        val trimStart = safeIn.roundToLong().coerceAtLeast(0L)
+        val trimEnd = (sourceMs - trimStart - dur).coerceAtLeast(0L)
+        viewModel.trimClipEdges(
+            clipId = clip.id,
+            newStartTimeMs = clip.startTimeMs,
+            newDurationMs = dur,
+            newTrimStartMs = trimStart,
+            newTrimEndMs = trimEnd,
+            commit = commit
+        )
+    }
+
+    val waveformPeaks = remember(clip.id, clip.waveform) {
+        if (clip.waveform.size >= 8) clip.waveform
+        else List(72) { i ->
+            val seed = abs(clip.id.hashCode()) % 29
+            val phrase = 0.40f + 0.38f * sin((i + seed) * 0.24).toFloat()
+            val beat = 0.30f + 0.70f * abs(sin((i + seed * 2) * 0.75)).toFloat()
+            (phrase * beat).coerceIn(0.15f, 0.96f)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(StudioTokens.CardRadius))
+            .background(raised)
+            .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+            .padding(12.dp)
+            .testTag("audio_segment_trimmer_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Header row: clip title, selected duration badge, Reset Full button
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (selectedClip != null) {
-                    var fadeIn by remember(selectedClip.id, selectedClip.fadeInMs) { mutableStateOf(selectedClip.fadeInMs.toFloat()) }
-                    var fadeOut by remember(selectedClip.id, selectedClip.fadeOutMs) { mutableStateOf(selectedClip.fadeOutMs.toFloat()) }
-                    CompactSlider("Fade in", fadeIn, 0f..3000f, "${fadeIn.roundToInt()}ms") {
-                        fadeIn = it
-                        viewModel.updateClipAudio(selectedClip.id, selectedClip.volume, it.toLong(), fadeOut.toLong(), selectedClip.isMuted)
-                    }
-                    CompactSlider("Fade out", fadeOut, 0f..3000f, "${fadeOut.roundToInt()}ms") {
-                        fadeOut = it
-                        viewModel.updateClipAudio(selectedClip.id, selectedClip.volume, fadeIn.toLong(), it.toLong(), selectedClip.isMuted)
-                    }
-                }
-                Text("Built-in sound effects", style = typography.labelMedium, color = muted)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("Pop", "Whoosh", "Chime", "Riser", "Click")) { sfx ->
-                        SmallActionPill(sfx, Icons.Outlined.GraphicEq, colors, typography) {
-                            haptic(AurisHaptics.TICK)
-                            viewModel.addBuiltInSfx(sfx)
-                        }
-                    }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Outlined.ContentCut, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Column {
+                    Text(
+                        text = "Trim Music Segment",
+                        style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = textCol
+                    )
+                    Text(
+                        text = clip.label.ifBlank { "Selected Audio" }.take(28),
+                        style = typography.caption.copy(fontSize = 11.sp),
+                        color = muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${formatTimecode(selectedDurationMs)} / ${formatTimecode(sourceMs)}",
+                    style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accentSoft)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+                if (inMs > 50f || outMs < sourceMs - 50f) {
+                    Text(
+                        text = "Reset",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = muted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surface)
+                            .border(1.dp, line, RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptic(AurisHaptics.CLICK)
+                                applyTrimSegment(0f, sourceMs.toFloat(), commit = true)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("audio_trim_reset_button")
+                    )
+                }
+            }
+        }
+
+        // Interactive Waveform Segment Selector Canvas (drag start or end handle directly)
+        val latestInMs by rememberUpdatedState(inMs)
+        val latestOutMs by rememberUpdatedState(outMs)
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(68.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colors.surface)
+                .border(1.dp, line, RoundedCornerShape(10.dp))
+                .pointerInput(clip.id, sourceMs) {
+                    var draggingStart = true
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val startX = (latestInMs / sourceMs.toFloat()) * w
+                            val endX = (latestOutMs / sourceMs.toFloat()) * w
+                            draggingStart = abs(offset.x - startX) <= abs(offset.x - endX)
+                            haptic(AurisHaptics.TICK)
+                        },
+                        onDragEnd = {
+                            applyTrimSegment(latestInMs, latestOutMs, commit = true)
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val deltaMs = (dragAmount / w) * sourceMs.toFloat()
+                            if (draggingStart) {
+                                val nextIn = (latestInMs + deltaMs).coerceIn(0f, (latestOutMs - 250f).coerceAtLeast(0f))
+                                applyTrimSegment(nextIn, latestOutMs, commit = false)
+                            } else {
+                                val nextOut = (latestOutMs + deltaMs).coerceIn((latestInMs + 250f).coerceAtMost(sourceMs.toFloat()), sourceMs.toFloat())
+                                applyTrimSegment(latestInMs, nextOut, commit = false)
+                            }
+                        }
+                    )
+                }
+                .testTag("audio_trim_waveform_canvas")
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val startFrac = (inMs / sourceMs.toFloat()).coerceIn(0f, 1f)
+                val endFrac = (outMs / sourceMs.toFloat()).coerceIn(startFrac, 1f)
+                val startX = startFrac * w
+                val endX = endFrac * w
+                val activeW = (endX - startX).coerceAtLeast(2f)
+
+                // Active selected segment background highlight
+                drawRect(
+                    color = accent.copy(alpha = 0.14f),
+                    topLeft = Offset(startX, 0f),
+                    size = Size(activeW, h)
+                )
+
+                // Draw waveform bars with Fade-In / Fade-Out tapering inside the selected segment
+                val barW = 2.5.dp.toPx()
+                val gap = 2.dp.toPx()
+                val step = barW + gap
+                val count = (w / step).toInt().coerceAtLeast(16)
+                val centerY = h * 0.52f
+                val maxHalfH = h * 0.38f
+
+                val segDurF = (outMs - inMs).coerceAtLeast(250f)
+                val fadeInFrac = (clip.fadeInMs.toFloat() / segDurF).coerceIn(0f, 1f)
+                val fadeOutFrac = (clip.fadeOutMs.toFloat() / segDurF).coerceIn(0f, 1f)
+
+                for (i in 0 until count) {
+                    val x = i * step
+                    val norm = (x / w).coerceIn(0f, 1f)
+                    val peakIdx = (norm * (waveformPeaks.size - 1)).toInt().coerceIn(0, waveformPeaks.lastIndex)
+                    val rawAmp = waveformPeaks[peakIdx]
+                    val inSegment = x in startX..endX
+
+                    val segProgress = if (inSegment && activeW > 1f) {
+                        ((x - startX) / activeW).coerceIn(0f, 1f)
+                    } else 0f
+
+                    val fadeGain = if (inSegment) {
+                        val fIn = if (fadeInFrac > 0.005f && segProgress < fadeInFrac) {
+                            (segProgress / fadeInFrac).coerceIn(0.1f, 1f)
+                        } else 1f
+                        val fOut = if (fadeOutFrac > 0.005f && (1f - segProgress) < fadeOutFrac) {
+                            ((1f - segProgress) / fadeOutFrac).coerceIn(0.1f, 1f)
+                        } else 1f
+                        fIn * fOut
+                    } else 1f
+
+                    val halfH = (rawAmp * fadeGain * maxHalfH).coerceAtLeast(2.dp.toPx())
+                    val barColor = if (inSegment) accent else muted.copy(alpha = 0.26f)
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(x, centerY - halfH),
+                        size = Size(barW, halfH * 2f),
+                        cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    )
+                }
+
+                // Draw Fade-In & Fade-Out envelope curves inside the selected segment
+                val topY = 8.dp.toPx()
+                val botY = h - 8.dp.toPx()
+                if (fadeInFrac > 0.005f) {
+                    val fInEndX = (startX + activeW * fadeInFrac).coerceIn(startX, endX)
+                    val path = Path().apply {
+                        moveTo(startX, botY)
+                        quadraticTo(startX + (fInEndX - startX) * 0.45f, topY + (botY - topY) * 0.3f, fInEndX, topY)
+                    }
+                    drawPath(path, Color.White.copy(alpha = 0.85f), style = Stroke(width = 1.6.dp.toPx()))
+                }
+                if (fadeOutFrac > 0.005f) {
+                    val fOutStartX = (endX - activeW * fadeOutFrac).coerceIn(startX, endX)
+                    val path = Path().apply {
+                        moveTo(fOutStartX, topY)
+                        quadraticTo(fOutStartX + (endX - fOutStartX) * 0.55f, topY + (botY - topY) * 0.3f, endX, botY)
+                    }
+                    drawPath(path, Color.White.copy(alpha = 0.85f), style = Stroke(width = 1.6.dp.toPx()))
+                }
+
+                // Top & bottom border lines of selected segment
+                drawLine(accent, Offset(startX, 1.dp.toPx()), Offset(endX, 1.dp.toPx()), strokeWidth = 2.dp.toPx())
+                drawLine(accent, Offset(startX, h - 1.dp.toPx()), Offset(endX, h - 1.dp.toPx()), strokeWidth = 2.dp.toPx())
+
+                // Left (Start / IN) handle pill
+                val handleW = 10.dp.toPx()
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset((startX - handleW / 2f).coerceIn(0f, w - handleW), 0f),
+                    size = Size(handleW, h),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
+                drawLine(
+                    color = colors.onAccent,
+                    start = Offset(startX.coerceIn(handleW / 2f, w - handleW / 2f), h * 0.32f),
+                    end = Offset(startX.coerceIn(handleW / 2f, w - handleW / 2f), h * 0.68f),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+
+                // Right (End / OUT) handle pill
+                drawRoundRect(
+                    color = accent,
+                    topLeft = Offset((endX - handleW / 2f).coerceIn(0f, w - handleW), 0f),
+                    size = Size(handleW, h),
+                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                )
+                drawLine(
+                    color = colors.onAccent,
+                    start = Offset(endX.coerceIn(handleW / 2f, w - handleW / 2f), h * 0.32f),
+                    end = Offset(endX.coerceIn(handleW / 2f, w - handleW / 2f), h * 0.68f),
+                    strokeWidth = 1.5.dp.toPx()
+                )
+            }
+        }
+
+        // Start & End Time Readout Row with +/- 0.5s Fine Nudge Buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Start time pill + nudge
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Start:", style = typography.caption, color = muted)
+                Text(
+                    text = formatTimecode(inMs.roundToLong()),
+                    style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = textCol
+                )
+                Text(
+                    text = "-0.5s",
+                    style = typography.mono.copy(fontSize = 10.sp),
+                    color = muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.surface)
+                        .border(1.dp, line, RoundedCornerShape(6.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            applyTrimSegment((inMs - 500f).coerceAtLeast(0f), outMs, commit = true)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = "+0.5s",
+                    style = typography.mono.copy(fontSize = 10.sp),
+                    color = muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.surface)
+                        .border(1.dp, line, RoundedCornerShape(6.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            applyTrimSegment((inMs + 500f).coerceAtMost(outMs - 250f), outMs, commit = true)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            // End time pill + nudge
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("End:", style = typography.caption, color = muted)
+                Text(
+                    text = formatTimecode(outMs.roundToLong()),
+                    style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = textCol
+                )
+                Text(
+                    text = "-0.5s",
+                    style = typography.mono.copy(fontSize = 10.sp),
+                    color = muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.surface)
+                        .border(1.dp, line, RoundedCornerShape(6.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            applyTrimSegment(inMs, (outMs - 500f).coerceAtLeast(inMs + 250f), commit = true)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = "+0.5s",
+                    style = typography.mono.copy(fontSize = 10.sp),
+                    color = muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colors.surface)
+                        .border(1.dp, line, RoundedCornerShape(6.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            applyTrimSegment(inMs, (outMs + 500f).coerceAtMost(sourceMs.toFloat()), commit = true)
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        // Precision Sliders for Start Time and End Time
+        CompactSlider(
+            label = "Start time",
+            value = inMs,
+            range = 0f..(outMs - 250f).coerceAtLeast(1f),
+            valueText = formatTimecode(inMs.roundToLong())
+        ) { newIn ->
+            applyTrimSegment(newIn, outMs, commit = false)
+        }
+
+        CompactSlider(
+            label = "End time",
+            value = outMs,
+            range = (inMs + 250f).coerceAtMost(sourceMs.toFloat())..sourceMs.toFloat().coerceAtLeast(inMs + 251f),
+            valueText = formatTimecode(outMs.roundToLong())
+        ) { newOut ->
+            applyTrimSegment(inMs, newOut, commit = false)
+        }
+    }
+}
+
+/**
+ * Dedicated Audio Fade-In & Fade-Out Card:
+ * Provides quick duration presets (Off, 0.5s, 1.0s, 1.5s, 2.0s, 3.0s) and smooth sliders
+ * to apply fade-in at the beginning and fade-out at the end of audio clips.
+ */
+@Composable
+private fun AudioFadeInOutCard(
+    clip: Clip,
+    viewModel: EditorViewModel,
+    colors: AURISColorScheme,
+    typography: AURISTypography
+) {
+    val haptic = rememberAurisHaptics()
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
+
+    val maxFadeMs = (clip.durationMs * 0.75f).coerceIn(1000f, 5000f)
+    var fadeIn by remember(clip.id, clip.fadeInMs) {
+        mutableFloatStateOf(clip.fadeInMs.toFloat().coerceIn(0f, maxFadeMs))
+    }
+    var fadeOut by remember(clip.id, clip.fadeOutMs) {
+        mutableFloatStateOf(clip.fadeOutMs.toFloat().coerceIn(0f, maxFadeMs))
+    }
+
+    fun formatSec(ms: Float): String {
+        val sec = ms / 1000f
+        return if (ms < 50f) "Off" else String.format(java.util.Locale.US, "%.1fs", sec)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(StudioTokens.CardRadius))
+            .background(raised)
+            .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+            .padding(12.dp)
+            .testTag("audio_fade_in_out_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Outlined.Tune, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Fade In & Fade Out",
+                    style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = textCol
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "In ${formatSec(fadeIn)} · Out ${formatSec(fadeOut)}",
+                    style = typography.mono.copy(fontSize = 11.sp),
+                    color = if (fadeIn > 50f || fadeOut > 50f) accent else muted
+                )
+                if (fadeIn > 50f || fadeOut > 50f) {
+                    Text(
+                        text = "Reset",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = muted,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surface)
+                            .border(1.dp, line, RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptic(AurisHaptics.CLICK)
+                                fadeIn = 0f
+                                fadeOut = 0f
+                                viewModel.updateClipAudio(clip.id, clip.volume, 0L, 0L, clip.isMuted)
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .testTag("audio_fade_reset_button")
+                    )
+                }
+            }
+        }
+
+        // Quick Fade Presets Row (applies smooth fade-in & fade-out in one tap)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val presets = listOf(
+                "Off" to 0L,
+                "0.5s" to 500L,
+                "1.0s" to 1000L,
+                "1.5s" to 1500L,
+                "2.0s" to 2000L,
+                "3.0s" to 3000L
+            )
+            presets.forEach { (label, ms) ->
+                val clampedMs = ms.toFloat().coerceAtMost(maxFadeMs).toLong()
+                val isSelected = abs(fadeIn - clampedMs) < 80f && abs(fadeOut - clampedMs) < 80f
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) accentSoft else colors.surface)
+                        .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            fadeIn = clampedMs.toFloat()
+                            fadeOut = clampedMs.toFloat()
+                            viewModel.updateClipAudio(clip.id, clip.volume, clampedMs, clampedMs, clip.isMuted)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("audio_fade_preset_$label")
+                ) {
+                    Text(
+                        text = label,
+                        style = typography.mono.copy(
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (isSelected) accent else textCol
+                    )
+                }
+            }
+        }
+
+        CompactSlider(
+            label = "Fade in (beginning)",
+            value = fadeIn,
+            range = 0f..maxFadeMs,
+            valueText = formatSec(fadeIn)
+        ) { newFadeIn ->
+            fadeIn = newFadeIn
+            viewModel.updateClipAudio(clip.id, clip.volume, newFadeIn.toLong(), fadeOut.toLong(), clip.isMuted)
+        }
+
+        CompactSlider(
+            label = "Fade out (end)",
+            value = fadeOut,
+            range = 0f..maxFadeMs,
+            valueText = formatSec(fadeOut)
+        ) { newFadeOut ->
+            fadeOut = newFadeOut
+            viewModel.updateClipAudio(clip.id, clip.volume, fadeIn.toLong(), newFadeOut.toLong(), clip.isMuted)
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.ContentScale
@@ -957,22 +958,72 @@ private fun TrackRow(
                             )
 
                             val srcSize = rawPeaks.size.coerceAtLeast(1)
+                            val totalSourceMs = clip.sourceDurationMs.coerceAtLeast(clip.durationMs).coerceAtLeast(1L)
+                            val trimStartFrac = (clip.trimStartMs.toFloat() / totalSourceMs.toFloat()).coerceIn(0f, 0.95f)
+                            val trimSpanFrac = (clip.durationMs.toFloat() / totalSourceMs.toFloat()).coerceIn(0.05f, 1f - trimStartFrac)
+                            val clipDurF = clip.durationMs.coerceAtLeast(1L).toFloat()
+                            val fadeInFrac = (clip.fadeInMs.toFloat() / clipDurF).coerceIn(0f, 1f)
+                            val fadeOutFrac = (clip.fadeOutMs.toFloat() / clipDurF).coerceIn(0f, 1f)
+
                             for (i in 0 until barCount) {
-                                val srcPos = (i.toFloat() / barCount.toFloat()) * (srcSize - 1).coerceAtLeast(1)
+                                val barNorm = (i.toFloat() / (barCount - 1).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                                val mappedFrac = (trimStartFrac + barNorm * trimSpanFrac).coerceIn(0f, 1f)
+                                val srcPos = mappedFrac * (srcSize - 1).coerceAtLeast(1)
                                 val lo = srcPos.toInt().coerceIn(0, srcSize - 1)
                                 val hi = (lo + 1).coerceIn(0, srcSize - 1)
                                 val frac = srcPos - lo
                                 val baseAmp = rawPeaks[lo] * (1f - frac) + rawPeaks[hi] * frac
-                                // Add subtle micro-variation so stretched songs stay razor-sharp & lively
                                 val micro = 0.82f + 0.18f * kotlin.math.abs(kotlin.math.sin(i * 1.37)).toFloat()
-                                val amp = (baseAmp * micro).coerceIn(0.12f, 1f)
-                                val halfH = (amp * maxHalfH).coerceAtLeast(1.8.dp.toPx())
+
+                                // Apply Fade-In and Fade-Out envelope to waveform bar height
+                                val fadeInGain = if (fadeInFrac > 0.001f && barNorm < fadeInFrac) {
+                                    (barNorm / fadeInFrac).coerceIn(0.08f, 1f)
+                                } else 1f
+                                val fadeOutGain = if (fadeOutFrac > 0.001f && (1f - barNorm) < fadeOutFrac) {
+                                    ((1f - barNorm) / fadeOutFrac).coerceIn(0.08f, 1f)
+                                } else 1f
+
+                                val amp = (baseAmp * micro * fadeInGain * fadeOutGain).coerceIn(0.08f, 1f)
+                                val halfH = (amp * maxHalfH).coerceAtLeast(1.5.dp.toPx())
                                 val x = i * step
                                 drawRoundRect(
                                     color = waveColor,
                                     topLeft = Offset(x, centerY - halfH),
                                     size = Size(barW, halfH * 2f),
                                     cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                                )
+                            }
+
+                            // Draw visual Fade-In / Fade-Out envelope curves when active
+                            val topEnvY = (centerY - maxHalfH).coerceAtLeast(2f)
+                            val botEnvY = (centerY + maxHalfH).coerceAtMost(size.height - 2f)
+                            if (fadeInFrac > 0.005f) {
+                                val fadeInEndX = (fadeInFrac * size.width).coerceIn(4f, size.width)
+                                val fadeInPath = Path().apply {
+                                    moveTo(0f, botEnvY)
+                                    quadraticTo(fadeInEndX * 0.45f, topEnvY + (botEnvY - topEnvY) * 0.35f, fadeInEndX, topEnvY)
+                                }
+                                drawPath(
+                                    path = fadeInPath,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    style = Stroke(width = 1.5.dp.toPx())
+                                )
+                            }
+                            if (fadeOutFrac > 0.005f) {
+                                val fadeOutStartX = (size.width * (1f - fadeOutFrac)).coerceIn(0f, size.width - 4f)
+                                val fadeOutPath = Path().apply {
+                                    moveTo(fadeOutStartX, topEnvY)
+                                    quadraticTo(
+                                        fadeOutStartX + (size.width - fadeOutStartX) * 0.55f,
+                                        topEnvY + (botEnvY - topEnvY) * 0.35f,
+                                        size.width,
+                                        botEnvY
+                                    )
+                                }
+                                drawPath(
+                                    path = fadeOutPath,
+                                    color = Color.White.copy(alpha = 0.82f),
+                                    style = Stroke(width = 1.5.dp.toPx())
                                 )
                             }
                         }
@@ -1107,11 +1158,18 @@ private fun TrackRow(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.widthIn(max = 150.dp)
                                 )
-                                if (clipWidthDp >= 120.dp) {
+                                if (clipWidthDp >= 110.dp) {
                                     Text(
                                         text = if (clip.isMuted || track.isMuted) "Muted" else formatShortDuration(clip.durationMs),
                                         style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
                                         color = if (clip.isMuted || track.isMuted) StudioTokens.DangerText else colors.textSecondary
+                                    )
+                                }
+                                if ((clip.fadeInMs > 0L || clip.fadeOutMs > 0L) && clipWidthDp >= 145.dp) {
+                                    Text(
+                                        text = "FADE",
+                                        style = typography.mono.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                        color = colors.accent
                                     )
                                 }
                             }

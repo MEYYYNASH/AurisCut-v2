@@ -289,7 +289,7 @@ fun AurisLaunchSplashOverlay(
                     color = TileYellow.copy(alpha = 0.14f)
                 ) {
                     Text(
-                        text = "STUDIO 2.0.1",
+                        text = "STUDIO 2.2.0",
                         color = TileYellow,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,

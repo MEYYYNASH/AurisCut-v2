@@ -951,10 +951,10 @@ private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val notes = listOf(
-        "Fixed permanent APK signing-key consistency across GitHub Actions releases so all future updates install cleanly in-place",
-        "Zero-lag navigation: eliminated root recomposition storms, unified the ambient glow layer, and moved project & cache I/O off the main thread",
-        "Smooth directional spatial tab transitions, spring bottom navigation bar, and gliding editor tool panels",
-        "Direct hand-adjustable preview canvas, custom sliders across all tools, Media3 export parity, and Settings-only Software Updates"
+        "New Audio Fade-In & Fade-Out Studio: apply smooth fade envelopes to the beginning and end of audio clips with quick presets, precision sliders, timeline curves, and hardware Media3 export baking",
+        "New Interactive Audio Segment Trimmer: drag IN/OUT waveform handles, nudge ±0.5s, or scrub start/end sliders to cut exact segments from imported music files",
+        "Exact YouTube & TikTok Link Audio Importer + Popular-First YouTube Song Search with pre-import Trim & Fade controls",
+        "Interactive Before / After Split-Screen Comparison & Hold-to-Compare Original across the main preview and Motion Blur Studio"
     )
 
     AurisGlassCard(

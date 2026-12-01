@@ -18,10 +18,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
@@ -552,17 +554,83 @@ object MediaExportEngine {
     }
 
     @OptIn(UnstableApi::class)
-    private fun buildAudioProcessorsForClip(clip: Clip): List<AudioProcessor> {
+    private fun buildAudioProcessorsForClip(clip: Clip): List<AudioProcessor> = buildList {
         val clampedSpeed = clip.speed.coerceIn(0.25f, 4f)
         val pitchFactor = 2.0.pow(clip.pitchSemitones.coerceIn(-12f, 12f) / 12.0).toFloat().coerceIn(0.5f, 2f)
-        if (abs(clampedSpeed - 1f) < 0.01f && abs(pitchFactor - 1f) < 0.01f) {
-            return emptyList()
+        if (abs(clampedSpeed - 1f) >= 0.01f || abs(pitchFactor - 1f) >= 0.01f) {
+            add(
+                SonicAudioProcessor().apply {
+                    setSpeed(clampedSpeed)
+                    setPitch(pitchFactor)
+                }
+            )
         }
-        val sonic = SonicAudioProcessor().apply {
-            setSpeed(clampedSpeed)
-            setPitch(pitchFactor)
+        val hasFadeOrVolume = clip.fadeInMs > 0L || clip.fadeOutMs > 0L || abs(clip.volume - 1f) > 0.01f || clip.isMuted
+        if (hasFadeOrVolume) {
+            add(
+                ClipAudioEnvelopeProcessor(
+                    baseVolume = if (clip.isMuted) 0f else clip.volume.coerceIn(0f, 2f),
+                    fadeInMs = clip.fadeInMs.coerceAtLeast(0L),
+                    fadeOutMs = clip.fadeOutMs.coerceAtLeast(0L),
+                    totalDurationMs = clip.durationMs.coerceAtLeast(250L)
+                )
+            )
         }
-        return listOf(sonic)
+    }
+
+    @OptIn(UnstableApi::class)
+    private class ClipAudioEnvelopeProcessor(
+        private val baseVolume: Float,
+        private val fadeInMs: Long,
+        private val fadeOutMs: Long,
+        private val totalDurationMs: Long
+    ) : BaseAudioProcessor() {
+        private var processedFrames: Long = 0L
+
+        override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+            if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+                throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+            }
+            return inputAudioFormat
+        }
+
+        override fun queueInput(inputBuffer: java.nio.ByteBuffer) {
+            val remaining = inputBuffer.remaining()
+            if (remaining == 0) return
+            val outputBuffer = replaceOutputBuffer(remaining)
+            val channels = inputAudioFormat.channelCount.coerceAtLeast(1)
+            val sampleRate = inputAudioFormat.sampleRate.coerceAtLeast(1)
+            val frameCount = remaining / (2 * channels)
+
+            for (frame in 0 until frameCount) {
+                val elapsedMs = ((processedFrames + frame) * 1000L) / sampleRate
+                val remainingMs = (totalDurationMs - elapsedMs).coerceAtLeast(0L)
+                val fadeInGain = if (fadeInMs > 0L && elapsedMs < fadeInMs) {
+                    (elapsedMs.toFloat() / fadeInMs.toFloat()).coerceIn(0f, 1f)
+                } else 1f
+                val fadeOutGain = if (fadeOutMs > 0L && remainingMs < fadeOutMs) {
+                    (remainingMs.toFloat() / fadeOutMs.toFloat()).coerceIn(0f, 1f)
+                } else 1f
+                val gain = (baseVolume * fadeInGain * fadeOutGain).coerceIn(0f, 2f)
+
+                for (ch in 0 until channels) {
+                    val sample = inputBuffer.short.toInt()
+                    val scaled = (sample * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+                    outputBuffer.putShort(scaled)
+                }
+            }
+            processedFrames += frameCount
+            inputBuffer.position(inputBuffer.limit())
+            outputBuffer.flip()
+        }
+
+        override fun onFlush() {
+            processedFrames = 0L
+        }
+
+        override fun onReset() {
+            processedFrames = 0L
+        }
     }
 
     @OptIn(UnstableApi::class)

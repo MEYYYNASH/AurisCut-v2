@@ -597,7 +597,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         isImage: Boolean,
         isAudio: Boolean,
         asOverlay: Boolean = false,
-        customLabel: String? = null
+        customLabel: String? = null,
+        initialTrimStartMs: Long = 0L,
+        initialTrimEndOffsetMs: Long? = null,
+        initialFadeInMs: Long = 0L,
+        initialFadeOutMs: Long = 0L
     ) {
         val project = _uiState.value.project ?: return
         viewModelScope.launch {
@@ -637,6 +641,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     track.clips.maxOfOrNull { it.startTimeMs + it.durationMs } ?: 0L
                 }
 
+                val srcDur = probed.durationMs.coerceAtLeast(500L)
+                val safeTrimStart = initialTrimStartMs.coerceIn(0L, (srcDur - 250L).coerceAtLeast(0L))
+                val safeEndOffset = (initialTrimEndOffsetMs ?: srcDur).coerceIn(safeTrimStart + 250L, srcDur)
+                val segmentDur = (safeEndOffset - safeTrimStart).coerceAtLeast(250L)
+                val safeTrimEnd = (srcDur - safeEndOffset).coerceAtLeast(0L)
+
                 val displayLabel = customLabel?.takeIf { it.isNotBlank() } ?: probed.displayName
                 val newClip = Clip(
                     id = UUID.randomUUID().toString(),
@@ -648,8 +658,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         else -> ClipType.VIDEO
                     },
                     startTimeMs = insertAtMs,
-                    durationMs = probed.durationMs,
-                    sourceDurationMs = probed.durationMs,
+                    durationMs = segmentDur,
+                    sourceDurationMs = srcDur,
+                    trimStartMs = safeTrimStart,
+                    trimEndMs = safeTrimEnd,
+                    fadeInMs = initialFadeInMs.coerceIn(0L, segmentDur),
+                    fadeOutMs = initialFadeOutMs.coerceIn(0L, segmentDur),
                     waveform = probed.waveform
                 )
 

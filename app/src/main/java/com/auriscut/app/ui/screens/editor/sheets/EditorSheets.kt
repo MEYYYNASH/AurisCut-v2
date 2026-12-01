@@ -680,6 +680,7 @@ fun YouTubeAudioSearchSheetBody(
     projectId: String,
     onImportAudioUri: (Uri) -> Unit,
     onImportNamedAudioUri: ((Uri, String) -> Unit)? = null,
+    onImportTrimmedAudioUri: ((Uri, String, Long, Long?, Long, Long) -> Unit)? = null,
     onPickLocalAudioFile: () -> Unit,
     onDone: () -> Unit
 ) {
@@ -727,7 +728,7 @@ fun YouTubeAudioSearchSheetBody(
         previewElapsedSec = 0
     }
 
-    fun togglePreview(track: OnlineAudioTrack) {
+    fun togglePreview(track: OnlineAudioTrack, startAtMs: Long = 0L) {
         if (playingTrackId == track.id || loadingPreviewTrackId == track.id) {
             stopPreview()
             return
@@ -750,6 +751,9 @@ fun YouTubeAudioSearchSheetBody(
                         playingTrackId = track.id
                         val durSec = (player.duration / 1000).coerceIn(5, 600)
                         previewTotalSec = durSec
+                        if (startAtMs > 0L && startAtMs < player.duration) {
+                            runCatching { player.seekTo(startAtMs.toInt()) }
+                        }
                         player.start()
                     }
                     setOnCompletionListener {
@@ -800,7 +804,14 @@ fun YouTubeAudioSearchSheetBody(
         onDispose { stopPreview() }
     }
 
-    fun addTrackToProject(track: OnlineAudioTrack, closeAfterAdd: Boolean = false) {
+    fun addTrackToProject(
+        track: OnlineAudioTrack,
+        trimStartMs: Long = 0L,
+        trimEndOffsetMs: Long? = null,
+        fadeInMs: Long = 0L,
+        fadeOutMs: Long = 0L,
+        closeAfterAdd: Boolean = false
+    ) {
         haptic(AurisHaptics.CLICK)
         stopPreview()
         scope.launch {
@@ -811,13 +822,30 @@ fun YouTubeAudioSearchSheetBody(
             AudioSearchRepository.downloadPreviewToProject(context, projectId, track)
                 .onSuccess { uri ->
                     val cleanLabel = "${track.title} · ${track.artist}"
-                    if (onImportNamedAudioUri != null) {
-                        onImportNamedAudioUri(uri, cleanLabel)
-                    } else {
-                        onImportAudioUri(uri)
+                    when {
+                        onImportTrimmedAudioUri != null -> {
+                            onImportTrimmedAudioUri(
+                                uri,
+                                cleanLabel,
+                                trimStartMs,
+                                trimEndOffsetMs,
+                                fadeInMs,
+                                fadeOutMs
+                            )
+                        }
+                        onImportNamedAudioUri != null -> {
+                            onImportNamedAudioUri(uri, cleanLabel)
+                        }
+                        else -> {
+                            onImportAudioUri(uri)
+                        }
                     }
                     addedTrackIds = addedTrackIds + track.id
-                    statusMessage = "Added \"${track.title.take(22)}\" to audio track"
+                    val trimSummary = if (trimStartMs > 0L || trimEndOffsetMs != null) {
+                        val endSec = ((trimEndOffsetMs ?: track.durationMs) / 1000f)
+                        " (${String.format("%.1fs..%.1fs", trimStartMs / 1000f, endSec)})"
+                    } else ""
+                    statusMessage = "Added \"${track.title.take(20)}\"$trimSummary to audio track"
                     if (closeAfterAdd) {
                         onDone()
                     }
@@ -1268,7 +1296,7 @@ fun YouTubeAudioSearchSheetBody(
         val currentResolved = resolvedLink
         if (currentResolved != null && !isResolvingLink) {
             Text(
-                text = "Imported from ${currentResolved.platform.label} · Ready to Preview & Add",
+                text = "Imported from ${currentResolved.platform.label} · Ready to Preview, Trim & Add",
                 style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = colors.accent
             )
@@ -1278,13 +1306,23 @@ fun YouTubeAudioSearchSheetBody(
                 isLoadingPreview = loadingPreviewTrackId == currentResolved.primaryTrack.id,
                 previewProgress = if (playingTrackId == currentResolved.primaryTrack.id) previewProgress else 0f,
                 previewElapsedSec = if (playingTrackId == currentResolved.primaryTrack.id) previewElapsedSec else 0,
-                previewTotalSec = if (playingTrackId == currentResolved.primaryTrack.id) previewTotalSec else 30,
+                previewTotalSec = if (playingTrackId == currentResolved.primaryTrack.id) previewTotalSec else ((currentResolved.primaryTrack.durationMs / 1000L).toInt().coerceIn(15, 600)),
                 isDownloading = downloadingTrackId == currentResolved.primaryTrack.id,
                 isAdded = currentResolved.primaryTrack.id in addedTrackIds,
                 isBusy = downloadingTrackId != null,
                 highlighted = true,
-                onTogglePreview = { togglePreview(currentResolved.primaryTrack) },
-                onAddTrack = { addTrackToProject(currentResolved.primaryTrack, closeAfterAdd = false) },
+                initialExpandTrimmer = true,
+                onTogglePreview = { startMs -> togglePreview(currentResolved.primaryTrack, startMs) },
+                onAddTrack = { trimStart, trimEndOffset, fadeIn, fadeOut ->
+                    addTrackToProject(
+                        track = currentResolved.primaryTrack,
+                        trimStartMs = trimStart,
+                        trimEndOffsetMs = trimEndOffset,
+                        fadeInMs = fadeIn,
+                        fadeOutMs = fadeOut,
+                        closeAfterAdd = false
+                    )
+                },
                 onOpenYouTube = {
                     AudioSearchRepository.openYouTubeSearch(context, currentResolved.primaryTrack.youtubeSearchQuery)
                 }
@@ -1303,13 +1341,22 @@ fun YouTubeAudioSearchSheetBody(
                         isLoadingPreview = loadingPreviewTrackId == relTrack.id,
                         previewProgress = if (playingTrackId == relTrack.id) previewProgress else 0f,
                         previewElapsedSec = if (playingTrackId == relTrack.id) previewElapsedSec else 0,
-                        previewTotalSec = if (playingTrackId == relTrack.id) previewTotalSec else 30,
+                        previewTotalSec = if (playingTrackId == relTrack.id) previewTotalSec else ((relTrack.durationMs / 1000L).toInt().coerceIn(15, 600)),
                         isDownloading = downloadingTrackId == relTrack.id,
                         isAdded = relTrack.id in addedTrackIds,
                         isBusy = downloadingTrackId != null,
                         highlighted = false,
-                        onTogglePreview = { togglePreview(relTrack) },
-                        onAddTrack = { addTrackToProject(relTrack, closeAfterAdd = false) },
+                        onTogglePreview = { startMs -> togglePreview(relTrack, startMs) },
+                        onAddTrack = { trimStart, trimEndOffset, fadeIn, fadeOut ->
+                            addTrackToProject(
+                                track = relTrack,
+                                trimStartMs = trimStart,
+                                trimEndOffsetMs = trimEndOffset,
+                                fadeInMs = fadeIn,
+                                fadeOutMs = fadeOut,
+                                closeAfterAdd = false
+                            )
+                        },
                         onOpenYouTube = {
                             AudioSearchRepository.openYouTubeSearch(context, relTrack.youtubeSearchQuery)
                         }
@@ -1317,7 +1364,7 @@ fun YouTubeAudioSearchSheetBody(
                 }
             }
         } else if (!isResolvingLink) {
-            StudioHintLine("Copy any video or music link from TikTok or YouTube, tap Paste Link (or Fetch), preview the song right here, and tap + Add to place it on your project timeline.")
+            StudioHintLine("Copy any video or music link from TikTok or YouTube, tap Paste Link (or Fetch), select a start/end segment and fade-in/out if desired, and tap + Add to place it on your project timeline.")
         }
     } else {
         // ── Popular Search Results List ───────────────────────────────────────
@@ -1333,7 +1380,7 @@ fun YouTubeAudioSearchSheetBody(
                     color = colors.textSecondary
                 )
                 Text(
-                    text = "Tap Preview or + Add",
+                    text = "Preview · Trim & Fade · + Add",
                     style = typography.caption,
                     color = colors.accent
                 )
@@ -1347,13 +1394,22 @@ fun YouTubeAudioSearchSheetBody(
                     isLoadingPreview = loadingPreviewTrackId == track.id,
                     previewProgress = if (isPlayingThis) previewProgress else 0f,
                     previewElapsedSec = if (isPlayingThis) previewElapsedSec else 0,
-                    previewTotalSec = if (isPlayingThis) previewTotalSec else 30,
+                    previewTotalSec = if (isPlayingThis) previewTotalSec else ((track.durationMs / 1000L).toInt().coerceIn(15, 600)),
                     isDownloading = downloadingTrackId == track.id,
                     isAdded = track.id in addedTrackIds,
                     isBusy = downloadingTrackId != null,
                     highlighted = index == 0 && popularFirst,
-                    onTogglePreview = { togglePreview(track) },
-                    onAddTrack = { addTrackToProject(track, closeAfterAdd = false) },
+                    onTogglePreview = { startMs -> togglePreview(track, startMs) },
+                    onAddTrack = { trimStart, trimEndOffset, fadeIn, fadeOut ->
+                        addTrackToProject(
+                            track = track,
+                            trimStartMs = trimStart,
+                            trimEndOffsetMs = trimEndOffset,
+                            fadeInMs = fadeIn,
+                            fadeOutMs = fadeOut,
+                            closeAfterAdd = false
+                        )
+                    },
                     onOpenYouTube = { AudioSearchRepository.openYouTubeSearch(context, track.youtubeSearchQuery) }
                 )
             }
@@ -1375,12 +1431,31 @@ private fun OnlineAudioTrackCard(
     isAdded: Boolean,
     isBusy: Boolean,
     highlighted: Boolean,
-    onTogglePreview: () -> Unit,
-    onAddTrack: () -> Unit,
+    initialExpandTrimmer: Boolean = false,
+    onTogglePreview: (startAtMs: Long) -> Unit,
+    onAddTrack: (trimStartMs: Long, trimEndOffsetMs: Long?, fadeInMs: Long, fadeOutMs: Long) -> Unit,
     onOpenYouTube: () -> Unit
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
+    val haptic = rememberAurisHaptics()
+
+    val totalDurationMs = remember(track.durationMs, previewTotalSec) {
+        val fromPreview = previewTotalSec * 1000L
+        if (isPlaying && fromPreview > 2000L) fromPreview else track.durationMs.coerceIn(15_000L, 600_000L)
+    }
+
+    var showTrimAndFade by remember(track.id) { mutableStateOf(initialExpandTrimmer) }
+    var trimStartMs by remember(track.id) { mutableLongStateOf(0L) }
+    var trimEndMs by remember(track.id, totalDurationMs) { mutableLongStateOf(totalDurationMs) }
+    var fadeInMs by remember(track.id) { mutableLongStateOf(0L) }
+    var fadeOutMs by remember(track.id) { mutableLongStateOf(0L) }
+
+    val safeStartMs = trimStartMs.coerceIn(0L, (totalDurationMs - 1000L).coerceAtLeast(0L))
+    val safeEndMs = trimEndMs.coerceIn((safeStartMs + 1000L).coerceAtMost(totalDurationMs), totalDurationMs)
+    val selectedSegmentMs = (safeEndMs - safeStartMs).coerceAtLeast(1000L)
+    val maxFadeForSegment = (selectedSegmentMs / 2L).coerceIn(500L, 10_000L)
+    val hasCustomTrimOrFade = safeStartMs > 0L || safeEndMs < totalDurationMs || fadeInMs > 0L || fadeOutMs > 0L
 
     Column(
         modifier = Modifier
@@ -1410,7 +1485,7 @@ private fun OnlineAudioTrackCard(
                     .size(48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(colors.surface)
-                    .clickable { onTogglePreview() }
+                    .clickable { onTogglePreview(safeStartMs) }
                     .testTag("track_artwork_preview_${track.id}"),
                 contentAlignment = Alignment.Center
             ) {
@@ -1487,12 +1562,46 @@ private fun OnlineAudioTrackCard(
                     text = when {
                         isLoadingPreview -> "${track.artist} · Loading exact audio…"
                         isPlaying -> "${track.artist} · Playing 0:${previewElapsedSec.toString().padStart(2, '0')} / 0:${previewTotalSec.toString().padStart(2, '0')}"
-                        else -> "${track.artist} · ${(track.durationMs / 1000).coerceAtLeast(15)}s"
+                        hasCustomTrimOrFade -> "${track.artist} · Cut ${String.format("%.1fs..%.1fs", safeStartMs / 1000f, safeEndMs / 1000f)}"
+                        else -> "${track.artist} · ${(totalDurationMs / 1000).coerceAtLeast(15)}s"
                     },
                     style = typography.caption.copy(fontSize = 11.sp),
-                    color = if (isPlaying || isLoadingPreview) colors.accent else colors.textSecondary,
+                    color = if (isPlaying || isLoadingPreview || hasCustomTrimOrFade) colors.accent else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Trim & Fade Toggle Button
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 36.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (showTrimAndFade || hasCustomTrimOrFade) colors.accentContainer else colors.surface)
+                    .border(
+                        1.dp,
+                        if (showTrimAndFade || hasCustomTrimOrFade) colors.accent else colors.borderSubtle,
+                        RoundedCornerShape(9.dp)
+                    )
+                    .clickable {
+                        haptic(AurisHaptics.TICK)
+                        showTrimAndFade = !showTrimAndFade
+                    }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("track_trim_fade_toggle_${track.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ContentCut,
+                    contentDescription = "Trim and Fade Audio",
+                    tint = if (showTrimAndFade || hasCustomTrimOrFade) colors.accent else colors.textPrimary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = "Trim",
+                    style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (showTrimAndFade || hasCustomTrimOrFade) colors.accent else colors.textPrimary
                 )
             }
 
@@ -1507,8 +1616,8 @@ private fun OnlineAudioTrackCard(
                         if (isPlaying || isLoadingPreview) colors.accent else colors.borderSubtle,
                         RoundedCornerShape(9.dp)
                     )
-                    .clickable { onTogglePreview() }
-                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                    .clickable { onTogglePreview(safeStartMs) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
                     .testTag("track_preview_button_${track.id}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1521,9 +1630,9 @@ private fun OnlineAudioTrackCard(
                 )
                 Text(
                     text = when {
-                        isLoadingPreview -> "Loading…"
+                        isLoadingPreview -> "…"
                         isPlaying -> "Stop"
-                        else -> "Preview"
+                        else -> "Play"
                     },
                     style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = if (isPlaying || isLoadingPreview) colors.accent else colors.textPrimary
@@ -1539,9 +1648,88 @@ private fun OnlineAudioTrackCard(
                 },
                 variant = StudioButtonVariant.PRIMARY,
                 enabled = !isBusy,
-                onClick = onAddTrack,
+                onClick = {
+                    val endOffset = if (safeEndMs < totalDurationMs) safeEndMs else null
+                    onAddTrack(
+                        safeStartMs,
+                        endOffset,
+                        fadeInMs.coerceAtMost(maxFadeForSegment),
+                        fadeOutMs.coerceAtMost(maxFadeForSegment)
+                    )
+                },
                 modifier = Modifier.testTag("track_add_button_${track.id}")
             )
+        }
+
+        // Expandable Inline Audio Segment Trimmer & Fade-In/Out Picker before adding
+        if (showTrimAndFade) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Segment: ${String.format("%.1fs", safeStartMs / 1000f)} – ${String.format("%.1fs", safeEndMs / 1000f)} (${String.format("%.1fs", selectedSegmentMs / 1000f)})",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.accent
+                    )
+                    if (hasCustomTrimOrFade) {
+                        Text(
+                            text = "Reset",
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textSecondary,
+                            modifier = Modifier.clickable {
+                                haptic(AurisHaptics.TICK)
+                                trimStartMs = 0L
+                                trimEndMs = totalDurationMs
+                                fadeInMs = 0L
+                                fadeOutMs = 0L
+                            }
+                        )
+                    }
+                }
+
+                StudioSliderRow(
+                    label = "Start time",
+                    value = safeStartMs.toFloat(),
+                    valueRange = 0f..(safeEndMs - 1000L).coerceAtLeast(100L).toFloat(),
+                    valueLabel = String.format("%.1fs", safeStartMs / 1000f),
+                    onValueChange = { trimStartMs = it.toLong() }
+                )
+
+                StudioSliderRow(
+                    label = "End time",
+                    value = safeEndMs.toFloat(),
+                    valueRange = (safeStartMs + 1000L).coerceAtMost(totalDurationMs).toFloat()..totalDurationMs.coerceAtLeast(2000L).toFloat(),
+                    valueLabel = String.format("%.1fs", safeEndMs / 1000f),
+                    onValueChange = { trimEndMs = it.toLong() }
+                )
+
+                StudioSliderRow(
+                    label = "Fade in",
+                    value = fadeInMs.coerceAtMost(maxFadeForSegment).toFloat(),
+                    valueRange = 0f..maxFadeForSegment.toFloat(),
+                    valueLabel = String.format("%.1fs", fadeInMs.coerceAtMost(maxFadeForSegment) / 1000f),
+                    onValueChange = { fadeInMs = it.toLong() }
+                )
+
+                StudioSliderRow(
+                    label = "Fade out",
+                    value = fadeOutMs.coerceAtMost(maxFadeForSegment).toFloat(),
+                    valueRange = 0f..maxFadeForSegment.toFloat(),
+                    valueLabel = String.format("%.1fs", fadeOutMs.coerceAtMost(maxFadeForSegment) / 1000f),
+                    onValueChange = { fadeOutMs = it.toLong() }
+                )
+            }
         }
 
         // Live audio preview progress bar when playing
