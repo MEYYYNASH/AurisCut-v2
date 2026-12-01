@@ -2865,10 +2865,18 @@ private fun AIStudioPanel(
     }
 
     val tokenState by GeminiAiEngine.tokenUsageState.collectAsState()
-    val availableModels = remember(uiState.geminiProPlanEnabled) {
+    LaunchedEffect(uiState.geminiApiKey, uiState.hasGeminiApiKey) {
+        GeminiAiEngine.syncLiveModelsIfNeeded(uiState.geminiApiKey)
+    }
+    val availableModels = remember(uiState.geminiProPlanEnabled, tokenState.discoveredModels) {
         GeminiAiEngine.availableModels(uiState.geminiProPlanEnabled)
     }
-    val activeModel = remember(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled) {
+    val activeModel = remember(
+        uiState.selectedGeminiModelId,
+        uiState.geminiProPlanEnabled,
+        tokenState.discoveredModels,
+        tokenState.unavailableModelIds
+    ) {
         GeminiAiEngine.resolveActiveModel(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled)
     }
 

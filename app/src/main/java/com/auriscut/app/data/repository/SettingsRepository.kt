@@ -85,9 +85,8 @@ class SettingsRepository(private val context: Context) {
         val rawKey = prefs[Keys.GEMINI_API_KEY]?.trim().orEmpty()
         val keyVerified = (prefs[Keys.GEMINI_API_KEY_VERIFIED] ?: false) && rawKey.isNotEmpty()
         val proPlan = (prefs[Keys.GEMINI_PRO_PLAN_ENABLED] ?: false) && keyVerified
-        val rawModelId = prefs[Keys.SELECTED_GEMINI_MODEL_ID] ?: "gemini-2.5-flash"
-        val resolvedModelId = com.auriscut.app.engine.GeminiAiEngine
-            .resolveActiveModel(rawModelId, proPlan).id
+        val rawModelId = prefs[Keys.SELECTED_GEMINI_MODEL_ID]?.trim().orEmpty()
+        val resolvedModelId = rawModelId.ifBlank { com.auriscut.app.engine.GeminiAiEngine.DEFAULT_MODEL_ID }
 
         AppSettings(
             defaultResolution = prefs[Keys.DEFAULT_RES]?.let { runCatching { Resolution.valueOf(it) }.getOrNull() } ?: Resolution.HD_1080,

@@ -55,7 +55,9 @@ data class GeminiTokenUsageState(
     val unavailableModelIds: Set<String> = emptySet(),
     /** Exact concise message returned by Google API when HTTP 429 occurred, so the user knows why. */
     val lastQuotaErrorDetail: String? = null,
-    val discoveredServerModels: Int = 0
+    val discoveredServerModels: Int = 0,
+    /** Live generateContent-capable models returned by GET /v1beta/models for the user's API key. */
+    val discoveredModels: List<GeminiModelSpec> = emptyList()
 ) {
     /** Active quota-exhausted model IDs (automatically expires temporary 60s RPM limits). */
     val exhaustedModelIds: Set<String>
@@ -112,7 +114,7 @@ object GeminiAiEngine {
         }
     }
 
-    val allModels: List<GeminiModelSpec> = listOf(
+    private val defaultCatalogModels: List<GeminiModelSpec> = listOf(
         GeminiModelSpec(
             id = "gemini-2.5-pro",
             displayName = "Gemini 2.5 Pro",
@@ -135,6 +137,20 @@ object GeminiAiEngine {
             isProPlanOnly = false
         ),
         GeminiModelSpec(
+            id = "gemini-3-flash-preview",
+            displayName = "Gemini 3 Flash",
+            badge = "NEW",
+            subtitle = "Next-gen fast multimodal video & audio understanding",
+            isProPlanOnly = false
+        ),
+        GeminiModelSpec(
+            id = "gemini-flash-latest",
+            displayName = "Gemini Flash Latest",
+            badge = "AUTO",
+            subtitle = "Always points to Google's latest standard Flash model",
+            isProPlanOnly = false
+        ),
+        GeminiModelSpec(
             id = "gemini-2.0-flash",
             displayName = "Gemini 2.0 Flash",
             badge = "FREE",
@@ -147,37 +163,138 @@ object GeminiAiEngine {
             badge = "SAVER",
             subtitle = "Ultra-low token quota fallback when primary models are exhausted",
             isProPlanOnly = false
-        ),
-        GeminiModelSpec(
-            id = "gemini-1.5-pro",
-            displayName = "Gemini 1.5 Pro",
+        )
+    )
+
+    private val knownModelMetadata: Map<String, GeminiModelSpec> = mapOf(
+        "gemini-3.1-pro-preview" to GeminiModelSpec(
+            id = "gemini-3.1-pro-preview",
+            displayName = "Gemini 3.1 Pro",
             badge = "PRO",
-            subtitle = "Pro 2M context window for long-form video transcription",
+            subtitle = "Flagship Pro reasoning & ultra-accurate Khmer/multilingual captions",
             isProPlanOnly = true
         ),
-        GeminiModelSpec(
-            id = "gemini-1.5-flash",
-            displayName = "Gemini 1.5 Flash",
+        "gemini-3-pro-preview" to GeminiModelSpec(
+            id = "gemini-3-pro-preview",
+            displayName = "Gemini 3 Pro",
+            badge = "PRO",
+            subtitle = "Advanced Pro multimodal reasoning & subtitle precision",
+            isProPlanOnly = true
+        ),
+        "gemini-2.5-pro" to GeminiModelSpec(
+            id = "gemini-2.5-pro",
+            displayName = "Gemini 2.5 Pro",
+            badge = "PRO",
+            subtitle = "Deep reasoning & high-accuracy Khmer/multilingual video captions",
+            isProPlanOnly = true
+        ),
+        "gemini-pro-latest" to GeminiModelSpec(
+            id = "gemini-pro-latest",
+            displayName = "Gemini Pro Latest",
+            badge = "PRO",
+            subtitle = "Always points to Google's latest Pro model",
+            isProPlanOnly = true
+        ),
+        "gemini-3-flash-preview" to GeminiModelSpec(
+            id = "gemini-3-flash-preview",
+            displayName = "Gemini 3 Flash",
+            badge = "NEW",
+            subtitle = "Next-gen fast multimodal video & audio timed captions",
+            isProPlanOnly = false
+        ),
+        "gemini-3.1-flash-lite-preview" to GeminiModelSpec(
+            id = "gemini-3.1-flash-lite-preview",
+            displayName = "Gemini 3.1 Flash-Lite",
+            badge = "LITE",
+            subtitle = "Ultra-fast next-gen low-token caption & translation model",
+            isProPlanOnly = false
+        ),
+        "gemini-2.5-flash" to GeminiModelSpec(
+            id = "gemini-2.5-flash",
+            displayName = "Gemini 2.5 Flash",
+            badge = "FAST",
+            subtitle = "Fast multimodal audio & video timed captions (អក្សររត់តាមវីដេអូ)",
+            isProPlanOnly = false
+        ),
+        "gemini-2.5-flash-lite" to GeminiModelSpec(
+            id = "gemini-2.5-flash-lite",
+            displayName = "Gemini 2.5 Flash-Lite",
+            badge = "LITE",
+            subtitle = "High-speed, low-token caption generation",
+            isProPlanOnly = false
+        ),
+        "gemini-flash-latest" to GeminiModelSpec(
+            id = "gemini-flash-latest",
+            displayName = "Gemini Flash Latest",
+            badge = "AUTO",
+            subtitle = "Always points to Google's latest stable Flash model",
+            isProPlanOnly = false
+        ),
+        "gemini-flash-lite-latest" to GeminiModelSpec(
+            id = "gemini-flash-lite-latest",
+            displayName = "Gemini Flash-Lite Latest",
+            badge = "SAVER",
+            subtitle = "Always points to Google's latest low-token Flash-Lite model",
+            isProPlanOnly = false
+        ),
+        "gemini-2.0-flash" to GeminiModelSpec(
+            id = "gemini-2.0-flash",
+            displayName = "Gemini 2.0 Flash",
             badge = "FREE",
-            subtitle = "Reliable free-tier fallback for captions & translations",
+            subtitle = "Balanced multimodal audio transcription & scene analysis",
+            isProPlanOnly = false
+        ),
+        "gemini-2.0-flash-lite" to GeminiModelSpec(
+            id = "gemini-2.0-flash-lite",
+            displayName = "Gemini 2.0 Flash-Lite",
+            badge = "SAVER",
+            subtitle = "Ultra-low token quota fallback when primary models are exhausted",
             isProPlanOnly = false
         )
     )
+
+    private val preferredModelOrder: List<String> = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-2.5-pro",
+        "gemini-3.1-pro-preview",
+        "gemini-3-pro-preview",
+        "gemini-pro-latest"
+    )
+
+    /**
+     * Live models discovered from the user's Gemini API key, falling back to modern defaults before first sync.
+     */
+    val allModels: List<GeminiModelSpec>
+        get() = _tokenUsageState.value.discoveredModels.ifEmpty { defaultCatalogModels }
 
     const val DEFAULT_MODEL_ID = "gemini-2.5-flash"
 
     /**
      * Returns the list of models available for the user's current plan tier:
-     * - If [isProPlan] is true: shows ALL models (including Pro-only models).
+     * - If [isProPlan] is true: shows ALL live models (including Pro-only models).
      * - If [isProPlan] is false: shows ONLY non-Pro models (`!it.isProPlanOnly`).
      */
-    fun availableModels(isProPlan: Boolean): List<GeminiModelSpec> =
-        if (isProPlan) allModels else allModels.filter { !it.isProPlanOnly }
+    fun availableModels(isProPlan: Boolean): List<GeminiModelSpec> {
+        val models = allModels
+        if (isProPlan) return models
+        val nonPro = models.filter { !it.isProPlanOnly }
+        return nonPro.ifEmpty { models }
+    }
 
     fun resolveActiveModel(selectedModelId: String, isProPlan: Boolean): GeminiModelSpec {
         val allowed = availableModels(isProPlan)
-        return allowed.firstOrNull { it.id == selectedModelId }
-            ?: allowed.firstOrNull { it.id == DEFAULT_MODEL_ID }
+        val unavailable = _tokenUsageState.value.unavailableModelIds
+        return allowed.firstOrNull { it.id == selectedModelId && it.id !in unavailable }
+            ?: allowed.firstOrNull { it.id == DEFAULT_MODEL_ID && it.id !in unavailable }
+            ?: allowed.firstOrNull { it.id !in unavailable }
+            ?: allowed.firstOrNull { it.id == selectedModelId }
             ?: allowed.first()
     }
 
@@ -217,39 +334,29 @@ object GeminiAiEngine {
     }
 
     /**
-     * Two-stage live verification & automatic Pro vs. Standard tier detection:
-     * 1. Queries `GET /v1beta/models?key=...` (0 tokens) to verify the API key is authentic and inspect accessible models.
-     * 2. Sends a 1-token minimal probe to `gemini-2.5-pro` to check if the account has paid/Pro tier execution quota,
-     *    falling back to `gemini-2.5-flash` / `gemini-2.0-flash` to confirm Standard Free Tier execution.
-     * Users cannot manually fake Pro Plan — the tier is strictly determined by the API response.
+     * Fetches ALL pages of `GET /v1beta/models?pageSize=1000` (0 tokens) and returns the clean,
+     * curated list of real `generateContent`-capable multimodal Gemini models supported by [apiKey].
      */
-    suspend fun verifyAndDetectTier(
-        apiKey: String,
-        preferredModelId: String = DEFAULT_MODEL_ID
-    ): Result<GeminiKeyVerificationResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val cleanKey = apiKey.trim()
-            require(cleanKey.length >= 20 && !cleanKey.contains(" ")) {
-                "Invalid API key format. Paste a valid Google Gemini API Key (starts with AIza…)."
-            }
+    private fun fetchLiveServerModels(apiKey: String): Pair<Int, List<GeminiModelSpec>> {
+        val rawEntries = mutableListOf<Triple<String, String, String>>() // id, displayName, description
+        var pageToken: String? = null
+        var pagesFetched = 0
 
-            // Fresh verification: clear any stale quota cooldowns from previous keys/sessions
-            _tokenUsageState.update {
-                it.copy(
-                    exhaustedUntilMs = emptyMap(),
-                    unavailableModelIds = emptySet(),
-                    lastQuotaErrorDetail = null
-                )
+        while (pagesFetched < 5) {
+            pagesFetched++
+            val listUrl = buildString {
+                append("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000&key=")
+                append(apiKey)
+                if (!pageToken.isNullOrBlank()) {
+                    append("&pageToken=")
+                    append(java.net.URLEncoder.encode(pageToken, "UTF-8"))
+                }
             }
-
-            // Stage 1: Verify key authenticity via GET /v1beta/models (0 token cost)
-            val listUrl = "https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey"
             val listConn = (URL(listUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 15_000
                 readTimeout = 20_000
             }
-            val serverModelIds = mutableSetOf<String>()
             try {
                 val code = listConn.responseCode
                 val body = (if (code in 200..299) listConn.inputStream else listConn.errorStream)
@@ -262,60 +369,220 @@ object GeminiAiEngine {
                     }.getOrNull().orEmpty().ifBlank { "HTTP $code" }
                     throw IllegalArgumentException("Invalid Gemini API Key: $apiErr")
                 }
-                val modelsArr = JSONObject(body).optJSONArray("models") ?: JSONArray()
+                val root = JSONObject(body)
+                val modelsArr = root.optJSONArray("models") ?: JSONArray()
                 for (i in 0 until modelsArr.length()) {
-                    val name = modelsArr.optJSONObject(i)?.optString("name").orEmpty()
-                        .removePrefix("models/")
-                    if (name.isNotBlank()) serverModelIds.add(name)
+                    val obj = modelsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("name").removePrefix("models/").trim()
+                    if (id.isBlank()) continue
+                    val methodsArr = obj.optJSONArray("supportedGenerationMethods")
+                    var supportsGenerate = false
+                    if (methodsArr != null) {
+                        for (m in 0 until methodsArr.length()) {
+                            if (methodsArr.optString(m) == "generateContent") {
+                                supportsGenerate = true
+                                break
+                            }
+                        }
+                    }
+                    if (!supportsGenerate) continue
+                    val disp = obj.optString("displayName").trim()
+                    val desc = obj.optString("description").trim()
+                    rawEntries.add(Triple(id, disp, desc))
                 }
-                if (serverModelIds.isEmpty()) {
-                    throw IllegalArgumentException("API Key returned no accessible Gemini models.")
-                }
+                val nextToken = root.optString("nextPageToken", "").trim()
+                if (nextToken.isBlank()) break
+                pageToken = nextToken
             } finally {
                 listConn.disconnect()
             }
+        }
 
-            // Mark models that do NOT exist on Google's server for this key as unavailable (NOT "អស់ Token")
-            val missingFromServer = allModels
-                .map { it.id }
-                .filter { it !in serverModelIds }
-                .toSet()
+        if (rawEntries.isEmpty()) {
+            throw IllegalArgumentException("API Key returned no accessible Gemini models.")
+        }
+
+        val excludedKeywords = listOf(
+            "embedding", "aqa", "imagen", "veo", "tts", "-image", "image-", "live",
+            "audio-preview", "native-audio", "robotics", "computer-use", "deep-research",
+            "customtools", "tuning", "thinking-exp", "gemini-1.0", "gemini-1.5"
+        )
+        val snapshotSuffixRegex = Regex("-(00\\d|\\d{2}-\\d{2}|\\d{2}-\\d{4}|\\d{4})$")
+
+        val eligibleRaw = rawEntries.filter { (id, _, _) ->
+            val lower = id.lowercase()
+            lower.startsWith("gemini-") && excludedKeywords.none { lower.contains(it) }
+        }
+        val eligibleIds = eligibleRaw.map { it.first }.toSet()
+
+        // Deduplicate dated/numbered snapshot variants (e.g. gemini-2.0-flash-001, gemini-2.5-flash-preview-09-2025)
+        // when the clean canonical alias already exists on the server.
+        val curatedEntries = eligibleRaw.filter { (id, _, _) ->
+            if (id in knownModelMetadata) return@filter true
+            if (snapshotSuffixRegex.containsMatchIn(id)) {
+                val stripped = id.replace(snapshotSuffixRegex, "").removeSuffix("-preview").removeSuffix("-exp")
+                if (stripped in eligibleIds || "$stripped-preview" in eligibleIds) {
+                    return@filter false
+                }
+            }
+            // Prefer canonical flash/pro/lite models over experimental duplicates
+            !(id.contains("-exp") && eligibleIds.any { it == id.substringBefore("-exp") })
+        }
+
+        val specs = curatedEntries
+            .distinctBy { it.first }
+            .map { (id, serverDisplayName, serverDesc) ->
+                knownModelMetadata[id] ?: run {
+                    val lower = id.lowercase()
+                    val isPro = lower.contains("-pro") && !lower.contains("flash")
+                    val badge = when {
+                        isPro -> "PRO"
+                        lower.contains("lite") -> "LITE"
+                        lower.contains("latest") -> "AUTO"
+                        lower.contains("3") || lower.contains("4") -> "NEW"
+                        else -> "FAST"
+                    }
+                    val niceName = serverDisplayName.ifBlank {
+                        id.split("-").joinToString(" ") { part ->
+                            part.replaceFirstChar { ch -> ch.uppercase() }
+                        }
+                    }
+                    val niceSub = serverDesc.takeIf { it.isNotBlank() }?.take(90)
+                        ?: if (isPro) "Pro multimodal reasoning & caption accuracy"
+                        else "Multimodal video & audio caption generation"
+                    GeminiModelSpec(
+                        id = id,
+                        displayName = niceName,
+                        badge = badge,
+                        subtitle = niceSub,
+                        isProPlanOnly = isPro
+                    )
+                }
+            }
+            .sortedWith(
+                compareBy<GeminiModelSpec>(
+                    { spec ->
+                        val idx = preferredModelOrder.indexOf(spec.id)
+                        if (idx >= 0) idx else 100
+                    },
+                    { it.isProPlanOnly },
+                    { it.displayName }
+                )
+            )
+            // Keep list clean and focused (up to 8 best live models)
+            .take(8)
+
+        // Fallback if filter was somehow too strict: map first 6 raw gemini generateContent entries
+        val finalSpecs = specs.ifEmpty {
+            rawEntries.filter { it.first.startsWith("gemini-", ignoreCase = true) }
+                .distinctBy { it.first }
+                .take(6)
+                .map { (id, disp, desc) ->
+                    GeminiModelSpec(
+                        id = id,
+                        displayName = disp.ifBlank { id },
+                        badge = if (id.contains("pro", ignoreCase = true) && !id.contains("flash", ignoreCase = true)) "PRO" else "FAST",
+                        subtitle = desc.ifBlank { "Live Gemini API model" }.take(90),
+                        isProPlanOnly = id.contains("pro", ignoreCase = true) && !id.contains("flash", ignoreCase = true)
+                    )
+                }
+        }
+
+        return rawEntries.size to finalSpecs
+    }
+
+    /**
+     * Zero-token background sync of live server models for an already-verified saved API key
+     * (for example after an app restart).
+     */
+    suspend fun syncLiveModelsIfNeeded(apiKey: String, force: Boolean = false) = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.length < 20) return@withContext
+        if (!force && _tokenUsageState.value.discoveredModels.isNotEmpty()) return@withContext
+        runCatching {
+            val (totalCount, liveModels) = fetchLiveServerModels(cleanKey)
+            if (liveModels.isNotEmpty()) {
+                _tokenUsageState.update { state ->
+                    state.copy(
+                        discoveredServerModels = totalCount,
+                        discoveredModels = liveModels,
+                        unavailableModelIds = emptySet()
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Two-stage live verification & automatic Pro vs. Standard tier detection:
+     * 1. Queries ALL pages of `GET /v1beta/models?pageSize=1000&key=...` (0 tokens) to verify the API key
+     *    and dynamically load ONLY the real, active `generateContent` Gemini models supported by this key.
+     * 2. Sends a lightweight probe to a live Pro model to auto-detect paid/Pro tier access,
+     *    falling back to a live Standard Flash model to confirm Standard Free Tier execution.
+     */
+    suspend fun verifyAndDetectTier(
+        apiKey: String,
+        preferredModelId: String = DEFAULT_MODEL_ID
+    ): Result<GeminiKeyVerificationResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanKey = apiKey.trim()
+            require(cleanKey.length >= 20 && !cleanKey.contains(" ")) {
+                "Invalid API key format. Paste a valid Google Gemini API Key (starts with AIza…)."
+            }
+
+            // Fresh verification: clear any stale quota cooldowns & unavailable flags
+            _tokenUsageState.update {
+                it.copy(
+                    exhaustedUntilMs = emptyMap(),
+                    unavailableModelIds = emptySet(),
+                    lastQuotaErrorDetail = null
+                )
+            }
+
+            // Stage 1: Full paginated discovery of live generateContent models (0 token cost)
+            val (totalServerModels, liveModels) = fetchLiveServerModels(cleanKey)
+            require(liveModels.isNotEmpty()) {
+                "API Key returned no generateContent-capable Gemini models."
+            }
 
             _tokenUsageState.update {
                 it.copy(
-                    discoveredServerModels = serverModelIds.size,
-                    unavailableModelIds = missingFromServer
+                    discoveredServerModels = totalServerModels,
+                    discoveredModels = liveModels,
+                    unavailableModelIds = emptySet()
                 )
             }
 
             // Stage 2: Minimal probe to auto-detect whether Pro Plan quota is active.
-            // Use recordQuotaStatus = false during tier probing so a free-tier Pro check NEVER falsely
-            // marks models as "អស់ Token" before the user even uses them.
-            val probeParts = JSONArray().put(JSONObject().put("text", "Hi"))
+            // Use maxOutputTokens = 128 and NO thinkingConfig override so thinking models & non-thinking
+            // models both succeed cleanly without HTTP 400 or empty-token probe errors.
+            val probeParts = JSONArray().put(JSONObject().put("text", "Reply OK"))
             var detectedProTier = false
             var workingModel: GeminiModelSpec? = null
             val initialTokens = _tokenUsageState.value.sessionTotalTokens
 
-            if ("gemini-2.5-pro" in serverModelIds) {
+            val proProbeCandidate = liveModels.firstOrNull { it.id == "gemini-2.5-pro" }
+                ?: liveModels.firstOrNull { it.isProPlanOnly }
+
+            if (proProbeCandidate != null) {
                 try {
                     callGeminiGenerateContent(
                         apiKey = cleanKey,
-                        modelId = "gemini-2.5-pro",
+                        modelId = proProbeCandidate.id,
                         parts = probeParts,
                         jsonResponse = false,
-                        maxOutputTokens = 16,
+                        maxOutputTokens = 128,
                         recordQuotaStatus = false
                     )
                     detectedProTier = true
-                    workingModel = allModels.first { it.id == "gemini-2.5-pro" }
+                    workingModel = proProbeCandidate
                 } catch (_: Exception) {
                     detectedProTier = false
                 }
             }
 
             if (!detectedProTier) {
-                // Probe ONLY standard models that actually exist on server; stop at the first working one!
-                val freeCandidates = allModels.filter { !it.isProPlanOnly && it.id in serverModelIds }
+                val freeCandidates = liveModels.filter { !it.isProPlanOnly }.ifEmpty { liveModels }
                 var lastFree429Msg: String? = null
                 for (candidate in freeCandidates) {
                     try {
@@ -324,11 +591,10 @@ object GeminiAiEngine {
                             modelId = candidate.id,
                             parts = probeParts,
                             jsonResponse = false,
-                            maxOutputTokens = 16,
+                            maxOutputTokens = 128,
                             recordQuotaStatus = true
                         )
                         workingModel = candidate
-                        // Clear any transient notice once a working standard model is confirmed
                         _tokenUsageState.update { it.copy(lastQuotaErrorDetail = null) }
                         break
                     } catch (e: QuotaOrTierException) {
@@ -336,7 +602,7 @@ object GeminiAiEngine {
                             lastFree429Msg = e.message
                         }
                     } catch (_: Exception) {
-                        // Try next server-supported standard model
+                        // Try next live standard model
                     }
                 }
                 if (workingModel == null && lastFree429Msg != null) {
@@ -346,34 +612,32 @@ object GeminiAiEngine {
                 }
             }
 
-            val resolvedActive = workingModel
-                ?: availableModels(detectedProTier).firstOrNull { it.id in serverModelIds }
-                ?: resolveActiveModel(preferredModelId, detectedProTier)
-
+            val allowedForTier = availableModels(detectedProTier)
             val finalSelected = if (detectedProTier) {
-                resolveActiveModel(preferredModelId, true)
+                allowedForTier.firstOrNull { it.id == preferredModelId }
+                    ?: workingModel
+                    ?: allowedForTier.first()
             } else {
                 workingModel
-                    ?: availableModels(false).firstOrNull { it.id == preferredModelId && it.id in serverModelIds }
-                    ?: availableModels(false).firstOrNull { it.id in serverModelIds }
-                    ?: resolveActiveModel(preferredModelId, false)
+                    ?: allowedForTier.firstOrNull { it.id == preferredModelId }
+                    ?: allowedForTier.first()
             }
 
             val deltaTokens = (_tokenUsageState.value.sessionTotalTokens - initialTokens).toInt().coerceAtLeast(0)
 
             val tierLabel = if (detectedProTier) {
-                "PRO PLAN Detected (Pro + Standard models unlocked)"
+                "PRO PLAN Detected (${allowedForTier.size} live models ready)"
             } else if (workingModel != null) {
                 "STANDARD FREE TIER Verified · Ready: ${workingModel.displayName}"
             } else {
-                "Key Verified ✓ · Note: Google API returned 429 quota limit on Free Tier right now"
+                "Key Verified ✓ (${allowedForTier.size} models synced · Google returned 429 rate limit right now)"
             }
 
             GeminiKeyVerificationResult(
                 isVerified = true,
                 isProTier = detectedProTier,
                 activeModel = finalSelected,
-                discoveredModelCount = serverModelIds.size,
+                discoveredModelCount = totalServerModels,
                 probeTokensUsed = deltaTokens,
                 message = "Verified ✓ · $tierLabel"
             )
@@ -852,6 +1116,9 @@ object GeminiAiEngine {
         jsonResponse: Boolean,
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): GeminiCallOutcome {
+        // Ensure live server models are synced (0 tokens) so retired/saved IDs upgrade seamlessly
+        syncLiveModelsIfNeeded(apiKey)
+
         var currentModel = resolveActiveModel(initialModelId, isProPlan)
         var firstQuotaModel: GeminiModelSpec? = null
         var lastSwitchReason: String? = null
@@ -874,7 +1141,10 @@ object GeminiAiEngine {
                     switchReason = lastSwitchReason
                 )
             } catch (quotaErr: QuotaOrTierException) {
-                if (!autoSwitchOnQuota) {
+                // Always fall back on 404 model-unavailable even if auto-switch is OFF,
+                // and fall back on 429/503 whenever autoSwitchOnQuota is enabled.
+                val mustAllowFallback = quotaErr.httpCode == 404 || autoSwitchOnQuota
+                if (!mustAllowFallback) {
                     throw IllegalStateException(
                         "${currentModel.displayName}: ${quotaErr.message}. Enable 'Auto-Switch Model when Out of Tokens' in Settings or pick another model."
                     )
@@ -920,10 +1190,6 @@ object GeminiAiEngine {
                     put("temperature", 0.35)
                     if (maxOutputTokens != null) {
                         put("maxOutputTokens", maxOutputTokens)
-                        // Disable thinking tokens on 2.5 Flash probes so a 16-token probe succeeds cleanly
-                        if (modelId.startsWith("gemini-2.5-flash")) {
-                            put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
-                        }
                     }
                     if (jsonResponse) {
                         put("responseMimeType", "application/json")

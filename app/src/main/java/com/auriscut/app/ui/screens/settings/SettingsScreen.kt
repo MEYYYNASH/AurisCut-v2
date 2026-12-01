@@ -469,10 +469,18 @@ fun SettingsScreen(
                         // ── STRICT VERIFIED VISIBILITY GATE: Only show AI Models, Auto-Detected Plan & Token Tracker when Key is VERIFIED true! ──
                         if (settings.hasGeminiApiKey) {
                             val tokenState by com.auriscut.app.engine.GeminiAiEngine.tokenUsageState.collectAsState()
-                            val availableModels = remember(settings.geminiProPlanEnabled) {
+                            LaunchedEffect(settings.geminiApiKey, settings.hasGeminiApiKey) {
+                                com.auriscut.app.engine.GeminiAiEngine.syncLiveModelsIfNeeded(settings.geminiApiKey)
+                            }
+                            val availableModels = remember(settings.geminiProPlanEnabled, tokenState.discoveredModels) {
                                 com.auriscut.app.engine.GeminiAiEngine.availableModels(settings.geminiProPlanEnabled)
                             }
-                            val activeModelSpec = remember(settings.selectedGeminiModelId, settings.geminiProPlanEnabled) {
+                            val activeModelSpec = remember(
+                                settings.selectedGeminiModelId,
+                                settings.geminiProPlanEnabled,
+                                tokenState.discoveredModels,
+                                tokenState.unavailableModelIds
+                            ) {
                                 com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
                                     settings.selectedGeminiModelId,
                                     settings.geminiProPlanEnabled
