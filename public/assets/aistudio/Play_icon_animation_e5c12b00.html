@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Play icon animation</title>
+<style>
+:root{
+  --bg:#ecebe7; --muted:#8a8578; --shade:#7a5200;
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#141414;--muted:#8c8c8c;--shade:#ffb020;color-scheme:dark}
+}
+:root[data-theme="dark"]{--bg:#141414;--muted:#8c8c8c;--shade:#ffb020;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+html,body{height:100%;margin:0;overflow:hidden}
+body{
+  background:var(--bg);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-tap-highlight-color:transparent;user-select:none;
+}
+button{all:unset;cursor:pointer;display:block;width:min(88vw,440px);touch-action:manipulation;will-change:transform}
+button:focus-visible{outline:3px solid #ffb020;outline-offset:8px;border-radius:28px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+p{margin:6px 0 0;color:var(--muted);font-size:14px;letter-spacing:.02em;animation:fade 1s 3.4s both}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+</style>
+</head>
+<body>
+<button id="stage" aria-label="Replay animation">
+  <svg viewBox="-160 -149 1400 1400" role="img" aria-label="Yellow rounded square with a split play triangle">
+    <defs>
+      <radialGradient id="gl"><stop offset="0" stop-color="#ffb020" stop-opacity=".5"/><stop offset="1" stop-color="#ffb020" stop-opacity="0"/></radialGradient>
+      <radialGradient id="sh"><stop offset="0" style="stop-color:var(--shade)"/><stop offset="1" style="stop-color:var(--shade);stop-opacity:0"/></radialGradient>
+      <linearGradient id="shine" x1="0" x2="1" y1="0" y2="0">
+        <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".7"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="streak" x1="0" x2="1" y1="0" y2="0">
+        <stop offset="0" stop-color="#1c1503" stop-opacity="0"/><stop offset="1" stop-color="#1c1503" stop-opacity=".6"/>
+      </linearGradient>
+      <linearGradient id="gloss" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0" stop-color="#fff" stop-opacity=".3"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/>
+        <stop offset=".5" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".16"/>
+      </linearGradient>
+      <linearGradient id="rimg" gradientUnits="userSpaceOnUse" x1="0" y1="551" x2="1080" y2="551">
+        <stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/>
+        <stop offset=".5" stop-color="#fff" stop-opacity=".95"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+      </linearGradient>
+      <filter id="fs" x="-40%" y="-40%" width="180%" height="180%">
+        <feDropShadow id="fds" dx="0" dy="14" stdDeviation="12" flood-color="#5a3a00" flood-opacity=".5"/>
+      </filter>
+      <clipPath id="clip"><path id="clipp"/></clipPath>
+      <clipPath id="triclip"><path d="M413 313L794 551L413 789Z"/></clipPath>
+      <clipPath id="cA"><rect id="ra" transform="translate(638.7 464.3) rotate(133.6)" x="-700" y="0" width="1400" height="700"/></clipPath>
+      <clipPath id="cB"><rect id="rb" transform="translate(638.7 464.3) rotate(133.6)" x="-700" y="-700" width="1400" height="700"/></clipPath>
+    </defs>
+
+    <circle id="glow" cx="540" cy="551" r="760" fill="url(#gl)" opacity="0"/>
+    <ellipse id="shadow" cx="540" cy="1150" rx="380" ry="42" fill="url(#sh)" opacity="0"/>
+
+    <g id="world">
+      <path id="ring" fill="none" stroke="#ffb020" stroke-width="8" opacity="0"/>
+      <g id="dots"></g>
+      <g id="tile" transform="translate(540 551) scale(0) translate(-540 -551)">
+        <path id="tilep" fill="#ffb020"/>
+        <path id="glp" fill="url(#gloss)"/>
+        <g clip-path="url(#clip)">
+          <rect class="sk" y="364" height="14" rx="7" fill="url(#streak)"/>
+          <rect class="sk" y="449" height="14" rx="7" fill="url(#streak)"/>
+          <rect class="sk" y="544" height="14" rx="7" fill="url(#streak)"/>
+          <rect class="sk" y="629" height="14" rx="7" fill="url(#streak)"/>
+          <rect class="sk" y="714" height="14" rx="7" fill="url(#streak)"/>
+        </g>
+        <g id="tri">
+          <g id="pieces" filter="url(#fs)">
+            <g id="pa"><path d="M413 313L794 551L413 789Z" fill="#1c1503" clip-path="url(#cA)"/></g>
+            <g id="pb"><path d="M413 313L794 551L413 789Z" fill="#1c1503" clip-path="url(#cB)"/></g>
+            <line id="sl" x1="411.2" y1="703.4" x2="411.2" y2="703.4" stroke="#fff" stroke-width="8" stroke-linecap="round" clip-path="url(#triclip)" opacity="0"/>
+          </g>
+        </g>
+        <g clip-path="url(#clip)"><g transform="rotate(20 540 551)"><rect id="glint" x="-320" y="-300" width="170" height="1800" fill="url(#shine)" opacity="0"/></g></g>
+        <path id="rim" fill="none" stroke="url(#rimg)" stroke-width="8"/>
+      </g>
+    </g>
+  </svg>
+</button>
+<p>Tap to replay</p>
+
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var tileP=$('tilep'),glP=$('glp'),rimP=$('rim'),rimG=$('rimg'),clipP=$('clipp'),ringP=$('ring'),tile=$('tile'),tri=$('tri'),
+      pa=$('pa'),pb=$('pb'),ra=$('ra'),rb=$('rb'),sl=$('sl'),glint=$('glint'),glow=$('glow'),shadow=$('shadow'),
+      world=$('world'),fds=$('fds'),dotsG=$('dots'),stage=$('stage'),sks=document.querySelectorAll('.sk');
+  var lerp=function(a,b,t){return a+(b-a)*t},cl=function(x){return Math.min(1,Math.max(0,x))};
+  var seg=function(t,s,d){return cl((t-s)/d)};
+  var E={
+    back:function(t){var c=1.70158,c3=c+1;return 1+c3*Math.pow(t-1,3)+c*Math.pow(t-1,2)},
+    io:function(t){return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2},
+    out:function(t){return 1-Math.pow(1-t,3)},
+    out2:function(t){return 1-(1-t)*(1-t)},
+    inn:function(t){return t*t*t}
+  };
+  function squircle(k){
+    var cx=540,cy=551,T=11,B=1091,L=0,R=1080,a=190*k,b=lerp(298,193,k);
+    return 'M'+(cx-a)+' '+T+'H'+(cx+a)+'C'+(cx+a+b)+' '+T+' '+R+' '+(cy-a-b)+' '+R+' '+(cy-a)+
+      'V'+(cy+a)+'C'+R+' '+(cy+a+b)+' '+(cx+a+b)+' '+B+' '+(cx+a)+' '+B+
+      'H'+(cx-a)+'C'+(cx-a-b)+' '+B+' '+L+' '+(cy+a+b)+' '+L+' '+(cy+a)+
+      'V'+(cy-a)+'C'+L+' '+(cy-a-b)+' '+(cx-a-b)+' '+T+' '+(cx-a)+' '+T+'Z';
+  }
+  var final=squircle(1);clipP.setAttribute('d',final);ringP.setAttribute('d',final);
+  var ns='http://www.w3.org/2000/svg',dots=[],N=14,i,c;
+  for(i=0;i<N;i++){c=document.createElementNS(ns,'circle');c.setAttribute('fill','#ffb020');c.setAttribute('r','0');dotsG.appendChild(c);dots.push(c)}
+  var lens=[1,.7,.9,.6,.85];
+
+  var IDLE0=3.2,CYC=4.6;
+  function state(t){
+    var s={},p=seg(t,.95,.6),sp=0,w=0,imp=seg(t,1.55,.9);
+    s.sc=E.back(seg(t,.15,.6));s.k=E.io(seg(t,.6,.55));
+    s.pp=p;s.xin=-900*Math.pow(1-p,3);
+    if(t>=2.0){sp=seg(t,2.0,.9);if(sp>0)w=82*E.back(cl((sp-.12)/.55))}
+    if(t>=IDLE0){
+      var u=(t-IDLE0)%CYC;sp=0;imp=seg(u,2.62,.9);
+      if(u<2.2)w=82;
+      else if(u<2.45)w=lerp(82,102,E.out2(seg(u,2.2,.25)));
+      else if(u<2.62)w=lerp(102,0,E.inn(seg(u,2.45,.17)));
+      else if(u<2.95)w=0;
+      else{sp=seg(u,2.95,.9);w=82*E.back(cl((sp-.12)/.55))}
+    }
+    s.w=w;s.sp=sp;s.imp=imp;
+    return s;
+  }
+  var tf=function(x,y,r,s){return 'translate('+x+' '+y+') rotate('+r+') scale('+s+') translate('+(-x)+' '+(-y)+')'};
+
+  function render(t,press,cx,cy){
+    var s=state(t),d=squircle(s.k);
+    tileP.setAttribute('d',d);glP.setAttribute('d',d);rimP.setAttribute('d',d);
+    rimG.setAttribute('gradientTransform','rotate('+(t*120%360)+' 540 551)');
+    rimP.setAttribute('opacity',cl(s.sc)*.9);
+
+    var ia=s.imp>0&&s.imp<1,pulse=ia?.045*Math.sin(Math.PI*cl(s.imp*2.25)):0;
+    tile.setAttribute('transform',tf(540,551,0,Math.max(0,s.sc*(1+pulse)*(1-.06*press))));
+    var a=ia?10*Math.pow(1-cl(s.imp*2),2):0;
+    world.setAttribute('transform','translate('+(a*Math.sin(80*t)).toFixed(2)+' '+(a*Math.cos(61*t)).toFixed(2)+')');
+
+    tri.setAttribute('transform','translate('+(cx*1.8+s.xin).toFixed(2)+' '+(-cy*1.8).toFixed(2)+')');
+    fds.setAttribute('dx',-cx*1.2);fds.setAttribute('dy',14+cy*1.2);
+    var on=s.pp>0&&s.pp<1;
+    for(var j=0;j<5;j++){var L=on?760*lens[j]*Math.pow(1-s.pp,2):0;sks[j].setAttribute('x',413+s.xin-L);sks[j].setAttribute('width',L)}
+
+    var w=Math.max(0,s.w*(1-.7*press));
+    ra.setAttribute('y',w>1?w/2:-2);rb.setAttribute('height',w>1?700-w/2:702);
+    var sp=s.sp,off=sp>0&&sp<1?150*Math.sin(Math.PI*sp)*(1-sp):0;
+    pa.setAttribute('transform','translate('+(-.6894*off).toFixed(2)+' '+(.7246*off).toFixed(2)+')');
+    pb.setAttribute('transform','translate('+(.6894*off).toFixed(2)+' '+(-.7246*off).toFixed(2)+')');
+    var se=E.out(cl(sp/.2));
+    sl.setAttribute('x2',lerp(411.2,866.2,se));sl.setAttribute('y2',lerp(703.4,225.2,se));
+    sl.setAttribute('opacity',sp>0?1-seg(sp,.1,.4):0);
+
+    glint.setAttribute('x',lerp(-320,1450,E.io(s.imp)));glint.setAttribute('opacity',ia?1:0);
+    var e=E.out(s.imp);
+    ringP.setAttribute('transform',tf(540,551,0,lerp(.97,1.3,e)));
+    ringP.setAttribute('opacity',ia?.7*(1-e):0);
+    for(var m=0;m<N;m++){
+      var an=m/N*Math.PI*2+.2,R=650+130*e,dd=dots[m];
+      dd.setAttribute('cx',540+R*Math.cos(an));dd.setAttribute('cy',551+R*Math.sin(an));
+      dd.setAttribute('r',ia?(m%2?14:9)*(1-s.imp):0);
+    }
+    glow.setAttribute('opacity',cl(s.sc)*(1+4*pulse));
+    glow.setAttribute('transform',tf(540,551,0,.8+.2*cl(s.sc)));
+    shadow.setAttribute('opacity',.35*cl(s.sc));
+  }
+
+  var reduce=window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches;
+  if(reduce){render(IDLE0,0,0,0);return}
+
+  var t0=performance.now(),tx=0,ty=0,cx=0,cy=0,pt=0,press=0;
+  function tilt(e){
+    var r=stage.getBoundingClientRect();
+    var nx=((e.clientX-r.left)/r.width-.5)*2,ny=((e.clientY-r.top)/r.height-.5)*2;
+    tx=Math.max(-1,Math.min(1,nx))*12;ty=-Math.max(-1,Math.min(1,ny))*12;
+  }
+  var rest=function(){tx=0;ty=0};
+  addEventListener('pointermove',tilt);
+  stage.addEventListener('pointerdown',function(e){pt=1;tilt(e)});
+  addEventListener('pointerup',function(e){pt=0;if(e.pointerType==='touch')rest()});
+  addEventListener('pointercancel',function(){pt=0;rest()});
+  document.documentElement.addEventListener('mouseleave',rest);
+  stage.addEventListener('click',function(){t0=performance.now()});
+
+  (function loop(now){
+    cx+=(tx-cx)*.12;cy+=(ty-cy)*.12;press+=(pt-press)*.25;
+    stage.style.transform='perspective(900px) rotateX('+cy.toFixed(2)+'deg) rotateY('+cx.toFixed(2)+'deg)';
+    render((now-t0)/1000,press,cx,cy);
+    requestAnimationFrame(loop);
+  })(t0);
+})();
+</script>
+</body>
+</html>
