@@ -3105,7 +3105,13 @@ private fun AIStudioPanel(
             )
         }
 
-        // ── Primary AI Feature: AI Timed Video Captions (អក្សររត់តាមវីដេអូ) ──
+        // ── Primary AI Feature: AI Trend Timed Video & Sound Captions (អក្សររត់តាមវីដេអូ) ──
+        var selectedTrendMode by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND) }
+        var selectedAudioSource by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionAudioSource.AUTO) }
+        var captionTopicHint by remember { mutableStateOf("") }
+        var voiceoverTopicInput by remember { mutableStateOf("") }
+        var voiceoverPace by remember { mutableFloatStateOf(1.05f) }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3122,29 +3128,63 @@ private fun AIStudioPanel(
                 Icon(Icons.Outlined.ClosedCaption, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "AI Timed Video Captions (អក្សររត់តាមវីដេអូ)",
+                        text = "AI Trend Captions · អក្សររត់តាមសំឡេង & វីដេអូ",
                         style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                         color = textCol
                     )
                     Text(
-                        text = "Analyzes video audio/frames with ${activeModel.displayName} and generates synchronized running captions (${uiState.captionLanguage}).",
+                        text = "${selectedTrendMode.subtitle} · Decodes real MP3/WAV/Opus/AAC audio",
                         style = typography.caption,
                         color = muted
                     )
                 }
             }
+
+            // Caption Style Trend Mode Chips
+            StudioChipGroup(
+                items = com.auriscut.app.engine.AiCaptionTrendMode.entries,
+                selectedItem = selectedTrendMode,
+                labelOf = { it.label },
+                onSelect = { selectedTrendMode = it },
+                modifier = Modifier.testTag("ai_studio_caption_trend_mode_chips")
+            )
+
+            // Sound Source Picker (Auto / Audio Music Track / Video Voice)
+            StudioChipGroup(
+                items = com.auriscut.app.engine.AiCaptionAudioSource.entries,
+                selectedItem = selectedAudioSource,
+                labelOf = { it.label },
+                onSelect = { selectedAudioSource = it },
+                modifier = Modifier.testTag("ai_studio_caption_audio_source_chips")
+            )
+
+            StudioTextField(
+                value = captionTopicHint,
+                onValueChange = { captionTopicHint = it },
+                placeholder = "Optional: song name, lyrics hint, or topic…",
+                modifier = Modifier.fillMaxWidth().testTag("ai_studio_caption_hint_input")
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StudioActionButton(
-                    text = "Generate AI Captions (${uiState.captionLanguage})",
+                    text = "Generate ${selectedTrendMode.label} (${uiState.captionLanguage})",
                     icon = Icons.Outlined.AutoAwesome,
                     variant = StudioButtonVariant.PRIMARY,
+                    enabled = !uiState.tokenBudget.isLimitReached,
                     onClick = {
                         viewModel.generateAiTimedCaptionsFromVideo(
-                            style = CaptionStyle.CLEAN,
-                            wordHighlight = true
+                            scriptHint = captionTopicHint.trim(),
+                            style = if (selectedTrendMode == com.auriscut.app.engine.AiCaptionTrendMode.CLEAN_SUBTITLE) {
+                                CaptionStyle.CLEAN
+                            } else {
+                                CaptionStyle.BOLD
+                            },
+                            wordHighlight = true,
+                            trendMode = selectedTrendMode,
+                            audioSource = selectedAudioSource
                         )
                     },
                     modifier = Modifier.weight(1f).testTag("ai_studio_generate_video_captions")
@@ -3156,6 +3196,62 @@ private fun AIStudioPanel(
                     onClick = { viewModel.openSheet(EditorSheet.Captions) }
                 )
             }
+        }
+
+        // ── AI Trend Voiceover Sound + Synced Captions Generator ──
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(raised)
+                .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Trend Sound (Voiceover) + Synced Captions",
+                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    Text(
+                        text = "Writes a viral ${uiState.captionLanguage} script from your video, generates a voiceover audio clip, and syncs running captions.",
+                        style = typography.caption,
+                        color = muted
+                    )
+                }
+            }
+            StudioTextField(
+                value = voiceoverTopicInput,
+                onValueChange = { voiceoverTopicInput = it },
+                placeholder = "Topic or vibe (e.g. street food review, travel vlog…)",
+                modifier = Modifier.fillMaxWidth().testTag("ai_studio_voiceover_topic_input")
+            )
+            val paceOptions = remember { listOf("0.9x Calm" to 0.90f, "1.05x Trend" to 1.05f, "1.2x Fast" to 1.20f) }
+            StudioChipGroup(
+                items = paceOptions,
+                selectedItem = paceOptions.minByOrNull { kotlin.math.abs(it.second - voiceoverPace) } ?: paceOptions[1],
+                labelOf = { it.first },
+                onSelect = { voiceoverPace = it.second }
+            )
+            StudioActionButton(
+                text = "Generate AI Sound + Captions (${uiState.captionLanguage})",
+                icon = Icons.Outlined.GraphicEq,
+                variant = StudioButtonVariant.PRIMARY,
+                enabled = !uiState.tokenBudget.isLimitReached,
+                onClick = {
+                    viewModel.generateAiTrendSoundAndCaptions(
+                        topicHint = voiceoverTopicInput.trim(),
+                        speechRate = voiceoverPace
+                    )
+                },
+                modifier = Modifier.fillMaxWidth().testTag("ai_studio_generate_voiceover_sound_btn")
+            )
         }
 
         // ── AI Timed Caption Translator (Verified Key-Gated) ──

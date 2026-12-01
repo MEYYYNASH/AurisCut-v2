@@ -2012,9 +2012,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun generateAiTimedCaptionsFromVideo(
         scriptHint: String = "",
-        style: CaptionStyle = CaptionStyle.CLEAN,
+        style: CaptionStyle = CaptionStyle.BOLD,
         wordHighlight: Boolean = true,
-        fontSize: Float = 20f
+        fontSize: Float = 22f,
+        trendMode: com.auriscut.app.engine.AiCaptionTrendMode = com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND,
+        audioSource: com.auriscut.app.engine.AiCaptionAudioSource = com.auriscut.app.engine.AiCaptionAudioSource.AUTO
     ) {
         val state = _uiState.value
         val project = state.project ?: return
@@ -2036,7 +2038,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 activeBackgroundTask = com.auriscut.app.ui.components.StudioBackgroundTask(
                     id = "ai_timed_captions_${System.currentTimeMillis()}",
-                    title = "AI Captions · អក្សររត់តាមវីដេអូ",
+                    title = "AI ${trendMode.label} Captions · អក្សររត់តាមវីដេអូ",
                     stepMessage = "Starting ${initialModel.displayName}…",
                     progress = 0.05f,
                     modelLabel = initialModel.displayName,
@@ -2057,6 +2059,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 autoSwitchOnQuota = state.autoSwitchGeminiModel,
                 language = state.captionLanguage,
                 scriptHint = scriptHint,
+                trendMode = trendMode,
+                audioSource = audioSource,
                 onProgress = { progress, stepMsg, activeModel ->
                     _uiState.update { s ->
                         s.copy(
@@ -2079,36 +2083,54 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
             result.onSuccess { gen ->
                 val currentProj = _uiState.value.project ?: project
-                val subTrackIdx = currentProj.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
-                if (subTrackIdx >= 0) {
-                    val captionClips = gen.cues.map { cue ->
-                        val dur = (cue.endMs - cue.startMs).coerceIn(700L, 12_000L)
-                        Clip(
-                            id = UUID.randomUUID().toString(),
-                            label = "Sub: ${cue.text.take(18)}",
-                            type = ClipType.TEXT,
-                            startTimeMs = cue.startMs.coerceAtLeast(0L),
-                            durationMs = dur,
-                            sourceDurationMs = dur,
-                            textData = TextClipData(
-                                text = cue.text,
-                                fontSize = fontSize,
-                                fontWeight = if (style == CaptionStyle.BOLD) 800 else 700,
-                                isAllCaps = style == CaptionStyle.BOLD,
-                                color = if (style == CaptionStyle.OUTLINE) 0xFFFFFFFF else 0xFF0D0F14,
-                                backgroundColor = if (style == CaptionStyle.OUTLINE) 0x00000000 else 0xF5FFFFFF,
-                                wordHighlightEnabled = wordHighlight,
-                                captionStyle = style
-                            )
+                val effectiveStyle = if (trendMode == com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND && style == CaptionStyle.CLEAN) {
+                    CaptionStyle.BOLD
+                } else {
+                    style
+                }
+                val captionClips = gen.cues.map { cue ->
+                    val dur = (cue.endMs - cue.startMs).coerceIn(350L, 12_000L)
+                    Clip(
+                        id = UUID.randomUUID().toString(),
+                        label = "Sub: ${cue.text.take(18)}",
+                        type = ClipType.TEXT,
+                        startTimeMs = cue.startMs.coerceAtLeast(0L),
+                        durationMs = dur,
+                        sourceDurationMs = dur,
+                        textData = TextClipData(
+                            text = cue.text,
+                            fontSize = if (effectiveStyle == CaptionStyle.BOLD) fontSize.coerceAtLeast(22f) else fontSize,
+                            fontWeight = if (effectiveStyle == CaptionStyle.BOLD) 800 else 700,
+                            isAllCaps = false,
+                            color = if (effectiveStyle == CaptionStyle.OUTLINE || effectiveStyle == CaptionStyle.BOLD) 0xFFFFFFFF else 0xFF0D0F14,
+                            backgroundColor = when (effectiveStyle) {
+                                CaptionStyle.OUTLINE -> 0x00000000
+                                CaptionStyle.BOLD -> 0xCC111622
+                                else -> 0xF5FFFFFF
+                            },
+                            wordHighlightEnabled = wordHighlight,
+                            captionStyle = effectiveStyle
                         )
-                    }
-                    val updatedTracks = currentProj.tracks.toMutableList()
-                    updatedTracks[subTrackIdx] = updatedTracks[subTrackIdx].copy(clips = captionClips)
-                    commitProjectChange(
-                        currentProj.copy(tracks = updatedTracks),
-                        selectedClipId = captionClips.firstOrNull()?.id
                     )
                 }
+                val updatedTracks = currentProj.tracks.toMutableList()
+                val subTrackIdx = updatedTracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+                if (subTrackIdx >= 0) {
+                    updatedTracks[subTrackIdx] = updatedTracks[subTrackIdx].copy(clips = captionClips)
+                } else {
+                    updatedTracks.add(
+                        Track(
+                            id = UUID.randomUUID().toString(),
+                            name = "Captions",
+                            type = TrackType.SUBTITLE,
+                            clips = captionClips
+                        )
+                    )
+                }
+                commitProjectChange(
+                    currentProj.copy(tracks = updatedTracks),
+                    selectedClipId = captionClips.firstOrNull()?.id
+                )
 
                 val switchedMsg = gen.autoSwitchedFrom?.let {
                     "Auto-switched ${it.displayName} → ${gen.modelUsed.displayName}"
@@ -2116,7 +2138,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 _uiState.update { s ->
                     s.copy(
                         activeBackgroundTask = s.activeBackgroundTask?.copy(
-                            stepMessage = "Applied ${gen.cues.size} timed video captions (${state.captionLanguage})",
+                            stepMessage = "Applied ${gen.cues.size} ${trendMode.label} captions (${gen.audioSourceSummary})",
                             progress = 1f,
                             modelLabel = gen.modelUsed.displayName,
                             autoSwitchMessage = switchedMsg ?: lastAutoSwitchNotice,
@@ -2125,13 +2147,187 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     )
                 }
-                showBanner("AI generated ${gen.cues.size} timed captions (${gen.modelUsed.displayName})")
+                showBanner("AI generated ${gen.cues.size} ${trendMode.label} captions from ${gen.audioSourceSummary}")
                 delay(3200L)
                 _uiState.update { s ->
                     if (s.activeBackgroundTask?.isRunning == false) s.copy(activeBackgroundTask = null) else s
                 }
             }.onFailure { err ->
                 val errMsg = err.message ?: "AI Caption generation failed"
+                _uiState.update { s ->
+                    s.copy(
+                        activeBackgroundTask = s.activeBackgroundTask?.copy(
+                            stepMessage = errMsg,
+                            progress = 1f,
+                            isRunning = false,
+                            isError = true
+                        )
+                    )
+                }
+                showBanner(errMsg)
+            }
+        }
+    }
+
+    /**
+     * AI Trend Voiceover Sound + Synced Captions:
+     * Uses Gemini to write a punchy viral voiceover script for the timeline video, synthesizes a real
+     * `.wav` sound clip onto the Audio track, and places tightly synced viral trend captions on the Subtitle track.
+     */
+    fun generateAiTrendSoundAndCaptions(
+        topicHint: String = "",
+        speechRate: Float = 1.05f
+    ) {
+        val state = _uiState.value
+        val project = state.project ?: return
+        if (!state.hasGeminiApiKey) {
+            showBanner("Enter your Gemini API Key in Settings first")
+            return
+        }
+        if (state.tokenBudget.isLimitReached) {
+            showBanner("Token limit reached (0 remaining). Reset usage or raise your limit in Settings.")
+            return
+        }
+
+        activeAiTaskJob?.cancel()
+        val initialModel = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+            state.selectedGeminiModelId,
+            state.geminiProPlanEnabled
+        )
+        _uiState.update {
+            it.copy(
+                activeBackgroundTask = com.auriscut.app.ui.components.StudioBackgroundTask(
+                    id = "ai_voiceover_${System.currentTimeMillis()}",
+                    title = "AI Voiceover Sound + Trend Captions",
+                    stepMessage = "Crafting viral ${state.captionLanguage} script with ${initialModel.displayName}…",
+                    progress = 0.08f,
+                    modelLabel = initialModel.displayName,
+                    isRunning = true
+                )
+            )
+        }
+
+        activeAiTaskJob = viewModelScope.launch {
+            var lastAutoSwitchNotice: String? = null
+            com.auriscut.app.engine.GeminiAiEngine.generateAiVoiceoverAndCaptions(
+                context = getApplication(),
+                project = project,
+                selectedClip = state.selectedClip,
+                apiKey = state.geminiApiKey,
+                selectedModelId = state.selectedGeminiModelId,
+                isProPlan = state.geminiProPlanEnabled,
+                autoSwitchOnQuota = state.autoSwitchGeminiModel,
+                language = state.captionLanguage,
+                topicHint = topicHint,
+                speechRate = speechRate,
+                onProgress = { progress, stepMsg, activeModel ->
+                    _uiState.update { s ->
+                        s.copy(
+                            activeBackgroundTask = s.activeBackgroundTask?.copy(
+                                stepMessage = stepMsg,
+                                progress = progress,
+                                modelLabel = activeModel.displayName,
+                                autoSwitchMessage = lastAutoSwitchNotice,
+                                isRunning = true,
+                                isError = false
+                            )
+                        )
+                    }
+                },
+                onModelAutoSwitched = { from, to, _ ->
+                    settingsRepo.setSelectedGeminiModelId(to.id)
+                    lastAutoSwitchNotice = "Switched ${from.displayName} → ${to.displayName}"
+                }
+            ).onSuccess { vo ->
+                val currentProj = _uiState.value.project ?: project
+                val startOffset = vo.cues.firstOrNull()?.startMs ?: 0L
+                val voiceoverClip = Clip(
+                    id = UUID.randomUUID().toString(),
+                    label = "AI Voice (${state.captionLanguage})",
+                    type = ClipType.AUDIO,
+                    mediaUri = vo.audioFilePath,
+                    startTimeMs = startOffset,
+                    durationMs = vo.durationMs,
+                    sourceDurationMs = vo.durationMs,
+                    volume = 1.0f,
+                    fadeInMs = 120L,
+                    fadeOutMs = 180L
+                )
+                val captionClips = vo.cues.map { cue ->
+                    val dur = (cue.endMs - cue.startMs).coerceIn(350L, 12_000L)
+                    Clip(
+                        id = UUID.randomUUID().toString(),
+                        label = "Sub: ${cue.text.take(18)}",
+                        type = ClipType.TEXT,
+                        startTimeMs = cue.startMs.coerceAtLeast(0L),
+                        durationMs = dur,
+                        sourceDurationMs = dur,
+                        textData = TextClipData(
+                            text = cue.text,
+                            fontSize = 23f,
+                            fontWeight = 800,
+                            isAllCaps = false,
+                            color = 0xFFFFFFFF,
+                            backgroundColor = 0xCC111622,
+                            wordHighlightEnabled = true,
+                            captionStyle = CaptionStyle.BOLD
+                        )
+                    )
+                }
+
+                val updatedTracks = currentProj.tracks.toMutableList()
+                val audioIdx = updatedTracks.indexOfFirst { it.type == TrackType.AUDIO }
+                if (audioIdx >= 0) {
+                    val audioTrack = updatedTracks[audioIdx]
+                    updatedTracks[audioIdx] = audioTrack.copy(clips = audioTrack.clips + voiceoverClip)
+                } else {
+                    updatedTracks.add(
+                        Track(
+                            id = UUID.randomUUID().toString(),
+                            name = "AI Voiceover",
+                            type = TrackType.AUDIO,
+                            clips = listOf(voiceoverClip)
+                        )
+                    )
+                }
+                val subIdx = updatedTracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+                if (subIdx >= 0) {
+                    updatedTracks[subIdx] = updatedTracks[subIdx].copy(clips = captionClips)
+                } else {
+                    updatedTracks.add(
+                        Track(
+                            id = UUID.randomUUID().toString(),
+                            name = "Captions",
+                            type = TrackType.SUBTITLE,
+                            clips = captionClips
+                        )
+                    )
+                }
+
+                commitProjectChange(
+                    currentProj.copy(tracks = updatedTracks),
+                    selectedClipId = voiceoverClip.id
+                )
+
+                _uiState.update { s ->
+                    s.copy(
+                        activeBackgroundTask = s.activeBackgroundTask?.copy(
+                            stepMessage = "Added AI Voiceover sound + ${captionClips.size} synced viral captions",
+                            progress = 1f,
+                            modelLabel = vo.modelUsed.displayName,
+                            autoSwitchMessage = lastAutoSwitchNotice,
+                            isRunning = false,
+                            isError = false
+                        )
+                    )
+                }
+                showBanner("Generated AI Voiceover Sound + ${captionClips.size} synced captions")
+                delay(3200L)
+                _uiState.update { s ->
+                    if (s.activeBackgroundTask?.isRunning == false) s.copy(activeBackgroundTask = null) else s
+                }
+            }.onFailure { err ->
+                val errMsg = err.message ?: "AI Voiceover generation failed"
                 _uiState.update { s ->
                     s.copy(
                         activeBackgroundTask = s.activeBackgroundTask?.copy(

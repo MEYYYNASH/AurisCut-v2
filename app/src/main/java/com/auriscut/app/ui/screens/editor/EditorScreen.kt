@@ -583,10 +583,12 @@ fun EditorScreen(
                         hasGeminiApiKey = uiState.hasGeminiApiKey,
                         activeGeminiModelName = activeModel.displayName,
                         autoSwitchEnabled = uiState.autoSwitchGeminiModel,
-                        onGenerateAiVideoCaptions = {
+                        onGenerateAiVideoCaptions = { trendMode, audioSource ->
                             viewModel.generateAiTimedCaptionsFromVideo(
                                 style = captionStyleDraft,
-                                wordHighlight = captionWordHighlightDraft
+                                wordHighlight = captionWordHighlightDraft,
+                                trendMode = trendMode,
+                                audioSource = audioSource
                             )
                         },
                         onTranslateAiCaptions = {

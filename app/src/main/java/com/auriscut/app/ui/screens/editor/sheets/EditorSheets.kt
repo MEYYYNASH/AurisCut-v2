@@ -88,7 +88,7 @@ fun CaptionsFormSheetBody(
     hasGeminiApiKey: Boolean = false,
     activeGeminiModelName: String = "",
     autoSwitchEnabled: Boolean = true,
-    onGenerateAiVideoCaptions: (() -> Unit)? = null,
+    onGenerateAiVideoCaptions: ((com.auriscut.app.engine.AiCaptionTrendMode, com.auriscut.app.engine.AiCaptionAudioSource) -> Unit)? = null,
     onTranslateAiCaptions: (() -> Unit)? = null,
     onSwitchNextGeminiModel: (() -> Unit)? = null
 ) {
@@ -172,11 +172,27 @@ fun CaptionsFormSheetBody(
                 }
             }
 
+            var sheetTrendMode by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND) }
+            var sheetAudioSource by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionAudioSource.AUTO) }
+
+            StudioChipGroup(
+                items = com.auriscut.app.engine.AiCaptionTrendMode.entries,
+                selectedItem = sheetTrendMode,
+                labelOf = { it.label },
+                onSelect = { sheetTrendMode = it }
+            )
+            StudioChipGroup(
+                items = com.auriscut.app.engine.AiCaptionAudioSource.entries,
+                selectedItem = sheetAudioSource,
+                labelOf = { it.label },
+                onSelect = { sheetAudioSource = it }
+            )
+
             StudioActionButton(
-                text = "AI Generate Captions from Video ($captionLanguage)",
+                text = "AI Generate ${sheetTrendMode.label} ($captionLanguage)",
                 icon = Icons.Outlined.AutoAwesome,
                 variant = StudioButtonVariant.PRIMARY,
-                onClick = onGenerateAiVideoCaptions,
+                onClick = { onGenerateAiVideoCaptions(sheetTrendMode, sheetAudioSource) },
                 modifier = Modifier.fillMaxWidth().testTag("captions_ai_generate_video_button")
             )
             if (onTranslateAiCaptions != null) {

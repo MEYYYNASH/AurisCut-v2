@@ -8,6 +8,9 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
 import com.auriscut.app.data.model.Clip
 import com.auriscut.app.data.model.ClipType
@@ -31,9 +34,14 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
 import kotlin.math.roundToLong
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class GeminiModelSpec(
     val id: String,
@@ -77,6 +85,19 @@ data class GeminiKeyVerificationResult(
     val message: String
 )
 
+enum class AiCaptionTrendMode(val label: String, val subtitle: String) {
+    VIRAL_TREND("Viral Trend", "2–4 word TikTok/Reels karaoke bursts"),
+    EXACT_LYRICS("Song / Lyrics", "Exact vocal & lyric sync for music"),
+    CLEAN_SUBTITLE("Clean Sub", "4–7 word readable speech subtitles"),
+    VIRAL_HOOK("Viral Hook", "Scroll-stopping hook + story captions")
+}
+
+enum class AiCaptionAudioSource(val label: String) {
+    AUTO("Auto Sound"),
+    AUDIO_TRACK("Audio / Music Track"),
+    VIDEO_AUDIO("Video Voice")
+}
+
 data class AiTimedCaptionCue(
     val startMs: Long,
     val endMs: Long,
@@ -87,7 +108,17 @@ data class AiCaptionGenerationResult(
     val cues: List<AiTimedCaptionCue>,
     val modelUsed: GeminiModelSpec,
     val autoSwitchedFrom: GeminiModelSpec? = null,
-    val switchReason: String? = null
+    val switchReason: String? = null,
+    val audioSourceSummary: String = ""
+)
+
+data class AiVoiceoverResult(
+    val audioFilePath: String,
+    val durationMs: Long,
+    val scriptText: String,
+    val cues: List<AiTimedCaptionCue>,
+    val modelUsed: GeminiModelSpec,
+    val autoSwitchedFrom: GeminiModelSpec? = null
 )
 
 data class AiEnhancementResult(
@@ -677,8 +708,9 @@ object GeminiAiEngine {
     ): Result<String> = verifyAndDetectTier(apiKey, selectedModelId).map { it.message }
 
     /**
-     * Generates timed running video captions (អក្សររត់តាមវីដេអូ) from the active project's video/audio clips
-     * using the user's Gemini API key, with live progress callbacks and automatic model fallback when out of tokens.
+     * Generates timed running video captions (អក្សររត់តាមវីដេអូ) from the active project's sound/audio
+     * and video tracks using the user's Gemini API key, with universal codec decoding (MP3/Opus/WebM/WAV/AAC),
+     * Viral Trend / Song Lyrics modes, JSON responseSchema enforcement, and automatic model fallback.
      */
     suspend fun generateTimedVideoCaptions(
         context: Context,
@@ -690,6 +722,8 @@ object GeminiAiEngine {
         autoSwitchOnQuota: Boolean,
         language: String,
         scriptHint: String = "",
+        trendMode: AiCaptionTrendMode = AiCaptionTrendMode.VIRAL_TREND,
+        audioSource: AiCaptionAudioSource = AiCaptionAudioSource.AUTO,
         onProgress: suspend (progress: Float, stepMessage: String, activeModel: GeminiModelSpec) -> Unit,
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): Result<AiCaptionGenerationResult> = withContext(Dispatchers.IO) {
@@ -699,83 +733,195 @@ object GeminiAiEngine {
             require(cleanKey.isNotBlank()) { "Enter your Gemini API Key in Settings first." }
 
             var activeModel = resolveActiveModel(selectedModelId, isProPlan)
-            onProgress(0.10f, "1/3 Inspecting timeline media for audio & speech…", activeModel)
+            onProgress(0.10f, "1/3 Inspecting timeline sound & video tracks…", activeModel)
 
-            // Find the primary clip to transcribe (selected video/audio clip or first video/audio clip in timeline)
             val allClips = project.tracks.flatMap { it.clips }
-            val targetClip = selectedClip?.takeIf { it.type == ClipType.VIDEO || it.type == ClipType.AUDIO }
-                ?: allClips.firstOrNull { it.type == ClipType.VIDEO && it.mediaUri.isNotBlank() }
+            val activeAudioClips = allClips
+                .filter { it.type == ClipType.AUDIO && it.mediaUri.isNotBlank() && !it.isMuted && it.volume > 0.02f }
+                .sortedBy { it.startTimeMs }
+            val anyAudioClip = activeAudioClips.firstOrNull()
                 ?: allClips.firstOrNull { it.type == ClipType.AUDIO && it.mediaUri.isNotBlank() }
+            val activeVideoClips = allClips
+                .filter { it.type == ClipType.VIDEO && it.mediaUri.isNotBlank() }
+                .sortedBy { it.startTimeMs }
+            val primaryVideoClip = selectedClip?.takeIf { it.type == ClipType.VIDEO && it.mediaUri.isNotBlank() }
+                ?: activeVideoClips.firstOrNull()
+            val primaryAudioClip = selectedClip?.takeIf { it.type == ClipType.AUDIO && it.mediaUri.isNotBlank() }
+                ?: anyAudioClip
 
-            val totalDurationMs = (targetClip?.durationMs ?: project.duration).coerceIn(3_000L, 180_000L)
-            val clipStartOffsetMs = targetClip?.startTimeMs ?: 0L
+            // Smart audio source priority:
+            // - AUDIO_TRACK: prioritize Audio/Music track first
+            // - VIDEO_AUDIO: prioritize Video track audio first
+            // - AUTO: if an Audio clip is selected, OR if the video is muted/silent and an Audio/Music track exists,
+            //   transcribe the Audio/Music track first; otherwise try Video audio and fall back to Audio track!
+            val candidateOrder: List<Clip> = when (audioSource) {
+                AiCaptionAudioSource.AUDIO_TRACK -> listOfNotNull(primaryAudioClip, primaryVideoClip)
+                AiCaptionAudioSource.VIDEO_AUDIO -> listOfNotNull(primaryVideoClip, primaryAudioClip)
+                AiCaptionAudioSource.AUTO -> {
+                    when {
+                        selectedClip?.type == ClipType.AUDIO && selectedClip.mediaUri.isNotBlank() ->
+                            listOfNotNull(selectedClip, primaryVideoClip)
+                        primaryAudioClip != null && (primaryVideoClip == null || primaryVideoClip.isMuted || primaryVideoClip.volume <= 0.05f) ->
+                            listOfNotNull(primaryAudioClip, primaryVideoClip)
+                        primaryAudioClip != null && primaryVideoClip != null ->
+                            // If a separate song/voiceover clip exists alongside video, try unmuted video first;
+                            // if video audio is silent or absent, automatically fall back to the audio clip.
+                            listOf(primaryVideoClip, primaryAudioClip)
+                        else -> listOfNotNull(primaryVideoClip, primaryAudioClip)
+                    }
+                }
+            }.distinctBy { it.id }
+
+            var chosenAudioClip: Clip? = null
+            var extractedAudio: Pair<String, String>? = null
+
+            for (cand in candidateOrder) {
+                coroutineContext.ensureActive()
+                val durCap = cand.durationMs.coerceIn(2_000L, 90_000L)
+                onProgress(
+                    0.24f,
+                    "1/3 Decoding real sound from \"${cand.label.ifBlank { "Audio" }.take(20)}\"…",
+                    activeModel
+                )
+                val decoded = extractClipAudioBase64(
+                    context = context,
+                    mediaUriString = cand.mediaUri,
+                    trimStartMs = cand.trimStartMs,
+                    maxDurationMs = durCap,
+                    preferDirectAudioFile = cand.type == ClipType.AUDIO
+                )
+                if (decoded != null) {
+                    chosenAudioClip = cand
+                    extractedAudio = decoded
+                    break
+                }
+            }
+
+            val anchorClip = chosenAudioClip ?: candidateOrder.firstOrNull()
+            val totalDurationMs = (anchorClip?.durationMs ?: project.duration).coerceIn(3_000L, 180_000L)
+            val clipStartOffsetMs = anchorClip?.startTimeMs ?: 0L
 
             val parts = JSONArray()
-
-            // Step 1: Extract real audio track segment (or video frames fallback) to send to Gemini
             var attachedMediaDescription = "Timeline duration: ${totalDurationMs}ms."
-            if (targetClip != null && targetClip.mediaUri.isNotBlank()) {
-                onProgress(0.26f, "1/3 Extracting audio stream from \"${targetClip.label.ifBlank { "Clip" }.take(20)}\"…", activeModel)
-                val extractedAudioBase64 = extractClipAudioBase64(
-                    context = context,
-                    mediaUriString = targetClip.mediaUri,
-                    trimStartMs = targetClip.trimStartMs,
-                    maxDurationMs = totalDurationMs.coerceAtMost(45_000L)
+            var audioSourceSummary = "Visual Frames"
+
+            if (extractedAudio != null && chosenAudioClip != null) {
+                parts.put(
+                    JSONObject().put(
+                        "inline_data",
+                        JSONObject()
+                            .put("mime_type", extractedAudio.first)
+                            .put("data", extractedAudio.second)
+                    )
                 )
-                if (extractedAudioBase64 != null) {
+                audioSourceSummary = if (chosenAudioClip.type == ClipType.AUDIO) {
+                    "Audio Track (${chosenAudioClip.label.take(16)})"
+                } else {
+                    "Video Sound (${chosenAudioClip.label.take(16)})"
+                }
+                attachedMediaDescription =
+                    "Attached REAL decoded audio (${extractedAudio.first}) from \"${chosenAudioClip.label}\" " +
+                        "covering 0ms to ${totalDurationMs.coerceAtMost(90_000L)}ms (full clip duration: ${totalDurationMs}ms)."
+            }
+
+            // Attach 3 visual keyframes from the video clip (even when audio is present) so Gemini has full visual context
+            if (primaryVideoClip != null && primaryVideoClip.mediaUri.isNotBlank()) {
+                onProgress(0.36f, "1/3 Sampling video keyframes for visual trend context…", activeModel)
+                val frameBase64List = extractVideoFramesBase64(
+                    context = context,
+                    mediaUriString = primaryVideoClip.mediaUri,
+                    trimStartMs = primaryVideoClip.trimStartMs,
+                    durationMs = primaryVideoClip.durationMs.coerceAtLeast(1000L),
+                    maxFrames = if (extractedAudio != null) 2 else 4
+                )
+                frameBase64List.forEach { b64 ->
                     parts.put(
                         JSONObject().put(
                             "inline_data",
                             JSONObject()
-                                .put("mime_type", extractedAudioBase64.first)
-                                .put("data", extractedAudioBase64.second)
+                                .put("mime_type", "image/jpeg")
+                                .put("data", b64)
                         )
                     )
-                    attachedMediaDescription = "Attached real audio track from clip \"${targetClip.label}\" (duration ${totalDurationMs}ms)."
-                } else if (targetClip.type == ClipType.VIDEO) {
-                    onProgress(0.32f, "1/3 Sampling video keyframes for visual captioning…", activeModel)
-                    val frameBase64List = extractVideoFramesBase64(
-                        context = context,
-                        mediaUriString = targetClip.mediaUri,
-                        trimStartMs = targetClip.trimStartMs,
-                        durationMs = totalDurationMs
-                    )
-                    frameBase64List.forEach { b64 ->
-                        parts.put(
-                            JSONObject().put(
-                                "inline_data",
-                                JSONObject()
-                                    .put("mime_type", "image/jpeg")
-                                    .put("data", b64)
-                            )
-                        )
-                    }
-                    if (frameBase64List.isNotEmpty()) {
-                        attachedMediaDescription = "Attached ${frameBase64List.size} video frames from clip \"${targetClip.label}\" (duration ${totalDurationMs}ms)."
-                    }
+                }
+                if (extractedAudio == null && frameBase64List.isNotEmpty()) {
+                    attachedMediaDescription =
+                        "No audible speech track found; attached ${frameBase64List.size} video frames from \"${primaryVideoClip.label}\" (duration ${totalDurationMs}ms)."
                 }
             }
 
             coroutineContext.ensureActive()
-            onProgress(0.48f, "2/3 Generating timed captions ($language) with ${activeModel.displayName}…", activeModel)
+            onProgress(
+                0.50f,
+                "2/3 Generating ${trendMode.label} captions ($language) with ${activeModel.displayName}…",
+                activeModel
+            )
 
-            val desiredCueCount = (totalDurationMs / 2400L).toInt().coerceIn(2, 24)
+            val modeInstructions = when (trendMode) {
+                AiCaptionTrendMode.VIRAL_TREND -> """
+                    STYLE: VIRAL TIKTOK / REELS / CAPCUT TREND CAPTIONS
+                    - Listen carefully to the EXACT spoken words / lyrics in the attached audio and align EVERY cue's startMs and endMs tightly to when those exact words are actually spoken or sung!
+                    - Break speech/lyrics into fast, high-retention 2 to 4 word bursts (0.7s to 2.0s per cue) so captions run smoothly like trending TikTok/CapCut karaoke subtitles.
+                    - Preserve natural Khmer script if language is Khmer (never transliterate Khmer into Latin letters unless English words are spoken).
+                    - Only add subtle expressive punctuation or 1 relevant emoji on peak hook lines when natural.
+                    - Do NOT invent random unrelated sentences when real speech or song vocals are audible.
+                """.trimIndent()
+
+                AiCaptionTrendMode.EXACT_LYRICS -> """
+                    STYLE: EXACT SONG LYRICS & VOCAL SYNC
+                    - Listen closely to the singing vocals and rhythm in the attached audio.
+                    - Transcribe the EXACT sung lyrics line-by-line or phrase-by-phrase with tight millisecond timestamps matching vocal onset (startMs) and release (endMs).
+                    - Skip long purely instrumental intros/breaks instead of filling silence with fake text.
+                    - Output clean, poetic lyric lines (3 to 7 words per cue) in $language.
+                """.trimIndent()
+
+                AiCaptionTrendMode.CLEAN_SUBTITLE -> """
+                    STYLE: CLEAN PROFESSIONAL SUBTITLES
+                    - Accurately transcribe the spoken audio in $language with clean punctuation and natural phrasing (4 to 8 words per cue).
+                    - Match startMs and endMs precisely to the speaker's actual voice timing.
+                """.trimIndent()
+
+                AiCaptionTrendMode.VIRAL_HOOK -> """
+                    STYLE: VIRAL HOOK + TRENDING STORYTELLING
+                    - Start with a scroll-stopping 0–2s hook caption, then deliver punchy 2 to 5 word trending creator captions synced to the audio beat and video scenes in $language.
+                    - Keep every line energetic, modern, and native-sounding for TikTok/Reels/Shorts audiences.
+                """.trimIndent()
+            }
+
             val promptText = buildString {
-                appendLine("You are AURIScut's professional AI Video Caption & Subtitle Engine (អក្សររត់តាមវីដេអូ).")
+                appendLine("You are AURIScut's Studio-Grade AI Audio-to-Caption Engine (អក្សររត់តាមវីដេអូ).")
                 appendLine(attachedMediaDescription)
                 appendLine("Target caption language: $language.")
                 if (scriptHint.isNotBlank()) {
-                    appendLine("User script / topic context: $scriptHint")
+                    appendLine("Creator topic / lyrics hint: $scriptHint")
                 }
-                appendLine("Task: Transcribe the spoken audio (or if instrumental/silent, write natural, engaging, beat-synced running video captions matching the video/song) in $language.")
-                appendLine("Requirements:")
-                appendLine("1. Return ONLY a valid JSON array of objects, with no markdown fences.")
-                appendLine("2. Each object MUST have: \"startMs\" (integer milliseconds from 0 to $totalDurationMs), \"endMs\" (integer milliseconds, greater than startMs), and \"text\" (short, punchy subtitle line of 3 to 9 words suitable for mobile running video captions).")
-                appendLine("3. Generate roughly $desiredCueCount sequential, non-overlapping cues covering 0ms to ${totalDurationMs}ms.")
-                appendLine("Example output format:")
-                appendLine("[{\"startMs\":0,\"endMs\":2200,\"text\":\"...\"},{\"startMs\":2200,\"endMs\":4500,\"text\":\"...\"}]")
+                appendLine()
+                appendLine(modeInstructions)
+                appendLine()
+                appendLine("STRICT JSON OUTPUT RULES:")
+                appendLine("1. Return ONLY a JSON array of caption objects: [{\"startMs\": 0, \"endMs\": 1400, \"text\": \"...\"}, ...].")
+                appendLine("2. startMs and endMs MUST be INTEGER MILLISECONDS within 0..$totalDurationMs, strictly increasing, non-overlapping, with endMs > startMs.")
+                appendLine("3. Every cue must contain real words heard in the audio (or matched to the visual scenes if the clip is purely instrumental/silent).")
             }
             parts.put(JSONObject().put("text", promptText))
+
+            val captionResponseSchema = JSONObject().apply {
+                put("type", "ARRAY")
+                put(
+                    "items",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject()
+                                .put("startMs", JSONObject().put("type", "INTEGER"))
+                                .put("endMs", JSONObject().put("type", "INTEGER"))
+                                .put("text", JSONObject().put("type", "STRING"))
+                        )
+                        put("required", JSONArray().put("startMs").put("endMs").put("text"))
+                    }
+                )
+            }
 
             val (rawResponseText, usedModel, switchedFrom, switchReason) = executeWithAutoSwitch(
                 apiKey = cleanKey,
@@ -784,11 +930,13 @@ object GeminiAiEngine {
                 autoSwitchOnQuota = autoSwitchOnQuota,
                 parts = parts,
                 jsonResponse = true,
+                responseSchema = captionResponseSchema,
+                temperature = if (trendMode == AiCaptionTrendMode.VIRAL_HOOK) 0.45 else 0.15,
                 onModelAutoSwitched = { from, to, reason ->
                     activeModel = to
                     onModelAutoSwitched(from, to, reason)
                     onProgress(
-                        0.62f,
+                        0.66f,
                         "Token limit on ${from.displayName} → Auto-switched to ${to.displayName}…",
                         to
                     )
@@ -796,22 +944,279 @@ object GeminiAiEngine {
             )
 
             coroutineContext.ensureActive()
-            onProgress(0.86f, "3/3 Synchronizing timed captions to timeline…", usedModel)
+            onProgress(0.88f, "3/3 Synchronizing ${trendMode.label} captions to timeline…", usedModel)
 
             val parsedCues = parseTimedCaptionsJson(
                 rawText = rawResponseText,
                 totalDurationMs = totalDurationMs,
-                clipStartOffsetMs = clipStartOffsetMs
+                clipStartOffsetMs = clipStartOffsetMs,
+                splitForViralTrend = (trendMode == AiCaptionTrendMode.VIRAL_TREND)
             )
-            require(parsedCues.isNotEmpty()) { "Gemini returned an empty caption list. Please try again." }
+            require(parsedCues.isNotEmpty()) {
+                "Gemini returned no captions for this clip. Try switching Audio Source or adding a short topic hint."
+            }
 
-            onProgress(1.0f, "Generated ${parsedCues.size} timed captions with ${usedModel.displayName}", usedModel)
+            onProgress(
+                1.0f,
+                "Generated ${parsedCues.size} ${trendMode.label} captions from $audioSourceSummary",
+                usedModel
+            )
             AiCaptionGenerationResult(
                 cues = parsedCues,
                 modelUsed = usedModel,
                 autoSwitchedFrom = switchedFrom,
-                switchReason = switchReason
+                switchReason = switchReason,
+                audioSourceSummary = audioSourceSummary
             )
+        }
+    }
+
+    /**
+     * AI Trend Voiceover Sound + Synced Captions Generator:
+     * 1. Analyzes the video frames + optional topic prompt with Gemini to write a punchy viral voiceover script.
+     * 2. Synthesizes a real `.wav` voiceover audio track via Android TextToSpeech (`synthesizeToFile`).
+     * 3. Measures exact `.wav` duration and builds millisecond-synced viral trend captions matching the voiceover.
+     */
+    suspend fun generateAiVoiceoverAndCaptions(
+        context: Context,
+        project: Project,
+        selectedClip: Clip?,
+        apiKey: String,
+        selectedModelId: String,
+        isProPlan: Boolean,
+        autoSwitchOnQuota: Boolean,
+        language: String,
+        topicHint: String,
+        speechRate: Float = 1.05f,
+        onProgress: suspend (progress: Float, stepMessage: String, activeModel: GeminiModelSpec) -> Unit,
+        onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
+    ): Result<AiVoiceoverResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            attachTokenBudgetStore(context)
+            val cleanKey = apiKey.trim()
+            require(cleanKey.isNotBlank()) { "Enter your Gemini API Key in Settings first." }
+
+            var activeModel = resolveActiveModel(selectedModelId, isProPlan)
+            onProgress(0.14f, "1/3 Analyzing video scenes to craft viral voiceover script…", activeModel)
+
+            val allClips = project.tracks.flatMap { it.clips }
+            val videoClip = selectedClip?.takeIf { it.type == ClipType.VIDEO && it.mediaUri.isNotBlank() }
+                ?: allClips.firstOrNull { it.type == ClipType.VIDEO && it.mediaUri.isNotBlank() }
+            val targetDurationSec = ((videoClip?.durationMs ?: project.duration).coerceIn(5_000L, 45_000L) / 1000L).toInt()
+            val targetWords = (targetDurationSec * 2.4f).toInt().coerceIn(10, 95)
+
+            val parts = JSONArray()
+            if (videoClip != null) {
+                val frames = extractVideoFramesBase64(
+                    context = context,
+                    mediaUriString = videoClip.mediaUri,
+                    trimStartMs = videoClip.trimStartMs,
+                    durationMs = videoClip.durationMs.coerceAtLeast(1000L),
+                    maxFrames = 3
+                )
+                frames.forEach { b64 ->
+                    parts.put(
+                        JSONObject().put(
+                            "inline_data",
+                            JSONObject()
+                                .put("mime_type", "image/jpeg")
+                                .put("data", b64)
+                        )
+                    )
+                }
+            }
+
+            val prompt = buildString {
+                appendLine("You are a viral TikTok/Reels scriptwriter & voiceover director.")
+                appendLine("Target language: $language.")
+                appendLine("Target spoken duration: ~$targetDurationSec seconds (roughly $targetWords words).")
+                if (topicHint.isNotBlank()) {
+                    appendLine("Creator topic / style prompt: $topicHint")
+                }
+                appendLine("Task: Write a natural, high-retention, trending spoken voiceover script that matches the video scenes and topic.")
+                appendLine("Return ONLY valid JSON: {\"script\": \"full spoken voiceover text without emojis or stage directions\", \"phrases\": [\"short 2-4 word viral caption burst 1\", \"burst 2\", ...]}")
+                appendLine("Rules:")
+                appendLine("1. Do NOT put emojis, brackets, or [music] cues in \"script\" so Text-to-Speech reads it smoothly.")
+                appendLine("2. \"phrases\" must cover the exact words of \"script\" split into punchy 2-4 word caption bursts in order.")
+            }
+            parts.put(JSONObject().put("text", prompt))
+
+            val voSchema = JSONObject().apply {
+                put("type", "OBJECT")
+                put(
+                    "properties",
+                    JSONObject()
+                        .put("script", JSONObject().put("type", "STRING"))
+                        .put(
+                            "phrases",
+                            JSONObject()
+                                .put("type", "ARRAY")
+                                .put("items", JSONObject().put("type", "STRING"))
+                        )
+                )
+                put("required", JSONArray().put("script").put("phrases"))
+            }
+
+            onProgress(0.38f, "2/3 Writing trending $language voiceover with ${activeModel.displayName}…", activeModel)
+            val (rawJson, usedModel, switchedFrom, _) = executeWithAutoSwitch(
+                apiKey = cleanKey,
+                initialModelId = activeModel.id,
+                isProPlan = isProPlan,
+                autoSwitchOnQuota = autoSwitchOnQuota,
+                parts = parts,
+                jsonResponse = true,
+                responseSchema = voSchema,
+                temperature = 0.55,
+                onModelAutoSwitched = { from, to, reason ->
+                    activeModel = to
+                    onModelAutoSwitched(from, to, reason)
+                    onProgress(0.50f, "Switched to ${to.displayName}…", to)
+                }
+            )
+
+            val cleaned = stripMarkdownCodeFences(rawJson)
+            val obj = runCatching { JSONObject(cleaned) }.getOrNull()
+            val scriptText = obj?.optString("script", "")?.trim().orEmpty()
+                .ifBlank { cleaned.take(400).trim() }
+            require(scriptText.isNotBlank()) { "Gemini did not return a voiceover script." }
+
+            val phrases = mutableListOf<String>()
+            val phrasesArr = obj?.optJSONArray("phrases")
+            if (phrasesArr != null) {
+                for (i in 0 until phrasesArr.length()) {
+                    val line = phrasesArr.optString(i, "").trim()
+                    if (line.isNotBlank()) phrases.add(line)
+                }
+            }
+            if (phrases.isEmpty()) {
+                val words = scriptText.split(Regex("\\s+")).filter { it.isNotBlank() }
+                words.chunked(3).forEach { chunk -> phrases.add(chunk.joinToString(" ")) }
+            }
+
+            coroutineContext.ensureActive()
+            onProgress(0.68f, "3/3 Synthesizing crisp voiceover sound (.wav)…", usedModel)
+
+            val outDir = File(context.filesDir, "ai_voiceovers").apply { mkdirs() }
+            val outFile = File(outDir, "ai_voiceover_${System.currentTimeMillis()}.wav")
+            val synthesized = synthesizeSpeechToWav(
+                context = context,
+                text = scriptText,
+                language = language,
+                speechRate = speechRate.coerceIn(0.75f, 1.45f),
+                outputFile = outFile
+            )
+            require(synthesized && outFile.exists() && outFile.length() > 1024L) {
+                "Could not synthesize voiceover sound on this device. Check that Android Text-to-Speech is installed."
+            }
+
+            val actualDurationMs = measureAudioDurationMs(outFile.absolutePath)
+                .coerceIn(1_500L, 120_000L)
+
+            // Build proportional millisecond-synced viral trend caption cues matching exact audio length
+            val weights = phrases.map { p -> p.length.coerceAtLeast(3).toDouble() }
+            val totalWeight = weights.sum().coerceAtLeast(1.0)
+            val startOffsetMs = videoClip?.startTimeMs ?: 0L
+            var cursorMs = startOffsetMs
+            val syncedCues = phrases.mapIndexed { idx, phrase ->
+                val sliceMs = if (idx == phrases.lastIndex) {
+                    (startOffsetMs + actualDurationMs - cursorMs).coerceAtLeast(400L)
+                } else {
+                    ((weights[idx] / totalWeight) * actualDurationMs).roundToLong().coerceAtLeast(380L)
+                }
+                val cueStart = cursorMs
+                val cueEnd = (cueStart + sliceMs).coerceAtMost(startOffsetMs + actualDurationMs)
+                cursorMs = cueEnd
+                AiTimedCaptionCue(
+                    startMs = cueStart,
+                    endMs = cueEnd.coerceAtLeast(cueStart + 350L),
+                    text = phrase
+                )
+            }
+
+            onProgress(1.0f, "Generated voiceover sound + ${syncedCues.size} synced captions", usedModel)
+            AiVoiceoverResult(
+                audioFilePath = outFile.absolutePath,
+                durationMs = actualDurationMs,
+                scriptText = scriptText,
+                cues = syncedCues,
+                modelUsed = usedModel,
+                autoSwitchedFrom = switchedFrom
+            )
+        }
+    }
+
+    private suspend fun synthesizeSpeechToWav(
+        context: Context,
+        text: String,
+        language: String,
+        speechRate: Float,
+        outputFile: File
+    ): Boolean = withTimeoutOrNull(35_000L) {
+        suspendCancellableCoroutine { cont ->
+            var ttsRef: TextToSpeech? = null
+            val utteranceId = "auris_vo_${System.currentTimeMillis()}"
+            ttsRef = TextToSpeech(context.applicationContext) { status ->
+                val engine = ttsRef
+                if (status != TextToSpeech.SUCCESS || engine == null) {
+                    runCatching { engine?.shutdown() }
+                    if (cont.isActive) cont.resume(false)
+                    return@TextToSpeech
+                }
+                val desiredLocale = when (language.lowercase()) {
+                    "khmer" -> Locale("km", "KH")
+                    "thai" -> Locale("th", "TH")
+                    "vietnamese" -> Locale("vi", "VN")
+                    "japanese" -> Locale.JAPANESE
+                    "korean" -> Locale.KOREAN
+                    "chinese" -> Locale.SIMPLIFIED_CHINESE
+                    "french" -> Locale.FRENCH
+                    "spanish" -> Locale("es", "ES")
+                    else -> Locale.US
+                }
+                val langSupport = engine.setLanguage(desiredLocale)
+                if (langSupport == TextToSpeech.LANG_MISSING_DATA || langSupport == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    engine.setLanguage(Locale.US)
+                }
+                engine.setSpeechRate(speechRate)
+                engine.setPitch(1.02f)
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) {}
+                    override fun onDone(id: String?) {
+                        runCatching { engine.shutdown() }
+                        if (cont.isActive) cont.resume(outputFile.exists() && outputFile.length() > 1024L)
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(id: String?) {
+                        runCatching { engine.shutdown() }
+                        if (cont.isActive) cont.resume(false)
+                    }
+                    override fun onError(id: String?, errorCode: Int) {
+                        runCatching { engine.shutdown() }
+                        if (cont.isActive) cont.resume(false)
+                    }
+                })
+                val res = engine.synthesizeToFile(text, Bundle(), outputFile, utteranceId)
+                if (res != TextToSpeech.SUCCESS) {
+                    runCatching { engine.shutdown() }
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+            cont.invokeOnCancellation {
+                runCatching { ttsRef?.stop() }
+                runCatching { ttsRef?.shutdown() }
+            }
+        }
+    } ?: false
+
+    private fun measureAudioDurationMs(filePath: String): Long {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(filePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5_000L
+        } catch (_: Exception) {
+            5_000L
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
@@ -1137,6 +1542,8 @@ object GeminiAiEngine {
         autoSwitchOnQuota: Boolean,
         parts: JSONArray,
         jsonResponse: Boolean,
+        responseSchema: JSONObject? = null,
+        temperature: Double = 0.25,
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): GeminiCallOutcome {
         // Pre-call DataStore token budget guard: prevent outgoing API calls once the token limit is reached
@@ -1160,7 +1567,9 @@ object GeminiAiEngine {
                     apiKey = apiKey,
                     modelId = currentModel.id,
                     parts = parts,
-                    jsonResponse = jsonResponse
+                    jsonResponse = jsonResponse,
+                    responseSchema = responseSchema,
+                    temperature = temperature
                 )
                 return GeminiCallOutcome(
                     responseText = text,
@@ -1200,7 +1609,9 @@ object GeminiAiEngine {
         parts: JSONArray,
         jsonResponse: Boolean,
         maxOutputTokens: Int? = null,
-        recordQuotaStatus: Boolean = true
+        recordQuotaStatus: Boolean = true,
+        responseSchema: JSONObject? = null,
+        temperature: Double = 0.25
     ): String {
         val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
         val payload = JSONObject().apply {
@@ -1215,12 +1626,15 @@ object GeminiAiEngine {
             put(
                 "generationConfig",
                 JSONObject().apply {
-                    put("temperature", 0.35)
+                    put("temperature", temperature)
                     if (maxOutputTokens != null) {
                         put("maxOutputTokens", maxOutputTokens)
                     }
                     if (jsonResponse) {
                         put("responseMimeType", "application/json")
+                        if (responseSchema != null) {
+                            put("responseSchema", responseSchema)
+                        }
                     }
                 }
             )
@@ -1228,8 +1642,8 @@ object GeminiAiEngine {
 
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 45_000
+            connectTimeout = 25_000
+            readTimeout = 90_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
@@ -1337,7 +1751,24 @@ object GeminiAiEngine {
             val firstCandidate = candidates?.optJSONObject(0)
             val content = firstCandidate?.optJSONObject("content")
             val respParts = content?.optJSONArray("parts")
-            val text = respParts?.optJSONObject(0)?.optString("text").orEmpty().trim()
+            // Gemini 2.5 / 3.0 thinking models may put chain-of-thought in parts[0] with "thought": true;
+            // always prefer non-thought text parts so JSON responses are never truncated or lost!
+            val nonThoughtTexts = mutableListOf<String>()
+            val fallbackTexts = mutableListOf<String>()
+            if (respParts != null) {
+                for (i in 0 until respParts.length()) {
+                    val partObj = respParts.optJSONObject(i) ?: continue
+                    val partText = partObj.optString("text", "").trim()
+                    if (partText.isBlank()) continue
+                    if (partObj.optBoolean("thought", false)) {
+                        fallbackTexts.add(partText)
+                    } else {
+                        nonThoughtTexts.add(partText)
+                    }
+                }
+            }
+            val text = nonThoughtTexts.joinToString("\n").trim()
+                .ifBlank { fallbackTexts.lastOrNull().orEmpty().trim() }
             if (text.isBlank() && maxOutputTokens == null) {
                 throw IllegalStateException("Gemini ($modelId) returned an empty response.")
             }
@@ -1348,16 +1779,90 @@ object GeminiAiEngine {
     }
 
     /**
-     * Extracts a compact `.m4a` (`audio/mp4`) segment from a video or audio clip so Gemini can
-     * directly listen to the audio and produce exact timed captions.
+     * Universal Android audio extractor for Gemini multimodal audio transcription:
+     * 1. Direct read for compact native audio files (MP3, M4A, AAC, WAV, OGG, FLAC, WebM) when untrimmed.
+     * 2. Fast AAC pass-through `.m4a` muxer with normalized keyframe flags.
+     * 3. Universal `MediaCodec` decoder -> 16kHz Mono 16-bit PCM WAV (`audio/wav`) fallback so MP3, Opus,
+     *    Vorbis, YouTube/TikTok downloads, and non-AAC videos ALWAYS produce crystal-clear audio for Gemini.
      */
     private fun extractClipAudioBase64(
         context: Context,
         mediaUriString: String,
         trimStartMs: Long,
+        maxDurationMs: Long,
+        preferDirectAudioFile: Boolean = false
+    ): Pair<String, String>? {
+        // Path 1: Fast direct read for standalone audio files under 4.5MB when starting near 0ms
+        if (preferDirectAudioFile && trimStartMs <= 250L) {
+            val direct = readDirectAudioIfCompact(context, mediaUriString, maxBytes = 4_500_000L)
+            if (direct != null) return direct
+        }
+
+        // Path 2: Fast AAC pass-through muxing (only when track is actually AAC / audio/mp4a-latm)
+        val aacMuxed = extractAacPassThroughBase64(context, mediaUriString, trimStartMs, maxDurationMs)
+        if (aacMuxed != null) return aacMuxed
+
+        // Path 3: Universal MediaCodec PCM -> 16kHz Mono WAV decoder (works for MP3, Opus, OGG, WAV, WebM, etc.)
+        return decodeClipTo16kMonoWavBase64(context, mediaUriString, trimStartMs, maxDurationMs)
+    }
+
+    private fun readDirectAudioIfCompact(
+        context: Context,
+        mediaUriString: String,
+        maxBytes: Long
+    ): Pair<String, String>? {
+        return try {
+            val lower = mediaUriString.lowercase()
+            val guessedMime = when {
+                lower.endsWith(".mp3") -> "audio/mp3"
+                lower.endsWith(".wav") -> "audio/wav"
+                lower.endsWith(".ogg") || lower.endsWith(".opus") -> "audio/ogg"
+                lower.endsWith(".flac") -> "audio/flac"
+                lower.endsWith(".aac") -> "audio/aac"
+                lower.endsWith(".m4a") || lower.endsWith(".mp4") -> "audio/mp4"
+                lower.endsWith(".webm") -> "audio/webm"
+                else -> null
+            }
+            if (mediaUriString.startsWith("/")) {
+                val file = File(mediaUriString)
+                if (!file.exists() || file.length() < 512L || file.length() > maxBytes) return null
+                val mime = guessedMime ?: return null
+                mime to Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+            } else {
+                val uri = Uri.parse(mediaUriString)
+                val resolvedMime = context.contentResolver.getType(uri)
+                    ?.takeIf { it.startsWith("audio/") }
+                    ?: guessedMime
+                    ?: return null
+                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                } ?: return null
+                if (bytes.size < 512) return null
+                val normalizedMime = if (resolvedMime == "audio/mpeg") "audio/mp3" else resolvedMime
+                normalizedMime to Base64.encodeToString(bytes, Base64.NO_WRAP)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun extractAacPassThroughBase64(
+        context: Context,
+        mediaUriString: String,
+        trimStartMs: Long,
         maxDurationMs: Long
     ): Pair<String, String>? {
-        val tempOut = File(context.cacheDir, "ai_caption_audio_${System.currentTimeMillis()}.m4a")
+        val tempOut = File(context.cacheDir, "ai_caption_aac_${System.currentTimeMillis()}.m4a")
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         try {
@@ -1372,7 +1877,7 @@ object GeminiAiEngine {
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
-                if (mime.startsWith("audio/")) {
+                if (mime.equals(MediaFormat.MIMETYPE_AUDIO_AAC, ignoreCase = true)) {
                     audioTrackIndex = i
                     audioFormat = format
                     break
@@ -1382,7 +1887,7 @@ object GeminiAiEngine {
 
             extractor.selectTrack(audioTrackIndex)
             val startUs = trimStartMs.coerceAtLeast(0L) * 1000L
-            val endUs = startUs + (maxDurationMs.coerceIn(2_000L, 45_000L) * 1000L)
+            val endUs = startUs + (maxDurationMs.coerceIn(2_000L, 90_000L) * 1000L)
             if (startUs > 0L) {
                 extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
@@ -1395,8 +1900,8 @@ object GeminiAiEngine {
             val info = MediaCodec.BufferInfo()
             var wroteAny = false
             var totalBytes = 0L
-            // Cap inline audio at ~3.5MB so base64 upload stays fast on mobile connections
-            val maxBytes = 3_500_000L
+            var lastPtsUs = -1L
+            val maxBytes = 4_200_000L
 
             while (true) {
                 val sampleSize = extractor.readSampleData(buffer, 0)
@@ -1404,14 +1909,22 @@ object GeminiAiEngine {
                 val sampleTimeUs = extractor.sampleTime
                 if (sampleTimeUs > endUs) break
                 if (sampleTimeUs >= startUs) {
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = (sampleTimeUs - startUs).coerceAtLeast(0L)
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(outTrack, buffer, info)
-                    wroteAny = true
-                    totalBytes += sampleSize
-                    if (totalBytes >= maxBytes) break
+                    val pts = (sampleTimeUs - startUs).coerceAtLeast(0L)
+                    if (pts >= lastPtsUs) {
+                        info.offset = 0
+                        info.size = sampleSize
+                        info.presentationTimeUs = pts
+                        info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                            MediaCodec.BUFFER_FLAG_KEY_FRAME
+                        } else {
+                            0
+                        }
+                        muxer.writeSampleData(outTrack, buffer, info)
+                        lastPtsUs = pts
+                        wroteAny = true
+                        totalBytes += sampleSize
+                        if (totalBytes >= maxBytes) break
+                    }
                 }
                 extractor.advance()
             }
@@ -1420,16 +1933,186 @@ object GeminiAiEngine {
             muxer.release()
             muxer = null
 
-            if (!wroteAny || !tempOut.exists() || tempOut.length() < 256L) return null
+            if (!wroteAny || !tempOut.exists() || tempOut.length() < 512L) return null
             val bytes = tempOut.readBytes()
-            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            return "audio/mp4" to b64
+            return "audio/mp4" to Base64.encodeToString(bytes, Base64.NO_WRAP)
         } catch (_: Exception) {
             return null
         } finally {
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
             runCatching { if (tempOut.exists()) tempOut.delete() }
+        }
+    }
+
+    /**
+     * Decodes ANY Android-supported audio codec (MP3, Opus, Vorbis, WebM, WAV, FLAC, AMR, AAC)
+     * into a compact 16kHz Mono 16-bit PCM WAV file (`audio/wav`) and skips completely silent tracks.
+     */
+    private fun decodeClipTo16kMonoWavBase64(
+        context: Context,
+        mediaUriString: String,
+        trimStartMs: Long,
+        maxDurationMs: Long
+    ): Pair<String, String>? {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            if (mediaUriString.startsWith("/")) {
+                extractor.setDataSource(mediaUriString)
+            } else {
+                extractor.setDataSource(context, Uri.parse(mediaUriString), null)
+            }
+
+            var audioTrackIndex = -1
+            var audioFormat: MediaFormat? = null
+            var audioMime = ""
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) {
+                    audioTrackIndex = i
+                    audioFormat = format
+                    audioMime = mime
+                    break
+                }
+            }
+            if (audioTrackIndex < 0 || audioFormat == null || audioMime.isBlank()) return null
+
+            extractor.selectTrack(audioTrackIndex)
+            val startUs = trimStartMs.coerceAtLeast(0L) * 1000L
+            val endUs = startUs + (maxDurationMs.coerceIn(2_000L, 90_000L) * 1000L)
+            if (startUs > 0L) {
+                extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+
+            var srcSampleRate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+            var srcChannels = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+            val targetSampleRate = 16_000
+            val maxPcmBytes = 3_000_000 // ~93 seconds of 16kHz 16-bit mono PCM
+
+            codec = MediaCodec.createDecoderByType(audioMime).apply {
+                configure(audioFormat, null, null, 0)
+                start()
+            }
+
+            val pcmOut = ByteArrayOutputStream(256 * 1024)
+            val bufferInfo = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var resampleAcc = 0.0
+            var peakAmplitude = 0
+            var idleCycles = 0
+
+            while (!outputDone && pcmOut.size() < maxPcmBytes && idleCycles < 200) {
+                if (!inputDone) {
+                    val inIdx = codec.dequeueInputBuffer(8_000L)
+                    if (inIdx >= 0) {
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            inBuf.clear()
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            val sampleTimeUs = extractor.sampleTime
+                            if (sampleSize < 0 || sampleTimeUs > endUs) {
+                                codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                codec.queueInputBuffer(inIdx, 0, sampleSize, sampleTimeUs, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outIdx = codec.dequeueOutputBuffer(bufferInfo, 8_000L)
+                when {
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        val outFmt = codec.outputFormat
+                        if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                            srcSampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                            srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+                        }
+                    }
+                    outIdx >= 0 -> {
+                        idleCycles = 0
+                        val outBuf = codec.getOutputBuffer(outIdx)
+                        if (outBuf != null && bufferInfo.size > 0 && bufferInfo.presentationTimeUs >= startUs - 50_000L) {
+                            outBuf.position(bufferInfo.offset)
+                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                            val shortBuf = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                            val frameCount = shortBuf.remaining() / srcChannels
+                            val step = srcSampleRate.toDouble() / targetSampleRate.toDouble()
+
+                            var f = 0
+                            while (f < frameCount && pcmOut.size() < maxPcmBytes) {
+                                var sum = 0
+                                for (c in 0 until srcChannels) {
+                                    sum += shortBuf.get(f * srcChannels + c).toInt()
+                                }
+                                val mono = (sum / srcChannels).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                                val absVal = kotlin.math.abs(mono)
+                                if (absVal > peakAmplitude) peakAmplitude = absVal
+
+                                resampleAcc += 1.0
+                                if (resampleAcc >= step) {
+                                    resampleAcc -= step
+                                    pcmOut.write(mono and 0xFF)
+                                    pcmOut.write((mono shr 8) and 0xFF)
+                                }
+                                f++
+                            }
+                        }
+                        codec.releaseOutputBuffer(outIdx, false)
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                    else -> {
+                        idleCycles++
+                    }
+                }
+            }
+
+            val pcmBytes = pcmOut.toByteArray()
+            // Skip completely silent tracks so AUTO mode can seamlessly fall back to the Audio/Music track!
+            if (pcmBytes.size < 4_000 || peakAmplitude < 120) return null
+
+            val wavBytes = wrapPcmAsWav(pcmBytes, sampleRate = targetSampleRate, channels = 1, bitsPerSample = 16)
+            return "audio/wav" to Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        } catch (_: Exception) {
+            return null
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun wrapPcmAsWav(pcm: ByteArray, sampleRate: Int, channels: Int, bitsPerSample: Int): ByteArray {
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val blockAlign = channels * bitsPerSample / 8
+        val dataSize = pcm.size
+        val chunkSize = 36 + dataSize
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray(Charsets.US_ASCII))
+            putInt(chunkSize)
+            put("WAVE".toByteArray(Charsets.US_ASCII))
+            put("fmt ".toByteArray(Charsets.US_ASCII))
+            putInt(16)
+            putShort(1.toShort()) // PCM
+            putShort(channels.toShort())
+            putInt(sampleRate)
+            putInt(byteRate)
+            putShort(blockAlign.toShort())
+            putShort(bitsPerSample.toShort())
+            put("data".toByteArray(Charsets.US_ASCII))
+            putInt(dataSize)
+        }.array()
+        return ByteArray(44 + dataSize).also { out ->
+            System.arraycopy(header, 0, out, 0, 44)
+            System.arraycopy(pcm, 0, out, 44, dataSize)
         }
     }
 
@@ -1467,49 +2150,132 @@ object GeminiAiEngine {
         return result
     }
 
+    private fun parseFlexibleTimestampMs(item: JSONObject, keys: List<String>, fallback: Long): Long {
+        for (key in keys) {
+            if (!item.has(key) || item.isNull(key)) continue
+            val raw = item.opt(key) ?: continue
+            when (raw) {
+                is Number -> return raw.toDouble().roundToLong().coerceAtLeast(0L)
+                is String -> {
+                    val trimmed = raw.trim()
+                    trimmed.toDoubleOrNull()?.let { return it.roundToLong().coerceAtLeast(0L) }
+                    // Parse MM:SS.mmm or HH:MM:SS.mmm
+                    if (trimmed.contains(":")) {
+                        val segs = trimmed.split(":")
+                        val parsedSec = when (segs.size) {
+                            2 -> (segs[0].toDoubleOrNull() ?: 0.0) * 60.0 + (segs[1].toDoubleOrNull() ?: 0.0)
+                            3 -> (segs[0].toDoubleOrNull() ?: 0.0) * 3600.0 + (segs[1].toDoubleOrNull() ?: 0.0) * 60.0 + (segs[2].toDoubleOrNull() ?: 0.0)
+                            else -> null
+                        }
+                        if (parsedSec != null) return (parsedSec * 1000.0).roundToLong().coerceAtLeast(0L)
+                    }
+                }
+            }
+        }
+        return fallback
+    }
+
     private fun parseTimedCaptionsJson(
         rawText: String,
         totalDurationMs: Long,
-        clipStartOffsetMs: Long
+        clipStartOffsetMs: Long,
+        splitForViralTrend: Boolean = false
     ): List<AiTimedCaptionCue> {
         val cleaned = stripMarkdownCodeFences(rawText)
-        val arrayText = when {
-            cleaned.startsWith("[") -> cleaned
-            cleaned.contains("[") && cleaned.contains("]") -> {
-                cleaned.substring(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1)
+
+        // Extract JSONArray whether model returned a bare [...] array or {"captions": [...]} wrapper
+        val parsedArray: JSONArray? = runCatching {
+            when {
+                cleaned.startsWith("[") -> JSONArray(cleaned)
+                cleaned.startsWith("{") -> {
+                    val obj = JSONObject(cleaned)
+                    obj.optJSONArray("captions")
+                        ?: obj.optJSONArray("cues")
+                        ?: obj.optJSONArray("subtitles")
+                        ?: obj.optJSONArray("items")
+                }
+                cleaned.contains("[") && cleaned.contains("]") -> {
+                    JSONArray(cleaned.substring(cleaned.indexOf('['), cleaned.lastIndexOf(']') + 1))
+                }
+                else -> null
             }
-            else -> cleaned
+        }.getOrNull()
+
+        val rawCues = mutableListOf<Triple<Long, Long, String>>()
+        if (parsedArray != null) {
+            for (i in 0 until parsedArray.length()) {
+                val item = parsedArray.optJSONObject(i) ?: continue
+                val text = (item.optString("text", "").ifBlank { item.optString("caption", "") }).trim()
+                if (text.isBlank()) continue
+                val startVal = parseFlexibleTimestampMs(
+                    item,
+                    listOf("startMs", "start_ms", "start", "fromMs", "from"),
+                    fallback = i * 1600L
+                )
+                val endVal = parseFlexibleTimestampMs(
+                    item,
+                    listOf("endMs", "end_ms", "end", "toMs", "to"),
+                    fallback = startVal + 1400L
+                )
+                rawCues.add(Triple(startVal, endVal, text))
+            }
         }
 
-        val cues = mutableListOf<AiTimedCaptionCue>()
-        runCatching {
-            val arr = JSONArray(arrayText)
-            for (i in 0 until arr.length()) {
-                val item = arr.optJSONObject(i) ?: continue
-                val text = item.optString("text", "").trim()
-                if (text.isBlank()) continue
-                val rawStart = item.optLong("startMs", i * 2400L).coerceAtLeast(0L)
-                val rawEnd = item.optLong("endMs", rawStart + 2200L).coerceAtLeast(rawStart + 800L)
-                cues.add(
+        // Auto-detect if Gemini returned timestamps in seconds instead of milliseconds
+        val maxObservedEnd = rawCues.maxOfOrNull { maxOf(it.first, it.second) } ?: 0L
+        val scaleFactor = if (rawCues.size >= 2 && totalDurationMs >= 3_000L && maxObservedEnd in 1L..((totalDurationMs / 1000L) + 10L)) {
+            1000L
+        } else {
+            1L
+        }
+
+        val normalized = mutableListOf<AiTimedCaptionCue>()
+        val sortedRaw = rawCues.sortedBy { it.first }
+        var prevEndLocal = 0L
+        for ((sRaw, eRaw, txt) in sortedRaw) {
+            val sScaled = (sRaw * scaleFactor).coerceIn(0L, (totalDurationMs - 400L).coerceAtLeast(0L))
+            val sFinal = maxOf(sScaled, prevEndLocal).coerceAtMost((totalDurationMs - 350L).coerceAtLeast(0L))
+            val eScaled = (eRaw * scaleFactor).coerceAtMost(totalDurationMs)
+            val eFinal = maxOf(eScaled, sFinal + 420L).coerceAtMost(totalDurationMs)
+            prevEndLocal = eFinal
+
+            // In Viral Trend mode, split overly long 7+ word lines into snappy 3-4 word karaoke bursts
+            val words = txt.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (splitForViralTrend && words.size >= 7 && (eFinal - sFinal) >= 1_400L) {
+                val chunks = words.chunked(3)
+                val chunkDur = ((eFinal - sFinal) / chunks.size).coerceAtLeast(420L)
+                var cur = sFinal
+                chunks.forEachIndexed { idx, chunkWords ->
+                    val chunkEnd = if (idx == chunks.lastIndex) eFinal else (cur + chunkDur).coerceAtMost(eFinal)
+                    normalized.add(
+                        AiTimedCaptionCue(
+                            startMs = clipStartOffsetMs + cur,
+                            endMs = clipStartOffsetMs + chunkEnd.coerceAtLeast(cur + 350L),
+                            text = chunkWords.joinToString(" ")
+                        )
+                    )
+                    cur = chunkEnd
+                }
+            } else {
+                normalized.add(
                     AiTimedCaptionCue(
-                        startMs = clipStartOffsetMs + rawStart.coerceAtMost((totalDurationMs - 600L).coerceAtLeast(0L)),
-                        endMs = clipStartOffsetMs + rawEnd.coerceAtMost(totalDurationMs),
-                        text = text
+                        startMs = clipStartOffsetMs + sFinal,
+                        endMs = clipStartOffsetMs + eFinal,
+                        text = txt
                     )
                 )
             }
         }
 
-        if (cues.isEmpty()) {
-            // Fallback: split lines if model returned plain lines instead of JSON array
+        if (normalized.isEmpty()) {
             val lines = cleaned.lines()
                 .map { it.trim().removePrefix("- ").removePrefix("* ").trim('"') }
                 .filter { it.isNotBlank() && !it.startsWith("{") && !it.startsWith("[") && !it.startsWith("]") }
             if (lines.isNotEmpty()) {
-                val segDur = (totalDurationMs / lines.size).coerceIn(1400L, 4500L)
+                val segDur = (totalDurationMs / lines.size).coerceIn(900L, 3_500L)
                 var cursor = clipStartOffsetMs
                 lines.forEach { line ->
-                    cues.add(
+                    normalized.add(
                         AiTimedCaptionCue(
                             startMs = cursor,
                             endMs = cursor + segDur,
@@ -1520,7 +2286,7 @@ object GeminiAiEngine {
                 }
             }
         }
-        return cues
+        return normalized
     }
 
     private fun stripMarkdownCodeFences(raw: String): String =
