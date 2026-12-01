@@ -705,6 +705,7 @@ fun YouTubeAudioSearchSheetBody(
 
     // Audio Preview & Add state
     var playingTrackId by remember { mutableStateOf<String?>(null) }
+    var loadingPreviewTrackId by remember { mutableStateOf<String?>(null) }
     var previewProgress by remember { mutableFloatStateOf(0f) }
     var previewElapsedSec by remember { mutableIntStateOf(0) }
     var previewTotalSec by remember { mutableIntStateOf(30) }
@@ -721,20 +722,21 @@ fun YouTubeAudioSearchSheetBody(
         }
         mediaPlayerRef.value = null
         playingTrackId = null
+        loadingPreviewTrackId = null
         previewProgress = 0f
         previewElapsedSec = 0
     }
 
     fun togglePreview(track: OnlineAudioTrack) {
-        if (playingTrackId == track.id) {
+        if (playingTrackId == track.id || loadingPreviewTrackId == track.id) {
             stopPreview()
             return
         }
         stopPreview()
-        playingTrackId = track.id
+        loadingPreviewTrackId = track.id
         scope.launch {
-            val playableSource = AudioSearchRepository.ensurePlayablePreviewUrl(context, track)
             runCatching {
+                val playableSource = AudioSearchRepository.ensurePlayablePreviewUrl(context, track)
                 val mp = MediaPlayer().apply {
                     setAudioAttributes(
                         AudioAttributes.Builder()
@@ -744,25 +746,32 @@ fun YouTubeAudioSearchSheetBody(
                     )
                     setDataSource(playableSource)
                     setOnPreparedListener { player ->
-                        val durSec = (player.duration / 1000).coerceIn(5, 180)
+                        loadingPreviewTrackId = null
+                        playingTrackId = track.id
+                        val durSec = (player.duration / 1000).coerceIn(5, 600)
                         previewTotalSec = durSec
                         player.start()
                     }
                     setOnCompletionListener {
                         playingTrackId = null
+                        loadingPreviewTrackId = null
                         previewProgress = 0f
                         previewElapsedSec = 0
                     }
                     setOnErrorListener { _, _, _ ->
                         playingTrackId = null
+                        loadingPreviewTrackId = null
                         previewProgress = 0f
                         true
                     }
                     prepareAsync()
                 }
                 mediaPlayerRef.value = mp
-            }.onFailure {
+            }.onFailure { err ->
+                loadingPreviewTrackId = null
                 playingTrackId = null
+                val msg = err.message ?: "Could not load audio preview"
+                if (activeTab == AudioSheetTab.LINK_IMPORT) linkError = msg else searchError = msg
             }
         }
     }
@@ -832,13 +841,23 @@ fun YouTubeAudioSearchSheetBody(
         scope.launch {
             isResolvingLink = true
             linkError = null
-            statusMessage = null
+            statusMessage = "Extracting exact audio from link…"
             AudioSearchRepository.resolveMusicFromLink(trimmed)
                 .onSuccess { resolved ->
                     resolvedLink = resolved
-                    statusMessage = "Resolved ${resolved.platform.label} music — tap Preview or Add"
+                    statusMessage = "Downloading exact ${resolved.platform.label} audio stream…"
+                    runCatching {
+                        AudioSearchRepository.ensurePlayablePreviewUrl(context, resolved.primaryTrack)
+                    }.onSuccess {
+                        statusMessage = "Exact ${resolved.platform.label} audio ready — playing preview"
+                        togglePreview(resolved.primaryTrack)
+                    }.onFailure { dlErr ->
+                        statusMessage = null
+                        linkError = dlErr.message ?: "Resolved metadata, but could not download audio stream"
+                    }
                 }
                 .onFailure { err ->
+                    statusMessage = null
                     linkError = err.message ?: "Could not resolve music link"
                 }
             isResolvingLink = false
@@ -1171,9 +1190,9 @@ fun YouTubeAudioSearchSheetBody(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 val sampleLinks = listOf(
-                    "TikTok Viral Sound" to "https://www.tiktok.com/music/Phonk-Slowed-Viral-7341928371",
-                    "YouTube Music Hit" to "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-                    "TikTok Lo-Fi Beat" to "https://www.tiktok.com/music/Aesthetic-Lofi-Chill-7298123456"
+                    "NCS On & On (YT)" to "https://youtu.be/K4DyBUG242c",
+                    "Alan Walker Fade (YT)" to "https://youtu.be/bM7SZ5SBzyY",
+                    "NCS Invincible (YT)" to "https://youtu.be/J2X5mJ3HDYE"
                 )
                 sampleLinks.forEach { (label, sampleUrl) ->
                     Box(
@@ -1256,6 +1275,7 @@ fun YouTubeAudioSearchSheetBody(
             OnlineAudioTrackCard(
                 track = currentResolved.primaryTrack,
                 isPlaying = playingTrackId == currentResolved.primaryTrack.id,
+                isLoadingPreview = loadingPreviewTrackId == currentResolved.primaryTrack.id,
                 previewProgress = if (playingTrackId == currentResolved.primaryTrack.id) previewProgress else 0f,
                 previewElapsedSec = if (playingTrackId == currentResolved.primaryTrack.id) previewElapsedSec else 0,
                 previewTotalSec = if (playingTrackId == currentResolved.primaryTrack.id) previewTotalSec else 30,
@@ -1280,6 +1300,7 @@ fun YouTubeAudioSearchSheetBody(
                     OnlineAudioTrackCard(
                         track = relTrack,
                         isPlaying = playingTrackId == relTrack.id,
+                        isLoadingPreview = loadingPreviewTrackId == relTrack.id,
                         previewProgress = if (playingTrackId == relTrack.id) previewProgress else 0f,
                         previewElapsedSec = if (playingTrackId == relTrack.id) previewElapsedSec else 0,
                         previewTotalSec = if (playingTrackId == relTrack.id) previewTotalSec else 30,
@@ -1323,6 +1344,7 @@ fun YouTubeAudioSearchSheetBody(
                 OnlineAudioTrackCard(
                     track = track,
                     isPlaying = isPlayingThis,
+                    isLoadingPreview = loadingPreviewTrackId == track.id,
                     previewProgress = if (isPlayingThis) previewProgress else 0f,
                     previewElapsedSec = if (isPlayingThis) previewElapsedSec else 0,
                     previewTotalSec = if (isPlayingThis) previewTotalSec else 30,
@@ -1345,6 +1367,7 @@ fun YouTubeAudioSearchSheetBody(
 private fun OnlineAudioTrackCard(
     track: OnlineAudioTrack,
     isPlaying: Boolean,
+    isLoadingPreview: Boolean = false,
     previewProgress: Float,
     previewElapsedSec: Int,
     previewTotalSec: Int,
@@ -1407,7 +1430,7 @@ private fun OnlineAudioTrackCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                        imageVector = if (isPlaying || isLoadingPreview) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
                         contentDescription = if (isPlaying) "Stop preview" else "Play preview",
                         tint = colors.accent,
                         modifier = Modifier.size(17.dp)
@@ -1461,13 +1484,13 @@ private fun OnlineAudioTrackCard(
                 )
 
                 Text(
-                    text = if (isPlaying) {
-                        "${track.artist} · Playing 0:${previewElapsedSec.toString().padStart(2, '0')} / 0:${previewTotalSec.toString().padStart(2, '0')}"
-                    } else {
-                        "${track.artist} · ${(track.durationMs / 1000).coerceAtLeast(15)}s"
+                    text = when {
+                        isLoadingPreview -> "${track.artist} · Loading exact audio…"
+                        isPlaying -> "${track.artist} · Playing 0:${previewElapsedSec.toString().padStart(2, '0')} / 0:${previewTotalSec.toString().padStart(2, '0')}"
+                        else -> "${track.artist} · ${(track.durationMs / 1000).coerceAtLeast(15)}s"
                     },
                     style = typography.caption.copy(fontSize = 11.sp),
-                    color = if (isPlaying) colors.accent else colors.textSecondary,
+                    color = if (isPlaying || isLoadingPreview) colors.accent else colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1478,10 +1501,10 @@ private fun OnlineAudioTrackCard(
                 modifier = Modifier
                     .defaultMinSize(minHeight = 36.dp)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(if (isPlaying) colors.accentContainer else colors.surface)
+                    .background(if (isPlaying || isLoadingPreview) colors.accentContainer else colors.surface)
                     .border(
                         1.dp,
-                        if (isPlaying) colors.accent else colors.borderSubtle,
+                        if (isPlaying || isLoadingPreview) colors.accent else colors.borderSubtle,
                         RoundedCornerShape(9.dp)
                     )
                     .clickable { onTogglePreview() }
@@ -1491,15 +1514,19 @@ private fun OnlineAudioTrackCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.Headphones,
+                    imageVector = if (isPlaying || isLoadingPreview) Icons.Outlined.Stop else Icons.Outlined.Headphones,
                     contentDescription = if (isPlaying) "Stop preview" else "Preview song",
-                    tint = if (isPlaying) colors.accent else colors.textPrimary,
+                    tint = if (isPlaying || isLoadingPreview) colors.accent else colors.textPrimary,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
-                    text = if (isPlaying) "Stop" else "Preview",
+                    text = when {
+                        isLoadingPreview -> "Loading…"
+                        isPlaying -> "Stop"
+                        else -> "Preview"
+                    },
                     style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (isPlaying) colors.accent else colors.textPrimary
+                    color = if (isPlaying || isLoadingPreview) colors.accent else colors.textPrimary
                 )
             }
 
