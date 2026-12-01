@@ -33,59 +33,86 @@ import com.auriscut.app.R
 import com.auriscut.app.data.model.AppTheme
 
 // ── Custom Local Font Families ────────────────────────────────────────────────
-val SpaceGroteskFamily = FontFamily(Font(R.font.space_grotesk, FontWeight.Normal))
-val PlusJakartaFamily  = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
+val FigtreeFamily       = FontFamily(Font(R.font.figtree, FontWeight.Normal))
+val SpaceGroteskFamily  = FontFamily(Font(R.font.space_grotesk, FontWeight.Normal))
+val PlusJakartaFamily   = FontFamily(Font(R.font.plus_jakarta_sans, FontWeight.Normal))
 val JetBrainsMonoFamily = FontFamily(Font(R.font.jetbrains_mono, FontWeight.Normal))
+
+// ── AURIScut 2.0 Calm Studio Design Tokens ────────────────────────────────────
+object StudioTokens {
+    val Bg            = Color(0xFF0D0F14)
+    val Surface       = Color(0xFF14171E)
+    val Raised        = Color(0xFF1B1F28)
+    val Line          = Color(0xFF262B36)
+    val Line2         = Color(0xFF383E4C)
+    val Text          = Color(0xFFEDF0F5)
+    val Muted         = Color(0xFF8B93A3)
+    val Accent        = Color(0xFF6BA6FF)
+    val Ink           = Color(0xFF06142B)
+    val AccentSoft    = Color(0x296BA6FF) // rgba(107, 166, 255, 0.16)
+    val DangerText    = Color(0xFFF87171)
+
+    val SheetRadius   = 22.dp
+    val CardRadius    = 14.dp
+    val ChipRadius    = 12.dp
+    val PillRadius    = 20.dp
+    val ClipRadius    = 10.dp
+
+    val MinTouchTarget = 44.dp
+    val TopBarHeight   = 60.dp
+    val ToolBarHeight  = 68.dp
+    val PlayBtnSize    = 52.dp
+}
 
 // ── Color Palette Definitions ─────────────────────────────────────────────────
 object AURISColors {
-    // Aurora (near-black #07060c, violet #7c5cff, teal #2fd4c4)
-    val AuroraBg            = Color(0xFF07060C)
-    val AuroraSurface       = Color(0xFF110F1B)
-    val AuroraElevated      = Color(0xFF191627)
-    val AuroraHighest       = Color(0xFF231F36)
-    val AuroraBorder        = Color(0x2BFFFFFF)
-    val AuroraBorderSubtle  = Color(0x17FFFFFF)
-    val AuroraAccent        = Color(0xFF7C5CFF)
-    val AuroraAccentLight   = Color(0xFF9F87FF)
-    val AuroraAccentDark    = Color(0xFF5A3CD6)
-    val AuroraAccentCont    = Color(0xFF1D1538)
-    val AuroraTeal          = Color(0xFF2FD4C4)
-    val AuroraTealCont      = Color(0xFF0E2F2C)
+    // Calm Studio Dark (v2.0 default — neutral charcoal + soft blue #6BA6FF, no glow/gradients)
+    val AuroraBg            = StudioTokens.Bg
+    val AuroraSurface       = StudioTokens.Surface
+    val AuroraElevated      = StudioTokens.Raised
+    val AuroraHighest       = Color(0xFF232834)
+    val AuroraBorder        = StudioTokens.Line2
+    val AuroraBorderSubtle  = StudioTokens.Line
+    val AuroraAccent        = StudioTokens.Accent
+    val AuroraAccentLight   = StudioTokens.Accent
+    val AuroraAccentDark    = Color(0xFF4A86E8)
+    val AuroraAccentCont    = StudioTokens.AccentSoft
+    val AuroraTeal          = StudioTokens.Accent
+    val AuroraTealCont      = StudioTokens.AccentSoft
 
-    // Daylight (light #f5f3fb, white cards, violet & pink accents)
-    val DaylightBg          = Color(0xFFF5F3FB)
+    // Daylight (light neutral)
+    val DaylightBg          = Color(0xFFF5F6FA)
     val DaylightSurface     = Color(0xFFFFFFFF)
-    val DaylightElevated    = Color(0xFFF9F8FD)
-    val DaylightHighest     = Color(0xFFECE8F7)
-    val DaylightBorder      = Color(0x26221B3A)
-    val DaylightBorderSubtle = Color(0x14221B3A)
-    val DaylightAccent      = Color(0xFF7C5CFF)
-    val DaylightAccentLight = Color(0xFF6644F0)
-    val DaylightAccentDark  = Color(0xFF5132C7)
-    val DaylightAccentCont  = Color(0xFFEDE8FF)
-    val DaylightSecondary   = Color(0xFFEC4899)
-    val DaylightSecondaryCont = Color(0xFFFCE7F3)
+    val DaylightElevated    = Color(0xFFECEFF6)
+    val DaylightHighest     = Color(0xFFE2E6F0)
+    val DaylightBorder      = Color(0xFFD0D6E4)
+    val DaylightBorderSubtle = Color(0xFFE3E7F0)
+    val DaylightAccent      = Color(0xFF2F6FD6)
+    val DaylightAccentLight = Color(0xFF2F6FD6)
+    val DaylightAccentDark  = Color(0xFF1F53A8)
+    val DaylightAccentCont  = Color(0x222F6FD6)
+    val DaylightSecondary   = Color(0xFF2F6FD6)
+    val DaylightSecondaryCont = Color(0x222F6FD6)
 
-    // Ember (warm dark #0e0807, orange #ff7a3d, pink #ff3d7f)
+    // Ember (warm dark)
     val EmberBg             = Color(0xFF0E0807)
     val EmberSurface        = Color(0xFF1A100E)
     val EmberElevated       = Color(0xFF241613)
     val EmberHighest        = Color(0xFF311E1A)
-    val EmberBorder         = Color(0x2BFFDFD4)
-    val EmberBorderSubtle   = Color(0x17FFDFD4)
+    val EmberBorder         = Color(0xFF422C26)
+    val EmberBorderSubtle   = Color(0xFF2F1E1A)
     val EmberAccent         = Color(0xFFFF7A3D)
     val EmberAccentLight    = Color(0xFFFF9B6A)
     val EmberAccentDark     = Color(0xFFD9561C)
-    val EmberAccentCont     = Color(0xFF331810)
-    val EmberSecondary      = Color(0xFFFF3D7F)
-    val EmberSecondaryCont  = Color(0xFF361221)
+    val EmberAccentCont     = Color(0x29FF7A3D)
+    val EmberSecondary      = Color(0xFFFF7A3D)
+    val EmberSecondaryCont  = Color(0x29FF7A3D)
 
     // Shared status tones
-    val Success             = Color(0xFF36D399)
-    val Warning             = Color(0xFFFFB930)
-    val Error               = Color(0xFFFF4D67)
-    val Info                = Color(0xFF54A0FF)
+    val Success             = Color(0xFF34D399)
+    val Warning             = Color(0xFFFBBF24)
+    val Error               = StudioTokens.DangerText
+    val Info                = StudioTokens.Accent
 
     // Legacy aliases preserved for compatibility
     val Background          = AuroraBg
@@ -94,17 +121,17 @@ object AURISColors {
     val SurfaceHighest      = AuroraHighest
     val Border              = AuroraBorder
     val BorderSubtle        = AuroraBorderSubtle
-    val TextPrimary         = Color(0xFFF2F1FA)
-    val TextSecondary       = Color(0xFFA29EC0)
-    val TextTertiary        = Color(0xFF6B6687)
-    val TextDisabled        = Color(0xFF423F59)
+    val TextPrimary         = StudioTokens.Text
+    val TextSecondary       = StudioTokens.Muted
+    val TextTertiary        = Color(0xFF666E7E)
+    val TextDisabled        = Color(0xFF454C5C)
     val Accent              = AuroraAccent
     val AccentLight         = AuroraAccentLight
     val AccentDark          = AuroraAccentDark
     val AccentContainer     = AuroraAccentCont
     val Teal                = AuroraTeal
     val TealContainer       = AuroraTealCont
-    val Scrim               = Color(0xCC000000)
+    val Scrim               = Color(0x99000000)
 }
 
 @Immutable
@@ -147,37 +174,37 @@ data class AURISColorScheme(
 
 val AuroraColorScheme = AURISColorScheme(
     isLight           = false,
-    background        = AURISColors.AuroraBg,
-    surface           = AURISColors.AuroraSurface,
-    surfaceElevated   = AURISColors.AuroraElevated,
-    surfaceHighest    = AURISColors.AuroraHighest,
-    glassFill         = Color(0x12FFFFFF),
-    glassHighlight    = Color(0x22FFFFFF),
-    border            = AURISColors.AuroraBorder,
-    borderSubtle      = AURISColors.AuroraBorderSubtle,
-    textPrimary       = Color(0xFFF3F2FA),
-    textSecondary     = Color(0xFFA4A0C2),
-    textTertiary      = Color(0xFF6E6A8A),
-    textDisabled      = Color(0xFF45415C),
-    accent            = AURISColors.AuroraAccent,
-    accentLight       = AURISColors.AuroraAccentLight,
-    accentDark        = AURISColors.AuroraAccentDark,
-    accentContainer   = AURISColors.AuroraAccentCont,
-    teal              = AURISColors.AuroraTeal,
-    tealContainer     = AURISColors.AuroraTealCont,
+    background        = StudioTokens.Bg,
+    surface           = StudioTokens.Surface,
+    surfaceElevated   = StudioTokens.Raised,
+    surfaceHighest    = Color(0xFF232834),
+    glassFill         = StudioTokens.Surface,
+    glassHighlight    = StudioTokens.Raised,
+    border            = StudioTokens.Line2,
+    borderSubtle      = StudioTokens.Line,
+    textPrimary       = StudioTokens.Text,
+    textSecondary     = StudioTokens.Muted,
+    textTertiary      = Color(0xFF666E7E),
+    textDisabled      = Color(0xFF454C5C),
+    accent            = StudioTokens.Accent,
+    accentLight       = StudioTokens.Accent,
+    accentDark        = Color(0xFF4A86E8),
+    accentContainer   = StudioTokens.AccentSoft,
+    teal              = StudioTokens.Accent,
+    tealContainer     = StudioTokens.AccentSoft,
     success           = AURISColors.Success,
     warning           = AURISColors.Warning,
-    error             = AURISColors.Error,
-    info              = AURISColors.Info,
-    timelineTrackBg   = Color(0xFF100E1A),
-    timelineClipVideo = AURISColors.AuroraAccent,
-    timelineClipAudio = AURISColors.AuroraTeal,
-    timelineClipText  = Color(0xFFFFB930),
-    timelinePlayhead  = Color(0xFFFFFFFF),
-    scrim             = Color(0xCC07060C),
-    glowPrimary       = Color(0xFF7C5CFF),
-    glowSecondary     = Color(0xFF2FD4C4),
-    glowTertiary      = Color(0xFFB54CFF)
+    error             = StudioTokens.DangerText,
+    info              = StudioTokens.Accent,
+    timelineTrackBg   = StudioTokens.Surface,
+    timelineClipVideo = StudioTokens.Raised,
+    timelineClipAudio = StudioTokens.Raised,
+    timelineClipText  = StudioTokens.Raised,
+    timelinePlayhead  = StudioTokens.Accent,
+    scrim             = Color(0x99000000),
+    glowPrimary       = Color.Transparent,
+    glowSecondary     = Color.Transparent,
+    glowTertiary      = Color.Transparent
 )
 
 val DaylightColorScheme = AURISColorScheme(
@@ -300,22 +327,22 @@ data class AURISTypography(
 )
 
 val DefaultTypography = AURISTypography(
-    displayLarge   = TextStyle(fontFamily = SpaceGroteskFamily,  fontWeight = FontWeight.Bold,     fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-0.6).sp),
-    displayMedium  = TextStyle(fontFamily = SpaceGroteskFamily,  fontWeight = FontWeight.Bold,     fontSize = 27.sp, lineHeight = 34.sp, letterSpacing = (-0.5).sp),
-    headlineLarge  = TextStyle(fontFamily = SpaceGroteskFamily,  fontWeight = FontWeight.Bold,     fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp),
-    headlineMedium = TextStyle(fontFamily = SpaceGroteskFamily,  fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),
-    headlineSmall  = TextStyle(fontFamily = SpaceGroteskFamily,  fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = (-0.2).sp),
-    titleLarge     = TextStyle(fontFamily = SpaceGroteskFamily,  fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
-    titleMedium    = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 20.sp),
-    titleSmall     = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Medium,   fontSize = 13.sp, lineHeight = 18.sp),
-    bodyLarge      = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Normal,   fontSize = 15.sp, lineHeight = 22.sp),
-    bodyMedium     = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Normal,   fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall      = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Normal,   fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge     = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp),
-    labelMedium    = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Medium,   fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.2.sp),
-    labelSmall     = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Medium,   fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 0.2.sp),
-    caption        = TextStyle(fontFamily = PlusJakartaFamily,   fontWeight = FontWeight.Normal,   fontSize = 10.sp, lineHeight = 14.sp),
-    mono           = TextStyle(fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Medium,   fontSize = 11.sp, lineHeight = 15.sp)
+    displayLarge   = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Bold,     fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.5).sp),
+    displayMedium  = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Bold,     fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp),
+    headlineLarge  = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Bold,     fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.3).sp),
+    headlineMedium = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = (-0.2).sp),
+    headlineSmall  = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = (-0.1).sp),
+    titleLarge     = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp),
+    titleMedium    = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp),
+    titleSmall     = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp),
+    bodyLarge      = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Medium,   fontSize = 15.sp, lineHeight = 22.sp),
+    bodyMedium     = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Medium,   fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall      = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Medium,   fontSize = 13.sp, lineHeight = 18.sp),
+    labelLarge     = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 18.sp),
+    labelMedium    = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Medium,   fontSize = 12.sp, lineHeight = 16.sp),
+    labelSmall     = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Medium,   fontSize = 11.sp, lineHeight = 14.sp),
+    caption        = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.Medium,   fontSize = 11.sp, lineHeight = 15.sp),
+    mono           = TextStyle(fontFamily = FigtreeFamily, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = "tnum")
 )
 
 // ── Spacing ───────────────────────────────────────────────────────────────────

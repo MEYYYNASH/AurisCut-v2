@@ -278,7 +278,25 @@ data class TextClipData(
     val animation: TextAnimation = TextAnimation.NONE,
     val isVertical: Boolean = false,
     val isCurved: Boolean = false,
-    val wordHighlightEnabled: Boolean = false
+    val wordHighlightEnabled: Boolean = false,
+    val captionStyle: CaptionStyle = CaptionStyle.CLEAN
+)
+
+enum class CaptionStyle(val label: String) {
+    CLEAN("Clean"),
+    BOLD("Bold"),
+    OUTLINE("Outline")
+}
+
+data class CaptionStylePreset(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val style: CaptionStyle = CaptionStyle.CLEAN,
+    val wordHighlightEnabled: Boolean = true,
+    val fontSize: Float = 20f,
+    val isAllCaps: Boolean = false,
+    val fontStyleId: String = "",
+    val customFontPath: String? = null
 )
 
 enum class TextAlignment { LEFT, CENTER, RIGHT }

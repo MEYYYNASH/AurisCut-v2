@@ -5,8 +5,11 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.auriscut.app.data.model.AppTheme
 import com.auriscut.app.data.model.AspectRatio
+import com.auriscut.app.data.model.CaptionStylePreset
 import com.auriscut.app.data.model.FrameRate
 import com.auriscut.app.data.model.Resolution
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.io.File
@@ -24,10 +27,14 @@ data class AppSettings(
     val appTheme: AppTheme = AppTheme.AURORA,
     val reducedMotion: Boolean = false,
     val feedbackCardShownCount: Int = 0,
-    val feedbackCardDismissed: Boolean = false
+    val feedbackCardDismissed: Boolean = false,
+    val captionLanguage: String = "English",
+    val savedCaptionPresets: List<CaptionStylePreset> = emptyList()
 )
 
 class SettingsRepository(private val context: Context) {
+
+    private val gson = Gson()
 
     // Preserve all existing DataStore keys exactly
     private object Keys {
@@ -42,9 +49,19 @@ class SettingsRepository(private val context: Context) {
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
         val FEEDBACK_CARD_SHOWN_COUNT = intPreferencesKey("feedback_card_shown_count")
         val FEEDBACK_CARD_DISMISSED = booleanPreferencesKey("feedback_card_dismissed")
+        val CAPTION_LANGUAGE = stringPreferencesKey("caption_language")
+        val SAVED_CAPTION_PRESETS = stringPreferencesKey("saved_caption_presets")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+        val presetsJson = prefs[Keys.SAVED_CAPTION_PRESETS]
+        val presets: List<CaptionStylePreset> = if (!presetsJson.isNullOrBlank()) {
+            runCatching {
+                val type = object : TypeToken<List<CaptionStylePreset>>() {}.type
+                gson.fromJson<List<CaptionStylePreset>>(presetsJson, type) ?: emptyList()
+            }.getOrDefault(emptyList())
+        } else emptyList()
+
         AppSettings(
             defaultResolution = prefs[Keys.DEFAULT_RES]?.let { runCatching { Resolution.valueOf(it) }.getOrNull() } ?: Resolution.HD_1080,
             defaultFrameRate = prefs[Keys.DEFAULT_FPS]?.let { runCatching { FrameRate.valueOf(it) }.getOrNull() } ?: FrameRate.FPS_30,
@@ -56,7 +73,9 @@ class SettingsRepository(private val context: Context) {
             appTheme = prefs[Keys.APP_THEME]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.AURORA,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
             feedbackCardShownCount = prefs[Keys.FEEDBACK_CARD_SHOWN_COUNT] ?: 0,
-            feedbackCardDismissed = prefs[Keys.FEEDBACK_CARD_DISMISSED] ?: false
+            feedbackCardDismissed = prefs[Keys.FEEDBACK_CARD_DISMISSED] ?: false,
+            captionLanguage = prefs[Keys.CAPTION_LANGUAGE] ?: "English",
+            savedCaptionPresets = presets
         )
     }
 
@@ -94,6 +113,35 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setReducedMotion(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setCaptionLanguage(language: String) {
+        context.dataStore.edit { it[Keys.CAPTION_LANGUAGE] = language }
+    }
+
+    suspend fun saveCaptionStylePreset(preset: CaptionStylePreset) {
+        context.dataStore.edit { prefs ->
+            val existing: List<CaptionStylePreset> = prefs[Keys.SAVED_CAPTION_PRESETS]?.let { json ->
+                runCatching {
+                    val type = object : TypeToken<List<CaptionStylePreset>>() {}.type
+                    gson.fromJson<List<CaptionStylePreset>>(json, type)
+                }.getOrNull()
+            } ?: emptyList()
+            val updated = (existing.filterNot { it.name.equals(preset.name, ignoreCase = true) } + preset).takeLast(12)
+            prefs[Keys.SAVED_CAPTION_PRESETS] = gson.toJson(updated)
+        }
+    }
+
+    suspend fun deleteCaptionStylePreset(presetId: String) {
+        context.dataStore.edit { prefs ->
+            val existing: List<CaptionStylePreset> = prefs[Keys.SAVED_CAPTION_PRESETS]?.let { json ->
+                runCatching {
+                    val type = object : TypeToken<List<CaptionStylePreset>>() {}.type
+                    gson.fromJson<List<CaptionStylePreset>>(json, type)
+                }.getOrNull()
+            } ?: emptyList()
+            prefs[Keys.SAVED_CAPTION_PRESETS] = gson.toJson(existing.filterNot { it.id == presetId })
+        }
     }
 
     suspend fun recordFeedbackCardImpression() {

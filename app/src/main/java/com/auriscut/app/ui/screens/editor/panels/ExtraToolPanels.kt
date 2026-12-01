@@ -7,9 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -17,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -26,25 +23,30 @@ import androidx.compose.ui.unit.sp
 import com.auriscut.app.data.model.*
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.SlidingSegmentedControl
+import com.auriscut.app.ui.components.StudioChipGroup
+import com.auriscut.app.ui.components.StudioHintLine
+import com.auriscut.app.ui.components.StudioSliderRow
 import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.screens.editor.EditorViewModel
 import com.auriscut.app.ui.theme.AURISColorScheme
 import com.auriscut.app.ui.theme.AURISSpacing
 import com.auriscut.app.ui.theme.AURISTypography
+import com.auriscut.app.ui.theme.StudioTokens
 import kotlin.math.roundToInt
 
-// ── Adjust Panel (Dedicated Color Adjustments: Brightness, Contrast, Saturation, Exposure, Temp, Sharpen, Highlights, Shadows) ──
+// ── Adjust Panel (Peek Mode enabled on every slider) ──────────────────────────
 @Composable
 internal fun AdjustPanel(
     selectedClip: Clip?,
     isComparing: Boolean,
+    onPeekChange: (Boolean) -> Unit,
     viewModel: EditorViewModel,
     colors: AURISColorScheme,
     typography: AURISTypography,
     spacing: AURISSpacing
 ) {
     if (selectedClip == null) {
-        PanelEmptyMessage("Select a video or photo clip to adjust color", colors, typography)
+        PanelEmptyMessage("Select a video or photo clip on the timeline to adjust color.", colors, typography)
         return
     }
 
@@ -52,11 +54,8 @@ internal fun AdjustPanel(
     var grade by remember(selectedClip.id, selectedClip.colorGrade) { mutableStateOf(selectedClip.colorGrade) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.lg, vertical = spacing.md),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -85,50 +84,53 @@ internal fun AdjustPanel(
             }
         }
 
-        PanelSlider("Brightness", grade.brightness, -1f..1f, "${(grade.brightness * 100).roundToInt()}", colors, typography) {
+        StudioHintLine("Drag any slider to peek through at the preview.")
+
+        PanelSlider("Brightness", grade.brightness, -1f..1f, "${(grade.brightness * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(brightness = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Contrast", grade.contrast, -1f..1f, "${(grade.contrast * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Contrast", grade.contrast, -1f..1f, "${(grade.contrast * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(contrast = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Saturation", grade.saturation, -1f..1f, "${(grade.saturation * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Saturation", grade.saturation, -1f..1f, "${(grade.saturation * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(saturation = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Exposure", grade.exposure, -1f..1f, "${(grade.exposure * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Exposure", grade.exposure, -1f..1f, "${(grade.exposure * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(exposure = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Temp", grade.temperature, -1f..1f, "${(grade.temperature * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Temperature", grade.temperature, -1f..1f, "${(grade.temperature * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(temperature = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Sharpen", grade.sharpen, 0f..1f, "${(grade.sharpen * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Sharpen", grade.sharpen, 0f..1f, "${(grade.sharpen * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(sharpen = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Highlights", grade.highlights, -1f..1f, "${(grade.highlights * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Highlights", grade.highlights, -1f..1f, "${(grade.highlights * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(highlights = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Shadows", grade.shadows, -1f..1f, "${(grade.shadows * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Shadows", grade.shadows, -1f..1f, "${(grade.shadows * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(shadows = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Fade", grade.fade, 0f..1f, "${(grade.fade * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Fade", grade.fade, 0f..1f, "${(grade.fade * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(fade = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
-        PanelSlider("Vignette", grade.vignette, 0f..1f, "${(grade.vignette * 100).roundToInt()}", colors, typography) {
+        PanelSlider("Vignette", grade.vignette, 0f..1f, "${(grade.vignette * 100).roundToInt()}", onPeekChange) {
             grade = grade.copy(vignette = it); viewModel.updateColorGrade(selectedClip.id, grade)
         }
     }
 }
 
-// ── Crop Panel ─────────────────────────────────────────────────────────────────
+// ── Crop Panel (Peek Mode enabled) ────────────────────────────────────────────
 @Composable
 internal fun CropPanel(
     selectedClip: Clip?,
+    onPeekChange: (Boolean) -> Unit,
     viewModel: EditorViewModel,
     colors: AURISColorScheme,
     typography: AURISTypography,
     spacing: AURISSpacing
 ) {
     if (selectedClip == null) {
-        PanelEmptyMessage("Select a video or photo clip to crop", colors, typography)
+        PanelEmptyMessage("Select a video or photo clip on the timeline to crop.", colors, typography)
         return
     }
 
@@ -139,24 +141,11 @@ internal fun CropPanel(
     var bottom by remember(selectedClip.id, selectedClip.transform.cropBottom) { mutableStateOf(selectedClip.transform.cropBottom) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.lg, vertical = spacing.md),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Drag handles on preview or fine-tune", style = typography.caption, color = colors.teal)
-            PanelPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
-                haptic(AurisHaptics.TICK)
-                left = 0f; top = 0f; right = 0f; bottom = 0f
-                viewModel.updateClipCrop(selectedClip.id, 0f, 0f, 0f, 0f)
-            }
-        }
+        StudioHintLine("Drag handles on preview or fine-tune edges below.")
+
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val presets = listOf(
                 "Original" to listOf(0f, 0f, 0f, 0f),
@@ -174,22 +163,22 @@ internal fun CropPanel(
             }
         }
 
-        PanelSlider("Left", left, 0f..0.45f, "${(left * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Left", left, 0f..0.45f, "${(left * 100).roundToInt()}%", onPeekChange) {
             left = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
-        PanelSlider("Right", right, 0f..0.45f, "${(right * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Right", right, 0f..0.45f, "${(right * 100).roundToInt()}%", onPeekChange) {
             right = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
-        PanelSlider("Top", top, 0f..0.45f, "${(top * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Top", top, 0f..0.45f, "${(top * 100).roundToInt()}%", onPeekChange) {
             top = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
-        PanelSlider("Bottom", bottom, 0f..0.45f, "${(bottom * 100).roundToInt()}%", colors, typography) {
+        PanelSlider("Bottom", bottom, 0f..0.45f, "${(bottom * 100).roundToInt()}%", onPeekChange) {
             bottom = it; viewModel.updateClipCrop(selectedClip.id, left, top, right, bottom)
         }
     }
 }
 
-// ── Animation Panel ────────────────────────────────────────────────────────────
+// ── Animation Panel ───────────────────────────────────────────────────────────
 @Composable
 internal fun AnimationPanel(
     selectedClip: Clip?,
@@ -199,10 +188,9 @@ internal fun AnimationPanel(
     spacing: AURISSpacing
 ) {
     if (selectedClip == null) {
-        PanelEmptyMessage("Select a clip to apply an entrance animation", colors, typography)
+        PanelEmptyMessage("Select a clip on the timeline to add an entrance animation.", colors, typography)
         return
     }
-    val haptic = rememberAurisHaptics()
     var durationMs by remember(selectedClip.id, selectedClip.clipAnimationDurationMs) {
         mutableStateOf(selectedClip.clipAnimationDurationMs.toFloat().coerceIn(150f, 3000f))
     }
@@ -211,44 +199,22 @@ internal fun AnimationPanel(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Entrance Animation & Custom Timing", style = typography.labelMedium, color = colors.textSecondary)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ClipAnimation.entries) { anim ->
-                val active = selectedClip.clipAnimation == anim
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) colors.accentContainer else colors.surface)
-                        .border(1.dp, if (active) colors.accent else colors.borderSubtle, RoundedCornerShape(14.dp))
-                        .clickable {
-                            haptic(AurisHaptics.TICK)
-                            viewModel.updateClipAnimation(selectedClip.id, anim)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("clip_anim_${anim.name.lowercase()}")
-                ) {
-                    Text(
-                        anim.label,
-                        style = typography.labelLarge.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
-                        color = if (active) colors.accentLight else colors.textSecondary
-                    )
-                }
-            }
-        }
+        Text("Entrance animation", style = typography.labelMedium, color = StudioTokens.Muted)
+        StudioChipGroup(
+            items = ClipAnimation.entries,
+            selectedItem = selectedClip.clipAnimation,
+            labelOf = { it.label },
+            onSelect = { viewModel.updateClipAnimation(selectedClip.id, it) }
+        )
         if (selectedClip.clipAnimation != ClipAnimation.NONE) {
             PanelSlider(
                 label = "Duration",
                 value = durationMs,
                 range = 150f..3000f,
-                valueText = String.format("%.2fs", durationMs / 1000f),
-                colors = colors,
-                typography = typography
+                valueText = String.format("%.2fs", durationMs / 1000f)
             ) {
                 durationMs = it
                 viewModel.updateClipAnimationParams(selectedClip.id, it.toLong(), intensity)
@@ -257,9 +223,7 @@ internal fun AnimationPanel(
                 label = "Intensity",
                 value = intensity,
                 range = 0.1f..2.0f,
-                valueText = "${(intensity * 100).roundToInt()}%",
-                colors = colors,
-                typography = typography
+                valueText = "${(intensity * 100).roundToInt()}%"
             ) {
                 intensity = it
                 viewModel.updateClipAnimationParams(selectedClip.id, durationMs.toLong(), it)
@@ -268,7 +232,7 @@ internal fun AnimationPanel(
     }
 }
 
-// ── Stabilize Panel ────────────────────────────────────────────────────────────
+// ── Stabilize Panel ───────────────────────────────────────────────────────────
 @Composable
 internal fun StabilizePanel(
     selectedClip: Clip?,
@@ -278,7 +242,7 @@ internal fun StabilizePanel(
     spacing: AURISSpacing
 ) {
     if (selectedClip == null) {
-        PanelEmptyMessage("Select a video clip to configure stabilization", colors, typography)
+        PanelEmptyMessage("Select a video clip on the timeline to configure stabilization.", colors, typography)
         return
     }
     var strength by remember(selectedClip.id, selectedClip.stabilizeStrength, selectedClip.stabilizeLevel) {
@@ -291,13 +255,10 @@ internal fun StabilizePanel(
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Electronic Stabilization", style = typography.labelMedium, color = colors.textSecondary)
+        Text("Electronic stabilization", style = typography.labelMedium, color = StudioTokens.Muted)
         SlidingSegmentedControl(
             items = StabilizeLevel.entries,
             selectedItem = selectedClip.stabilizeLevel,
@@ -316,35 +277,29 @@ internal fun StabilizePanel(
             label = "Strength",
             value = strength,
             range = 0f..1f,
-            valueText = "${(strength * 100).roundToInt()}%",
-            colors = colors,
-            typography = typography
+            valueText = "${(strength * 100).roundToInt()}%"
         ) {
             strength = it
             viewModel.updateClipStabilizeStrength(selectedClip.id, it)
         }
-        Text(
-            text = "Custom crop margin: +${(strength * 25f).roundToInt()}% zoom compensation for handheld motion.",
-            style = typography.caption,
-            color = colors.textTertiary
-        )
+        StudioHintLine("Crop margin: +${(strength * 25f).roundToInt()}% zoom compensation for handheld motion.")
     }
 }
 
-// ── Mask Panel ─────────────────────────────────────────────────────────────────
+// ── Mask Panel (Peek Mode enabled) ────────────────────────────────────────────
 @Composable
 internal fun MaskPanel(
     selectedClip: Clip?,
+    onPeekChange: (Boolean) -> Unit,
     viewModel: EditorViewModel,
     colors: AURISColorScheme,
     typography: AURISTypography,
     spacing: AURISSpacing
 ) {
     if (selectedClip == null) {
-        PanelEmptyMessage("Select a video or photo clip to apply a mask", colors, typography)
+        PanelEmptyMessage("Select a video or photo clip on the timeline to apply a mask.", colors, typography)
         return
     }
-    val haptic = rememberAurisHaptics()
     var cx by remember(selectedClip.id, selectedClip.maskCenterX) { mutableStateOf(selectedClip.maskCenterX) }
     var cy by remember(selectedClip.id, selectedClip.maskCenterY) { mutableStateOf(selectedClip.maskCenterY) }
     var scale by remember(selectedClip.id, selectedClip.maskScale) { mutableStateOf(selectedClip.maskScale) }
@@ -352,77 +307,44 @@ internal fun MaskPanel(
     var rotation by remember(selectedClip.id, selectedClip.maskRotation) { mutableStateOf(selectedClip.maskRotation) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.lg, vertical = spacing.md),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (selectedClip.maskShape == MaskShape.NONE) "Shape & Framing Mask" else "Drag & pinch mask on preview",
-                style = typography.caption,
-                color = if (selectedClip.maskShape == MaskShape.NONE) colors.textSecondary else colors.teal
-            )
-            if (selectedClip.maskShape != MaskShape.NONE) {
-                PanelPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {
-                    haptic(AurisHaptics.TICK)
-                    cx = 0.5f; cy = 0.5f; scale = 0.78f; feather = 0.25f; rotation = 0f
-                    viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
-                }
-            }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(MaskShape.entries) { shape ->
-                val active = selectedClip.maskShape == shape
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (active) colors.accentContainer else colors.surface)
-                        .border(1.dp, if (active) colors.accent else colors.borderSubtle, RoundedCornerShape(14.dp))
-                        .clickable {
-                            haptic(AurisHaptics.TICK)
-                            viewModel.updateClipMask(selectedClip.id, shape)
-                        }
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .testTag("clip_mask_${shape.name.lowercase()}")
-                ) {
-                    Text(
-                        shape.label,
-                        style = typography.labelLarge.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
-                        color = if (active) colors.accentLight else colors.textSecondary
-                    )
-                }
-            }
-        }
+        StudioHintLine(
+            if (selectedClip.maskShape == MaskShape.NONE) "Choose a shape mask for this clip."
+            else "Drag sliders to peek at the mask on preview."
+        )
+        StudioChipGroup(
+            items = MaskShape.entries,
+            selectedItem = selectedClip.maskShape,
+            labelOf = { it.label },
+            onSelect = { viewModel.updateClipMask(selectedClip.id, it) }
+        )
         if (selectedClip.maskShape != MaskShape.NONE) {
-            PanelSlider("Size", scale, 0.2f..1.5f, "${(scale * 100).roundToInt()}%", colors, typography) {
+            PanelSlider("Size", scale, 0.2f..1.5f, "${(scale * 100).roundToInt()}%", onPeekChange) {
                 scale = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
             }
-            PanelSlider("Feather", feather, 0f..1f, "${(feather * 100).roundToInt()}%", colors, typography) {
+            PanelSlider("Feather", feather, 0f..1f, "${(feather * 100).roundToInt()}%", onPeekChange) {
                 feather = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
             }
-            PanelSlider("Pos X", cx, 0.05f..0.95f, "${((cx - 0.5f) * 200).roundToInt()}%", colors, typography) {
+            PanelSlider("Position X", cx, 0.05f..0.95f, "${((cx - 0.5f) * 200).roundToInt()}%", onPeekChange) {
                 cx = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
             }
-            PanelSlider("Pos Y", cy, 0.05f..0.95f, "${((cy - 0.5f) * 200).roundToInt()}%", colors, typography) {
+            PanelSlider("Position Y", cy, 0.05f..0.95f, "${((cy - 0.5f) * 200).roundToInt()}%", onPeekChange) {
                 cy = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
             }
-            PanelSlider("Rotate", rotation, -180f..180f, "${rotation.roundToInt()}°", colors, typography) {
+            PanelSlider("Rotation", rotation, -180f..180f, "${rotation.roundToInt()}°", onPeekChange) {
                 rotation = it; viewModel.updateClipMaskParams(selectedClip.id, cx, cy, scale, feather, rotation)
             }
         }
     }
 }
 
-// ── Overlay Panel ──────────────────────────────────────────────────────────────
+// ── Overlay Panel ─────────────────────────────────────────────────────────────
 @Composable
 internal fun OverlayPanel(
     selectedClip: Clip?,
+    onPeekChange: (Boolean) -> Unit,
     onPickOverlayVideo: () -> Unit,
     onPickPhoto: () -> Unit,
     viewModel: EditorViewModel,
@@ -432,18 +354,15 @@ internal fun OverlayPanel(
 ) {
     val haptic = rememberAurisHaptics()
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = spacing.lg, vertical = spacing.md),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PanelPill("Add Video Overlay", Icons.Outlined.Layers, colors, typography, highlighted = true) {
+            PanelPill("Add video overlay", Icons.Outlined.Layers, colors, typography, highlighted = true) {
                 haptic(AurisHaptics.CLICK)
                 onPickOverlayVideo()
             }
-            PanelPill("Add Photo", Icons.Outlined.Photo, colors, typography) {
+            PanelPill("Add photo", Icons.Outlined.Photo, colors, typography) {
                 haptic(AurisHaptics.TICK)
                 onPickPhoto()
             }
@@ -451,20 +370,19 @@ internal fun OverlayPanel(
 
         if (selectedClip != null) {
             var opacity by remember(selectedClip.id, selectedClip.opacity) { mutableStateOf(selectedClip.opacity) }
-            PanelSlider("Opacity", opacity, 0f..1f, "${(opacity * 100).roundToInt()}%", colors, typography) {
+            PanelSlider("Opacity", opacity, 0f..1f, "${(opacity * 100).roundToInt()}%", onPeekChange) {
                 opacity = it
                 viewModel.updateClipOpacity(selectedClip.id, it)
             }
-            Text("Blend Mode", style = typography.caption, color = colors.textSecondary)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(BlendMode.entries) { mode ->
-                    FilterChip(
-                        selected = selectedClip.blendMode == mode,
-                        onClick = { viewModel.updateClipBlendMode(selectedClip.id, mode) },
-                        label = { Text(mode.label, style = typography.caption) }
-                    )
-                }
-            }
+            Text("Blend mode", style = typography.labelMedium, color = StudioTokens.Muted)
+            StudioChipGroup(
+                items = BlendMode.entries,
+                selectedItem = selectedClip.blendMode,
+                labelOf = { it.label },
+                onSelect = { viewModel.updateClipBlendMode(selectedClip.id, it) }
+            )
+        } else {
+            StudioHintLine("Import an overlay clip or select an existing clip to adjust opacity and blend mode.")
         }
     }
 }
@@ -475,25 +393,17 @@ private fun PanelSlider(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     valueText: String,
-    colors: AURISColorScheme,
-    typography: AURISTypography,
+    onPeekChange: (Boolean) -> Unit = {},
     onValueChange: (Float) -> Unit
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = typography.labelSmall, color = colors.textSecondary, modifier = Modifier.width(80.dp))
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            modifier = Modifier.weight(1f).height(28.dp),
-            colors = SliderDefaults.colors(
-                thumbColor = colors.accent,
-                activeTrackColor = colors.accent,
-                inactiveTrackColor = colors.border
-            )
-        )
-        Text(valueText, style = typography.mono.copy(fontSize = 10.sp), color = colors.textTertiary, modifier = Modifier.width(46.dp))
-    }
+    StudioSliderRow(
+        label = label,
+        value = value,
+        valueRange = range,
+        valueLabel = valueText,
+        onValueChange = onValueChange,
+        onDragStateChange = onPeekChange
+    )
 }
 
 @Composable
@@ -505,26 +415,41 @@ private fun PanelPill(
     highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
+    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
+    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
+    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
+    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+
     OutlinedButton(
         onClick = onClick,
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (highlighted) colors.accentContainer else colors.surface,
-            contentColor = if (highlighted) colors.accentLight else colors.textPrimary
+            containerColor = if (highlighted) accentSoft else raised,
+            contentColor = if (highlighted) accent else textCol
         ),
-        border = BorderStroke(1.dp, if (highlighted) colors.accent.copy(alpha = 0.7f) else colors.borderSubtle),
-        shape = RoundedCornerShape(12.dp),
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-        modifier = Modifier.height(34.dp)
+        border = BorderStroke(1.dp, if (highlighted) accent else line),
+        shape = RoundedCornerShape(StudioTokens.ChipRadius),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
     ) {
-        Icon(icon, null, modifier = Modifier.size(15.dp), tint = if (highlighted) colors.accentLight else colors.accent)
-        Spacer(Modifier.width(5.dp))
-        Text(label, style = typography.labelSmall)
+        Icon(icon, null, modifier = Modifier.size(16.dp), tint = if (highlighted) accent else StudioTokens.Muted)
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = typography.labelLarge.copy(fontSize = 12.sp))
     }
 }
 
 @Composable
 private fun PanelEmptyMessage(message: String, colors: AURISColorScheme, typography: AURISTypography) {
-    Box(modifier = Modifier.fillMaxSize().padding(18.dp), contentAlignment = Alignment.Center) {
-        Text(message, style = typography.bodySmall, color = colors.textTertiary)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 28.dp, horizontal = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = message,
+            style = typography.bodySmall,
+            color = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+        )
     }
 }

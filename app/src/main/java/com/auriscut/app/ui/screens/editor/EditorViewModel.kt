@@ -18,10 +18,40 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
+import java.io.File
+
+sealed interface EditorSheet {
+    data class Tool(val panel: ToolPanel) : EditorSheet
+    data object Captions : EditorSheet
+    data object Export : EditorSheet
+    data object ProjectSettings : EditorSheet
+    data object RenameProject : EditorSheet
+    data object MoreTools : EditorSheet
+    data object ResolutionPicker : EditorSheet
+    data object FrameRatePicker : EditorSheet
+    data object AspectRatioPicker : EditorSheet
+    data object LanguagePicker : EditorSheet
+    data object AddTrackPicker : EditorSheet
+    data class Confirm(
+        val title: String,
+        val message: String,
+        val confirmLabel: String,
+        val isDanger: Boolean = false,
+        val actionId: String
+    ) : EditorSheet
+}
+
+data class StudioToastData(
+    val message: String,
+    val actionLabel: String? = null,
+    val isUndoAction: Boolean = false
+)
+
 data class EditorUiState(
     val project: Project? = null,
     val timelineState: TimelineState = TimelineState(),
     val activeToolPanel: ToolPanel = ToolPanel.NONE,
+    val activeSheet: EditorSheet? = null,
     val selectedClip: Clip? = null,
     val selectedTrack: Track? = null,
     val isLoading: Boolean = true,
@@ -29,13 +59,19 @@ data class EditorUiState(
     val isComparingOriginal: Boolean = false,
     val isFullscreenPreview: Boolean = false,
     val statusBanner: String? = null,
+    val toast: StudioToastData? = null,
     val saveStatus: SaveStatus = SaveStatus.SAVED,
     val error: String? = null,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val hasCopiedKeyframes: Boolean = false,
     val exportProgress: Float? = null,
-    val isQuickExporting: Boolean = false
+    val isQuickExporting: Boolean = false,
+    val lastExportedFile: File? = null,
+    val captionLanguage: String = "English",
+    val savedCaptionPresets: List<CaptionStylePreset> = emptyList(),
+    val hapticsEnabled: Boolean = true,
+    val reducedMotion: Boolean = false
 )
 
 enum class SaveStatus { SAVED, SAVING, UNSAVED }
@@ -46,6 +82,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            settingsRepo.settings.collect { appSettings ->
+                autosaveEnabled = appSettings.autosaveEnabled
+                _uiState.update {
+                    it.copy(
+                        captionLanguage = appSettings.captionLanguage,
+                        savedCaptionPresets = appSettings.savedCaptionPresets,
+                        hapticsEnabled = appSettings.hapticFeedback,
+                        reducedMotion = appSettings.reducedMotion
+                    )
+                }
+            }
+        }
+    }
 
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
@@ -93,14 +145,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun showBanner(message: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(statusBanner = message) }
-            delay(2200)
+    private var toastJob: Job? = null
+
+    private fun showBanner(message: String, actionLabel: String? = null, isUndoAction: Boolean = false) {
+        toastJob?.cancel()
+        toastJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    statusBanner = message,
+                    toast = StudioToastData(message = message, actionLabel = actionLabel, isUndoAction = isUndoAction)
+                )
+            }
+            delay(if (actionLabel != null) 3800L else 2200L)
             _uiState.update { state ->
-                if (state.statusBanner == message) state.copy(statusBanner = null) else state
+                if (state.statusBanner == message) state.copy(statusBanner = null, toast = null) else state
             }
         }
+    }
+
+    fun dismissToast() {
+        toastJob?.cancel()
+        _uiState.update { it.copy(statusBanner = null, toast = null) }
     }
 
     private fun commitProjectChange(
@@ -287,20 +352,45 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showBanner("Frame rate ${frameRate.label}")
     }
 
-    // ── Tool Panel & Selection ─────────────────────────────────────────────────
+    // ── Unified Bottom Sheet & Tool Panel Management (One Sheet at a Time) ────
+    fun openSheet(sheet: EditorSheet) {
+        if (sheet is EditorSheet.Tool) {
+            openToolPanel(sheet.panel)
+            return
+        }
+        panelOpenSnapshot = _uiState.value.project
+        val mappedPanel = if (sheet is EditorSheet.Captions) ToolPanel.CAPTIONS else ToolPanel.NONE
+        _uiState.update { it.copy(activeSheet = sheet, activeToolPanel = mappedPanel) }
+    }
+
+    fun closeSheet() {
+        panelOpenSnapshot = null
+        _uiState.update { it.copy(activeSheet = null, activeToolPanel = ToolPanel.NONE) }
+        autoSave()
+    }
+
     fun openToolPanel(panel: ToolPanel) {
+        if (panel == ToolPanel.CAPTIONS) {
+            openSheet(EditorSheet.Captions)
+            return
+        }
         val current = _uiState.value.activeToolPanel
-        if (current == panel) {
+        if (current == panel && _uiState.value.activeSheet is EditorSheet.Tool) {
             applyToolPanel()
             return
         }
         panelOpenSnapshot = _uiState.value.project
-        _uiState.update { it.copy(activeToolPanel = panel) }
+        _uiState.update {
+            it.copy(
+                activeToolPanel = panel,
+                activeSheet = if (panel == ToolPanel.NONE) null else EditorSheet.Tool(panel)
+            )
+        }
     }
 
     fun applyToolPanel() {
         panelOpenSnapshot = null
-        _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE) }
+        _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE, activeSheet = null) }
         autoSave()
     }
 
@@ -317,6 +407,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     project = snapshot,
                     selectedClip = sel,
                     activeToolPanel = ToolPanel.NONE,
+                    activeSheet = null,
                     timelineState = it.timelineState.copy(
                         durationMs = duration,
                         selectedClipId = sel?.id
@@ -326,7 +417,75 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             autoSave()
             showBanner("Changes discarded")
         } else {
-            _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE) }
+            _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE, activeSheet = null) }
+        }
+    }
+
+    fun resetActiveTool() {
+        val panel = _uiState.value.activeToolPanel
+        val clip = _uiState.value.selectedClip
+        when (panel) {
+            ToolPanel.TRANSFORM -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c ->
+                    c.copy(transform = Transform(), opacity = 1f, blendMode = BlendMode.NORMAL)
+                }
+                showBanner("Transform reset")
+            }
+            ToolPanel.CROP -> clip?.let {
+                updateClipCrop(it.id, 0f, 0f, 0f, 0f)
+                showBanner("Crop reset")
+            }
+            ToolPanel.FILTERS, ToolPanel.ADJUST -> clip?.let {
+                resetColorGrade(it.id)
+            }
+            ToolPanel.EFFECTS -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c -> c.copy(effects = emptyList()) }
+                showBanner("Effects cleared")
+            }
+            ToolPanel.SPEED -> clip?.let {
+                updateClipSpeed(it.id, 1f)
+                showBanner("Speed reset to 1.0x")
+            }
+            ToolPanel.AUDIO -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c ->
+                    c.copy(volume = 1f, fadeInMs = 0L, fadeOutMs = 0L, isMuted = false, pitchSemitones = 0f)
+                }
+                showBanner("Audio reset")
+            }
+            ToolPanel.ANIMATION -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c ->
+                    c.copy(clipAnimation = ClipAnimation.NONE, clipAnimationDurationMs = 600L, clipAnimationIntensity = 1f)
+                }
+                showBanner("Animation reset")
+            }
+            ToolPanel.MASK -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c ->
+                    c.copy(maskShape = MaskShape.NONE, maskCenterX = 0.5f, maskCenterY = 0.5f, maskScale = 0.78f, maskFeather = 0.25f, maskRotation = 0f)
+                }
+                showBanner("Mask cleared")
+            }
+            ToolPanel.STABILIZE -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c ->
+                    c.copy(stabilizeLevel = StabilizeLevel.OFF, stabilizeStrength = 0f)
+                }
+                showBanner("Stabilization reset")
+            }
+            ToolPanel.KEYFRAMES -> clip?.let {
+                updateClipInProject(it.id, recordUndo = true) { c -> c.copy(keyframes = emptyList()) }
+                showBanner("Keyframes cleared")
+            }
+            ToolPanel.TRANSITIONS -> clip?.let {
+                setClipTransition(it.id, null)
+            }
+            ToolPanel.TRIM -> clip?.let {
+                trimClipEdges(it.id, it.startTimeMs, it.sourceDurationMs.coerceAtLeast(500L), 0L, 0L, commit = true)
+                showBanner("Trim reset")
+            }
+            ToolPanel.TEXT -> clip?.takeIf { it.textData != null }?.let {
+                updateTextClip(it.id, TextClipData(text = it.textData!!.text))
+                showBanner("Text style reset")
+            }
+            else -> showBanner("Defaults restored")
         }
     }
 
@@ -555,7 +714,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val updatedTracks = project.tracks.toMutableList()
         updatedTracks[trackIdx] = project.tracks[trackIdx].copy(clips = finalClips)
         commitProjectChange(project.copy(tracks = updatedTracks), selectedClipId = null)
-        showBanner(if (ripple) "Ripple deleted" else "Clip deleted")
+        showBanner(
+            message = if (ripple) "Clip removed (ripple)" else "Clip removed",
+            actionLabel = "Undo",
+            isUndoAction = true
+        )
     }
 
     fun removeGapsOnMainTrack() {
@@ -1179,8 +1342,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showBanner("Beat Sync: ${newMarkers.size} beats marked")
     }
 
-    // ── Auto Captions with Word-by-Word Highlight ──────────────────────────────
-    fun generateAutoCaptions(scriptInput: String = "") {
+    // ── Auto Captions with Clean White Pill, Styles & Saved Presets ────────────
+    fun generateAutoCaptions(
+        scriptInput: String = "",
+        style: CaptionStyle = CaptionStyle.CLEAN,
+        wordHighlight: Boolean = true,
+        fontSize: Float = 20f,
+        isAllCaps: Boolean = false
+    ) {
         val project = _uiState.value.project ?: return
         val subTrackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
         if (subTrackIdx < 0) return
@@ -1209,11 +1378,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 sourceDurationMs = segDur,
                 textData = TextClipData(
                     text = line,
-                    fontSize = 20f,
-                    fontWeight = 800,
-                    color = 0xFFFFFFFF,
-                    backgroundColor = 0x990A0814,
-                    wordHighlightEnabled = true
+                    fontSize = fontSize,
+                    fontWeight = if (style == CaptionStyle.BOLD) 800 else 700,
+                    isAllCaps = isAllCaps || style == CaptionStyle.BOLD,
+                    color = if (style == CaptionStyle.OUTLINE) 0xFFFFFFFF else 0xFF0D0F14,
+                    backgroundColor = if (style == CaptionStyle.OUTLINE) 0x00000000 else 0xF5FFFFFF,
+                    wordHighlightEnabled = wordHighlight,
+                    captionStyle = style
                 )
             )
             cursor += segDur
@@ -1225,7 +1396,70 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             clips = captionClips
         )
         commitProjectChange(project.copy(tracks = updatedTracks), selectedClipId = captionClips.firstOrNull()?.id)
-        showBanner("Generated ${captionClips.size} auto-caption cues")
+        showBanner("Applied ${captionClips.size} captions")
+    }
+
+    fun applyCaptionStyleToAll(style: CaptionStyle, wordHighlight: Boolean) {
+        val project = _uiState.value.project ?: return
+        val subTrackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+        if (subTrackIdx < 0) return
+        val subTrack = project.tracks[subTrackIdx]
+        if (subTrack.clips.isEmpty()) return
+
+        val updatedClips = subTrack.clips.map { clip ->
+            val td = clip.textData ?: return@map clip
+            clip.copy(
+                textData = td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = wordHighlight,
+                    fontWeight = if (style == CaptionStyle.BOLD) 800 else 700,
+                    isAllCaps = style == CaptionStyle.BOLD,
+                    color = if (style == CaptionStyle.OUTLINE) 0xFFFFFFFF else 0xFF0D0F14,
+                    backgroundColor = if (style == CaptionStyle.OUTLINE) 0x00000000 else 0xF5FFFFFF
+                )
+            )
+        }
+        val updatedTracks = project.tracks.toMutableList()
+        updatedTracks[subTrackIdx] = subTrack.copy(clips = updatedClips)
+        commitProjectChange(project.copy(tracks = updatedTracks))
+        showBanner("Caption style: ${style.label}")
+    }
+
+    fun saveCaptionStylePreset(name: String, style: CaptionStyle, wordHighlight: Boolean) {
+        val trimmed = name.trim().ifBlank { "${style.label} Style" }
+        viewModelScope.launch {
+            settingsRepo.saveCaptionStylePreset(
+                CaptionStylePreset(
+                    name = trimmed,
+                    style = style,
+                    wordHighlightEnabled = wordHighlight,
+                    isAllCaps = style == CaptionStyle.BOLD
+                )
+            )
+            showBanner("Saved style \"$trimmed\"")
+        }
+    }
+
+    fun deleteCaptionStylePreset(presetId: String) {
+        viewModelScope.launch {
+            settingsRepo.deleteCaptionStylePreset(presetId)
+            showBanner("Style removed")
+        }
+    }
+
+    fun setCaptionLanguage(language: String) {
+        viewModelScope.launch {
+            settingsRepo.setCaptionLanguage(language)
+            showBanner("Caption language: $language")
+        }
+    }
+
+    fun setHapticsPreference(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setHaptics(enabled) }
+    }
+
+    fun setReducedMotionPreference(enabled: Boolean) {
+        viewModelScope.launch { settingsRepo.setReducedMotion(enabled) }
     }
 
     fun toggleCaptionWordHighlight(clipId: String, enabled: Boolean) {
@@ -1233,18 +1467,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             val td = clip.textData ?: return@updateClipInProject clip
             clip.copy(textData = td.copy(wordHighlightEnabled = enabled))
         }
-        showBanner(if (enabled) "Word-by-word highlight ON" else "Word-by-word highlight OFF")
+        showBanner(if (enabled) "Word highlight on" else "Word highlight off")
     }
 
-    // ── Quick Export (Top Bar Progress Fill backed by Media3 Transformer) ──────
-    fun startQuickExport() {
+    // ── In-Sheet & Quick Export (Media3 Transformer) ───────────────────────────
+    fun startQuickExport(customSettings: ExportSettings? = null) {
         val project = _uiState.value.project ?: return
         if (_uiState.value.isQuickExporting) return
         quickExportJob?.cancel()
         quickExportJob = viewModelScope.launch {
-            _uiState.update { it.copy(isQuickExporting = true, exportProgress = 0.02f) }
+            _uiState.update { it.copy(isQuickExporting = true, exportProgress = 0.02f, lastExportedFile = null) }
             try {
-                val settings = ExportSettings(
+                val settings = customSettings ?: ExportSettings(
                     resolution = project.resolution,
                     frameRate = project.frameRate,
                     fileName = project.name.replace(" ", "_")
@@ -1255,9 +1489,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     settings = settings,
                     onProgress = { p -> _uiState.update { it.copy(exportProgress = p) } }
                 )
-                _uiState.update { it.copy(exportProgress = 1f) }
+                _uiState.update { it.copy(exportProgress = 1f, lastExportedFile = outcome.outputFile) }
                 showBanner("Exported ${outcome.outputFile.name.take(24)}")
-                delay(900)
+                delay(600)
             } catch (e: Exception) {
                 showBanner("Export failed: ${e.message ?: "error"}")
             } finally {

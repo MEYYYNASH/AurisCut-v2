@@ -364,7 +364,7 @@ fun VideoPreviewView(
         modifier = modifier.background(colors.background),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // ── Preview Stage ──────────────────────────────────────────────────────
+        // ── Preview Stage (Zero glow, zero gradients, fixed layout never shrinks) ──
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -372,22 +372,9 @@ fun VideoPreviewView(
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
-            // Subtle themed glow behind preview viewport
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                colors.accent.copy(alpha = if (colors.isLight) 0.08f else 0.14f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-
             // Aspect-ratio matched preview card with mode-aware hand gestures
-            val stageShape = RoundedCornerShape(18.dp)
+            val stageShape = RoundedCornerShape(StudioTokens.CardRadius)
+            val stageLine = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
             var stageSize by remember { mutableStateOf(IntSize(1, 1)) }
             val latestSelectedClip by rememberUpdatedState(selectedClip)
             val latestActiveVideoClip by rememberUpdatedState(activeVideoClip)
@@ -400,16 +387,10 @@ fun VideoPreviewView(
                     .aspectRatio(ratioFloat, matchHeightConstraintsFirst = true)
                     .onSizeChanged { stageSize = it }
                     .clip(stageShape)
-                    .background(Color(0xFF07060C))
+                    .background(StudioTokens.Surface)
                     .border(
                         width = 1.dp,
-                        brush = Brush.linearGradient(
-                            listOf(
-                                colors.accent.copy(alpha = 0.45f),
-                                colors.borderSubtle,
-                                colors.teal.copy(alpha = 0.35f)
-                            )
-                        ),
+                        color = stageLine,
                         shape = stageShape
                     )
                     .pointerInput(Unit) {
@@ -604,56 +585,77 @@ fun VideoPreviewView(
                         )
                     }
                 } else {
-                    // Calm studio empty preview canvas
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                    // Calm empty preview: single "Import video" button in upper-center so lower-third caption pill never overlaps
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(if (onImportTap != null) Modifier.clickable { onImportTap() } else Modifier)
-                            .padding(16.dp)
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 58.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(colors.accent.copy(alpha = 0.16f))
-                                .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
-                            contentAlignment = Alignment.Center
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                Icons.Outlined.VideoLibrary,
-                                contentDescription = null,
-                                tint = colors.accentLight,
-                                modifier = Modifier.size(22.dp)
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
+                                    .clip(RoundedCornerShape(StudioTokens.PillRadius))
+                                    .background(if (colors.isLight) colors.accent else StudioTokens.Accent)
+                                    .then(if (onImportTap != null) Modifier.clickable { onImportTap() } else Modifier)
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                                    .testTag("preview_import_video_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.VideoLibrary,
+                                    contentDescription = null,
+                                    tint = if (colors.isLight) Color.White else StudioTokens.Ink,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Import video",
+                                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (colors.isLight) Color.White else StudioTokens.Ink
+                                )
+                            }
+                            Text(
+                                text = "${aspect.label} · ${project?.resolution?.label ?: "1080p"}",
+                                style = typography.mono.copy(fontSize = 11.sp),
+                                color = StudioTokens.Muted
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "Tap to import media",
-                            style = typography.labelLarge,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            "${aspect.label} · ${project?.resolution?.label ?: "1080p"}",
-                            style = typography.mono.copy(fontSize = 10.sp),
-                            color = Color.White.copy(alpha = 0.45f)
-                        )
                     }
                 }
 
-                // Live Text & Word-by-Word Highlighted Caption overlays (200 Font Styles + Imported .TTF/.OTF)
+                // Live Text & Clean White-Pill Captions (active word turns soft blue #6BA6FF)
                 activeTextClips.forEach { textClip ->
                     val td = textClip.textData ?: return@forEach
                     val evalText = KeyframeEngine.evaluateClip(textClip, playheadMs)
                     val isCaption = textClip.label.startsWith("Sub") || td.wordHighlightEnabled || td.fontSize <= 20f
-                    val displayRawText = if (td.isAllCaps) td.text.uppercase() else td.text
+                    val isOutlineCaption = isCaption && td.captionStyle == CaptionStyle.OUTLINE
+                    val isBoldCaption = isCaption && td.captionStyle == CaptionStyle.BOLD
+                    val displayRawText = if (td.isAllCaps || isBoldCaption) td.text.uppercase() else td.text
                     val resolvedFontFamily = remember(td.fontFamily, td.customFontPath) {
                         VideoFontCatalog.resolveComposeFontFamily(td)
                     }
+                    val captionAccent = StudioTokens.Accent
+                    val captionBaseTextColor = when {
+                        isOutlineCaption -> Color.White
+                        isCaption -> StudioTokens.Bg
+                        else -> Color(td.color)
+                    }
+                    val captionPillBg = when {
+                        isOutlineCaption -> Color.Transparent
+                        isCaption -> Color(0xF7FFFFFF)
+                        else -> Color(td.backgroundColor)
+                    }
 
-                    val styledText = remember(td, displayRawText, playheadMs, textClip.startTimeMs, textClip.durationMs, colors.accent, colors.teal) {
+                    val styledText = remember(
+                        td, displayRawText, playheadMs, textClip.startTimeMs, textClip.durationMs,
+                        isCaption, isOutlineCaption, captionBaseTextColor
+                    ) {
                         if (td.wordHighlightEnabled) {
                             val words = displayRawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                             if (words.isNotEmpty()) {
@@ -667,19 +669,18 @@ fun VideoPreviewView(
                                             idx == activeWordIdx -> {
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = Color.White,
-                                                        background = colors.accent.copy(alpha = 0.92f),
+                                                        color = captionAccent,
                                                         fontWeight = FontWeight.ExtraBold
                                                     )
                                                 ) {
-                                                    append(" $word ")
+                                                    append(word)
                                                 }
                                             }
                                             idx < activeWordIdx -> {
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = Color(td.color),
-                                                        fontWeight = FontWeight.Bold
+                                                        color = captionBaseTextColor,
+                                                        fontWeight = if (isBoldCaption) FontWeight.ExtraBold else FontWeight.SemiBold
                                                     )
                                                 ) {
                                                     append(word)
@@ -688,7 +689,7 @@ fun VideoPreviewView(
                                             else -> {
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = Color(td.color).copy(alpha = 0.58f),
+                                                        color = captionBaseTextColor.copy(alpha = 0.62f),
                                                         fontWeight = FontWeight.Medium
                                                     )
                                                 ) {
@@ -707,10 +708,11 @@ fun VideoPreviewView(
                     }
 
                     val isThisTextSelected = selectedClip?.id == textClip.id
+                    val pillRadius = if (isCaption) StudioTokens.PillRadius else 10.dp
                     Box(
                         modifier = Modifier
                             .align(if (isCaption) Alignment.BottomCenter else Alignment.Center)
-                            .padding(horizontal = 14.dp, vertical = 16.dp)
+                            .padding(horizontal = 14.dp, vertical = if (isCaption) 14.dp else 16.dp)
                             .graphicsLayer {
                                 translationX = evalText.positionX * 150f
                                 translationY = evalText.positionY * 150f
@@ -731,35 +733,40 @@ fun VideoPreviewView(
                                     )
                                 }
                             }
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(td.backgroundColor))
+                            .clip(RoundedCornerShape(pillRadius))
+                            .background(captionPillBg)
                             .border(
-                                width = if (isThisTextSelected) 1.5.dp else if (td.wordHighlightEnabled) 1.dp else 0.dp,
-                                color = when {
-                                    isThisTextSelected -> colors.teal
-                                    td.wordHighlightEnabled -> colors.accent.copy(alpha = 0.45f)
-                                    else -> Color.Transparent
-                                },
-                                shape = RoundedCornerShape(10.dp)
+                                width = if (isThisTextSelected) 1.5.dp else 0.dp,
+                                color = if (isThisTextSelected) captionAccent else Color.Transparent,
+                                shape = RoundedCornerShape(pillRadius)
                             )
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(
+                                horizontal = if (isCaption) 14.dp else 10.dp,
+                                vertical = if (isCaption) 7.dp else 6.dp
+                            )
                     ) {
-                        val textShadow = if (td.shadowRadius > 0.1f) {
-                            Shadow(
+                        val textShadow = when {
+                            isOutlineCaption -> Shadow(
+                                color = Color(0xEE000000),
+                                offset = Offset(0f, 1.5f),
+                                blurRadius = 5f
+                            )
+                            !isCaption && td.shadowRadius > 0.1f -> Shadow(
                                 color = Color(td.shadowColor),
                                 offset = Offset(td.shadowDx, td.shadowDy),
                                 blurRadius = td.shadowRadius
                             )
-                        } else null
+                            else -> null
+                        }
                         Text(
                             text = styledText,
                             style = TextStyle(
-                                color = Color(td.color),
-                                fontFamily = resolvedFontFamily,
-                                fontSize = (td.fontSize * 0.62f).sp,
+                                color = captionBaseTextColor,
+                                fontFamily = if (isCaption && td.fontStyleId.isBlank() && td.customFontPath.isNullOrBlank()) FigtreeFamily else resolvedFontFamily,
+                                fontSize = (td.fontSize * 0.64f).sp,
                                 letterSpacing = td.letterSpacing.sp,
-                                lineHeight = (td.fontSize * 0.85f).sp,
-                                fontWeight = FontWeight(td.fontWeight.coerceIn(100, 900)),
+                                lineHeight = (td.fontSize * 0.86f).sp,
+                                fontWeight = FontWeight(if (isBoldCaption) 800 else td.fontWeight.coerceIn(100, 900)),
                                 fontStyle = if (td.isItalic) FontStyle.Italic else FontStyle.Normal,
                                 shadow = textShadow,
                                 textAlign = when (td.alignment) {
@@ -992,65 +999,67 @@ fun VideoPreviewView(
             }
         }
 
-        // ── Clean Studio Transport Bar (Timecode / Total · Transport · Undo/Redo/Fullscreen) ──
+        // ── Calm Studio Transport Bar (Tabular Timecode · 52dp Play · Undo/Redo/Fullscreen) ──
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Crisp current / total timecode
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+            // Left: Crisp tabular timecode
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
             ) {
                 Text(
                     text = formatTimecode(playheadMs),
-                    style = typography.mono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                    style = typography.mono.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
                     color = colors.textPrimary,
                     maxLines = 1
                 )
                 Text(
-                    text = " / ${formatTimecode(project?.duration ?: 0L)}",
-                    style = typography.mono.copy(fontSize = 11.sp),
-                    color = colors.textTertiary,
+                    text = formatTimecode(project?.duration ?: 0L),
+                    style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium),
+                    color = colors.textSecondary,
                     maxLines = 1
                 )
             }
 
-            // Center: Clean transport cluster (|<  ▶/⏸  >|)
+            // Center: Transport cluster with 52dp Play button & 44dp step targets
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onStepBack() },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(StudioTokens.MinTouchTarget)
                 ) {
                     Icon(
                         Icons.Filled.SkipPrevious,
-                        contentDescription = "Step Back",
+                        contentDescription = "Step back",
                         tint = colors.textPrimary,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
 
                 val playInteraction = remember { MutableInteractionSource() }
                 val playPressed by playInteraction.collectIsPressedAsState()
                 val playScale by animateFloatAsState(
-                    targetValue = if (playPressed && !reducedMotion) 0.88f else 1f,
-                    animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessHigh),
+                    targetValue = if (playPressed && !reducedMotion) 0.92f else 1f,
+                    animationSpec = tween(if (reducedMotion) 0 else 160),
                     label = "playBtnScale"
                 )
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(StudioTokens.PlayBtnSize)
                         .scale(playScale)
                         .clip(CircleShape)
+                        .background(if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised)
+                        .border(1.dp, if (colors.isLight) colors.borderSubtle else StudioTokens.Line, CircleShape)
                         .clickable(
                             interactionSource = playInteraction,
-                            indication = ripple(color = Color.White.copy(alpha = 0.25f))
+                            indication = ripple(color = StudioTokens.Accent.copy(alpha = 0.25f))
                         ) {
                             haptic(AurisHaptics.CLICK)
                             onPlayPause()
@@ -1068,18 +1077,18 @@ fun VideoPreviewView(
 
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onStepForward() },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(StudioTokens.MinTouchTarget)
                 ) {
                     Icon(
                         Icons.Filled.SkipNext,
-                        contentDescription = "Step Forward",
+                        contentDescription = "Step forward",
                         tint = colors.textPrimary,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
 
-            // Right: Undo, Redo, Fullscreen
+            // Right: Undo, Redo, Fullscreen (all 44dp min targets)
             Row(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.End,
@@ -1088,7 +1097,7 @@ fun VideoPreviewView(
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onUndo() },
                     enabled = canUndo,
-                    modifier = Modifier.size(32.dp).testTag("preview_undo_button")
+                    modifier = Modifier.size(40.dp).testTag("preview_undo_button")
                 ) {
                     Icon(
                         Icons.AutoMirrored.Outlined.Undo,
@@ -1100,7 +1109,7 @@ fun VideoPreviewView(
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onRedo() },
                     enabled = canRedo,
-                    modifier = Modifier.size(32.dp).testTag("preview_redo_button")
+                    modifier = Modifier.size(40.dp).testTag("preview_redo_button")
                 ) {
                     Icon(
                         Icons.AutoMirrored.Outlined.Redo,
@@ -1111,11 +1120,11 @@ fun VideoPreviewView(
                 }
                 IconButton(
                     onClick = { haptic(AurisHaptics.TICK); onToggleFullscreen() },
-                    modifier = Modifier.size(32.dp).testTag("preview_fullscreen_button")
+                    modifier = Modifier.size(40.dp).testTag("preview_fullscreen_button")
                 ) {
                     Icon(
                         if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                        contentDescription = "Fullscreen Preview",
+                        contentDescription = "Fullscreen preview",
                         tint = colors.textPrimary,
                         modifier = Modifier.size(19.dp)
                     )

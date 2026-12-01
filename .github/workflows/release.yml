@@ -230,13 +230,15 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **200 Custom Video Font Styles**: Browse, search, and filter 200 distinct typographic styles across 20 locally bundled Google Font families (Modern, Cinematic, Bold, Script, Serif, Neon, Retro, Mono & Khmer Studio) with live-rendered previews, drop/neon shadows, Bold, Italic, and ALL CAPS controls
-            - **Import Your Own Fonts (.TTF / .OTF)**: Import custom `.ttf` and `.otf` fonts directly from device storage in the Text editor or Settings, validated and stored persistently for immediate use on video overlays
-            - **Feature Request & Feedback to Telegram (`@MeyyS2A`)**: Send feature requests, font requests, or bug reports directly to Telegram `@MeyyS2A` — shown on Home for the first 3 opens and always available inside Settings
-            - **About Us in Settings**: Added a dedicated About Us studio card and sheet with creator info, version details, GitHub releases link, and Telegram contact
+            - **Calm Bottom Sheet Studio Redesign**: Every tool, setting, picker, export workflow, and confirmation now opens in one unified bottom sheet with grab-handle snap heights (Compact / Half / Full 92%) — the 9:16 preview never jumps or shrinks
+            - **Peek Mode**: Dragging sliders in Effects, Filters, Adjust, Transform, Crop, or Mask gently fades the sheet so the preview shows straight through
+            - **Captions Form Sheet & Saved Presets**: Clean white caption pills with active-word soft-blue highlight, `Clean` / `Bold` / `Outline` style chips, reusable **Save style** presets persisted across projects, and tap-to-edit caption clips on the timeline
+            - **Keyframes Mini Timeline**: Interactive mini timeline strip inside the Keyframes sheet with one-tap diamond placement at the playhead
+            - **Undo Toast & Accessible Polish**: Removing a clip shows `"Clip removed · Undo"` instead of a blocking alert; Figtree typography with tabular timecodes, 44dp+ touch targets, track icons, and right-edge scroll fade on the tool bar
+            - **All Existing Studio Features Preserved**: 200 font styles + `.ttf`/`.otf` font import, multi-track ExoPlayer audio mixing, Media3 Transformer export & Share, and Telegram `@MeyyS2A` feedback
 
             ### Improvements
-            - `versionCode = 10`, `versionName = 1.9.5`
+            - `versionCode = 11`, `versionName = 2.0.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

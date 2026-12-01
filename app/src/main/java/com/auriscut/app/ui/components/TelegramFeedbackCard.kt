@@ -3,6 +3,7 @@ package com.auriscut.app.ui.components
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -306,11 +308,14 @@ fun AboutUsSheet(
                     .background(Brush.linearGradient(listOf(colors.accent, colors.teal))),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                Image(
+                    painter = painterResource(id = R.drawable.auriscut_logo),
                     contentDescription = "AURIScut Logo",
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(44.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(12.dp))
                 )
             }
             Spacer(Modifier.width(12.dp))

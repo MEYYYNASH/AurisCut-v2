@@ -7,53 +7,49 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.*
-import androidx.compose.ui.graphics.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auriscut.app.data.model.*
-import com.auriscut.app.ui.components.AurisApplyCancelSheet
-import com.auriscut.app.ui.components.AurisBouncySwitch
-import com.auriscut.app.ui.components.AurisGlassButton
-import com.auriscut.app.ui.components.AurisHaptics
-import com.auriscut.app.ui.components.SlidingSegmentedControl
-import com.auriscut.app.ui.components.rememberAurisHaptics
-import com.auriscut.app.ui.screens.editor.panels.*
+import com.auriscut.app.ui.components.*
+import com.auriscut.app.ui.screens.editor.panels.ToolPanelBody
+import com.auriscut.app.ui.screens.editor.panels.toolPanelTitle
 import com.auriscut.app.ui.screens.editor.preview.VideoPreviewView
+import com.auriscut.app.ui.screens.editor.sheets.*
 import com.auriscut.app.ui.screens.editor.timeline.TimelineView
 import com.auriscut.app.ui.theme.*
 import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 
-private data class ContextualToolItem(
+private data class StudioToolButton(
     val label: String,
     val icon: ImageVector,
-    val panel: ToolPanel? = null,
-    val active: Boolean = false,
+    val selected: Boolean = false,
+    val isDanger: Boolean = false,
     val tag: String,
-    val onDirectAction: (() -> Unit)? = null
+    val onClick: () -> Unit
 )
 
 @Composable
@@ -67,43 +63,52 @@ fun EditorScreen(
     val typography = AURIScutTheme.typography
     val spacing = AURIScutTheme.spacing
     val reducedMotion = AURIScutTheme.reducedMotion
-    val accentController = AURIScutTheme.accentController
     val haptic = rememberAurisHaptics()
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+
+    val bg = if (colors.isLight) colors.background else StudioTokens.Bg
+    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
 
     LaunchedEffect(projectId) { viewModel.loadProject(projectId) }
 
-    // Smooth accent hue shift whenever switching editor tools
-    LaunchedEffect(uiState.activeToolPanel, reducedMotion) {
-        val targetHue = when (uiState.activeToolPanel) {
-            ToolPanel.NONE        -> 0f
-            ToolPanel.TRIM        -> 10f
-            ToolPanel.SPEED       -> 28f
-            ToolPanel.FILTERS     -> -26f
-            ToolPanel.ADJUST      -> -14f
-            ToolPanel.CROP        -> 18f
-            ToolPanel.ANIMATION   -> 42f
-            ToolPanel.STABILIZE   -> -44f
-            ToolPanel.MASK        -> -60f
-            ToolPanel.OVERLAY     -> 22f
-            ToolPanel.TEXT        -> 46f
-            ToolPanel.AUDIO       -> -54f
-            ToolPanel.CAPTIONS    -> 62f
-            ToolPanel.MEDIA       -> 16f
-            ToolPanel.EFFECTS     -> -38f
-            ToolPanel.TRANSITIONS -> 34f
-            ToolPanel.TRANSFORM   -> -16f
-            ToolPanel.KEYFRAMES   -> 52f
-            ToolPanel.STICKERS    -> -68f
-            ToolPanel.AI_STUDIO   -> -20f
-        }
-        accentController.shiftTo(targetHue, reducedMotion)
+    // Peek mode: dragging an Effects/Filters/Adjust/Transform/Crop/Mask slider fades the sheet
+    var isPeekingPreview by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.activeSheet) {
+        isPeekingPreview = false
     }
 
-    var showProjectSettingsSheet by remember { mutableStateOf(false) }
-    var showSearchSheet by remember { mutableStateOf(false) }
-    var showExportChoiceSheet by remember { mutableStateOf(false) }
+    // Form sheet draft state for Captions (commits on Apply)
+    var captionLinesDraft by remember { mutableStateOf("") }
+    var captionStyleDraft by remember { mutableStateOf(CaptionStyle.CLEAN) }
+    var captionWordHighlightDraft by remember { mutableStateOf(true) }
+
+    LaunchedEffect(uiState.activeSheet) {
+        if (uiState.activeSheet is EditorSheet.Captions) {
+            val subClips = uiState.project?.tracks
+                ?.filter { it.type == TrackType.SUBTITLE }
+                ?.flatMap { it.clips }
+                ?.sortedBy { it.startTimeMs }
+                .orEmpty()
+            if (subClips.isNotEmpty()) {
+                captionLinesDraft = subClips.mapNotNull { it.textData?.text }.joinToString("\n")
+                val sample = uiState.selectedClip?.textData ?: subClips.first().textData
+                if (sample != null) {
+                    captionStyleDraft = sample.captionStyle
+                    captionWordHighlightDraft = sample.wordHighlightEnabled
+                }
+            }
+        }
+    }
+
+    // Form sheet draft state for Rename Project (commits on Apply)
+    var renameDraft by remember { mutableStateOf("") }
+    LaunchedEffect(uiState.activeSheet, uiState.project?.name) {
+        if (uiState.activeSheet is EditorSheet.RenameProject) {
+            renameDraft = uiState.project?.name.orEmpty()
+        }
+    }
 
     // Media Pickers
     val pickVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -192,13 +197,13 @@ fun EditorScreen(
 
     if (uiState.isLoading) {
         Box(
-            modifier = Modifier.fillMaxSize().background(colors.background),
+            modifier = Modifier.fillMaxSize().background(bg),
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(color = colors.accent, strokeWidth = 3.dp)
+                CircularProgressIndicator(color = accent, strokeWidth = 3.dp)
                 Spacer(Modifier.height(14.dp))
-                Text("Opening studio…", color = colors.textSecondary, style = typography.bodyMedium)
+                Text("Opening studio…", color = StudioTokens.Muted, style = typography.bodyMedium)
             }
         }
         return
@@ -207,42 +212,43 @@ fun EditorScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.background)
+            .background(bg)
             .statusBarsPadding()
     ) {
+        // ── One-Column Editor Layout (Preview NEVER jumps or shrinks when a sheet opens) ──
         Column(modifier = Modifier.fillMaxSize()) {
-            // ── Clean Top Toolbar: Close, Resolution Pill, Search, Settings, Export ──
             if (!uiState.isFullscreenPreview) {
                 EditorTopBar(
-                    resolutionLabel = uiState.project?.resolution?.label?.uppercase() ?: "1080P",
+                    resolutionLabel = uiState.project?.resolution?.label ?: "1080p",
                     exportProgress = uiState.exportProgress,
                     isQuickExporting = uiState.isQuickExporting,
                     onBack = { haptic(AurisHaptics.TICK); onBack() },
-                    onSearchClick = { haptic(AurisHaptics.TICK); showSearchSheet = true },
-                    onSettingsClick = { haptic(AurisHaptics.TICK); showProjectSettingsSheet = true },
+                    onResolutionClick = {
+                        haptic(AurisHaptics.TICK)
+                        viewModel.openSheet(EditorSheet.ResolutionPicker)
+                    },
+                    onSettingsClick = {
+                        haptic(AurisHaptics.TICK)
+                        viewModel.openSheet(EditorSheet.ProjectSettings)
+                    },
                     onExportClick = {
                         haptic(AurisHaptics.CLICK)
-                        if (uiState.isQuickExporting) {
-                            viewModel.cancelQuickExport()
-                        } else {
-                            showExportChoiceSheet = true
-                        }
+                        viewModel.openSheet(EditorSheet.Export)
                     },
                     colors = colors,
-                    typography = typography,
-                    spacing = spacing
+                    typography = typography
                 )
             }
 
             if (uiState.isImportingMedia) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().height(2.dp),
-                    color = colors.accent,
-                    trackColor = colors.surface
+                    color = accent,
+                    trackColor = StudioTokens.Surface
                 )
             }
 
-            // ── Large Centered Video Preview with Direct Hand Manipulation ────
+            // Fixed-weight 9:16 Preview + Transport (never resizes when sheets open!)
             VideoPreviewView(
                 project = uiState.project,
                 playheadMs = uiState.timelineState.playheadMs,
@@ -282,50 +288,11 @@ fun EditorScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(if (uiState.isFullscreenPreview) 1f else if (uiState.activeToolPanel != ToolPanel.NONE) 0.36f else 0.45f)
+                    .weight(if (uiState.isFullscreenPreview) 1f else 0.52f)
             )
 
             if (!uiState.isFullscreenPreview) {
-                // ── Focused Slide-Up Tool Sub-Panel (Apply / Cancel) ──────────
-                AnimatedVisibility(
-                    visible = uiState.activeToolPanel != ToolPanel.NONE,
-                    enter = expandVertically(
-                        animationSpec = if (reducedMotion) tween(0) else spring(
-                            dampingRatio = 0.88f,
-                            stiffness = Spring.StiffnessMedium
-                        ),
-                        expandFrom = Alignment.Bottom
-                    ) + fadeIn(tween(if (reducedMotion) 0 else 160)),
-                    exit = shrinkVertically(
-                        animationSpec = tween(if (reducedMotion) 0 else 180),
-                        shrinkTowards = Alignment.Bottom
-                    ) + fadeOut(tween(if (reducedMotion) 0 else 120))
-                ) {
-                    ToolPanelContent(
-                        panel = uiState.activeToolPanel,
-                        selectedClip = uiState.selectedClip,
-                        hasCopiedKeyframes = uiState.hasCopiedKeyframes,
-                        isComparingOriginal = uiState.isComparingOriginal,
-                        isRecordingVoiceover = isRecordingVoiceover,
-                        onApply = { viewModel.applyToolPanel() },
-                        onCancel = { viewModel.cancelToolPanel() },
-                        onPickVideo = { pickVideoLauncher.launch("video/*") },
-                        onPickOverlayVideo = { pickOverlayLauncher.launch("video/*") },
-                        onPickPhoto = { pickPhotoLauncher.launch("image/*") },
-                        onPickAudio = { pickAudioLauncher.launch("audio/*") },
-                        onPickSrtFile = { pickSrtLauncher.launch(arrayOf("*/*")) },
-                        onToggleVoiceoverRecord = { handleVoiceoverClick() },
-                        viewModel = viewModel,
-                        colors = colors,
-                        typography = typography,
-                        spacing = spacing,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(236.dp)
-                    )
-                }
-
-                // ── Timeline with Thumbnail Strips & Inline Controls ──────────
+                // Timeline (fixed weight — sheets slide OVER the timeline and tool bar)
                 TimelineView(
                     project = uiState.project,
                     timelineState = uiState.timelineState,
@@ -335,6 +302,10 @@ fun EditorScreen(
                     canRedo = uiState.canRedo,
                     onPlayheadMove = { viewModel.seekTo(it) },
                     onClipSelect = { viewModel.selectClip(it) },
+                    onCaptionClipTap = { clipId ->
+                        viewModel.selectClip(clipId)
+                        viewModel.openSheet(EditorSheet.Captions)
+                    },
                     onClipMove = { clipId, newTime, commit -> viewModel.moveClipWithSnapping(clipId, newTime, commit) },
                     onClearSnapGuide = { viewModel.clearSnapGuide() },
                     onClipTrim = { clipId, start, dur, trimStart, trimEnd, commit ->
@@ -357,23 +328,21 @@ fun EditorScreen(
                     onTrackLock = { viewModel.toggleTrackLock(it) },
                     onTrackHide = { viewModel.toggleTrackHide(it) },
                     onAddTrack = { viewModel.addTrack(it) },
+                    onRequestAddTrack = { viewModel.openSheet(EditorSheet.AddTrackPicker) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(if (uiState.activeToolPanel != ToolPanel.NONE) 0.28f else 0.36f)
+                        .weight(0.48f)
                 )
 
-                // ── Floating Dark Glass Bottom Tool Dock ──────────────────────
-                ContextualEditorToolDock(
+                // 68dp Sideways-Scrolling Tool Bar with Right-Edge Fade
+                EditorToolBar(
                     selectedClip = uiState.selectedClip,
-                    activePanel = uiState.activeToolPanel,
-                    onPanelSelect = { viewModel.openToolPanel(it) },
-                    onOpenRatioSettings = { haptic(AurisHaptics.TICK); showProjectSettingsSheet = true },
-                    onExtractAudio = { haptic(AurisHaptics.CLICK); viewModel.extractAudioFromSelectedClip() },
-                    onReverseToggle = {
-                        haptic(AurisHaptics.TICK)
-                        uiState.selectedClip?.let { viewModel.toggleClipReverse(it.id) }
-                    },
-                    onClearSelection = { haptic(AurisHaptics.TICK); viewModel.selectClip(null) },
+                    activeSheet = uiState.activeSheet,
+                    onOpenTool = { viewModel.openToolPanel(it) },
+                    onOpenCaptions = { viewModel.openSheet(EditorSheet.Captions) },
+                    onOpenRatio = { viewModel.openSheet(EditorSheet.AspectRatioPicker) },
+                    onOpenMore = { viewModel.openSheet(EditorSheet.MoreTools) },
+                    onRemoveClip = { viewModel.deleteSelectedClip(ripple = false) },
                     colors = colors,
                     typography = typography,
                     modifier = Modifier
@@ -383,543 +352,588 @@ fun EditorScreen(
             }
         }
 
-        // Floating glass status banner
-        AnimatedVisibility(
-            visible = uiState.statusBanner != null,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 60.dp)
-        ) {
-            Surface(
-                color = colors.surfaceHighest,
-                shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.55f)),
-                shadowElevation = 8.dp
-            ) {
-                Text(
-                    text = uiState.statusBanner.orEmpty(),
-                    style = typography.labelLarge,
-                    color = colors.textPrimary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        // ── Unified Bottom Sheet System (One Sheet at a Time, Slides Over Timeline & Tool Bar) ──
+        val sheet = uiState.activeSheet
+        val sheetMeta = remember(sheet) {
+            when (sheet) {
+                is EditorSheet.Tool -> Triple(
+                    toolPanelTitle(sheet.panel),
+                    StudioSheetType.TOOL,
+                    if (sheet.panel == ToolPanel.TEXT || sheet.panel == ToolPanel.KEYFRAMES) StudioSheetHeight.FULL else StudioSheetHeight.HALF
                 )
+                EditorSheet.Captions -> Triple("Captions", StudioSheetType.FORM, StudioSheetHeight.FULL)
+                EditorSheet.Export -> Triple("Export", StudioSheetType.TOOL, StudioSheetHeight.FULL)
+                EditorSheet.ProjectSettings -> Triple("Project settings", StudioSheetType.TOOL, StudioSheetHeight.FULL)
+                EditorSheet.RenameProject -> Triple("Rename project", StudioSheetType.FORM, StudioSheetHeight.COMPACT)
+                EditorSheet.MoreTools -> Triple("More tools", StudioSheetType.PICKER, StudioSheetHeight.HALF)
+                EditorSheet.ResolutionPicker -> Triple("Resolution", StudioSheetType.PICKER, StudioSheetHeight.COMPACT)
+                EditorSheet.FrameRatePicker -> Triple("Frame rate", StudioSheetType.PICKER, StudioSheetHeight.COMPACT)
+                EditorSheet.AspectRatioPicker -> Triple("Aspect ratio", StudioSheetType.PICKER, StudioSheetHeight.HALF)
+                EditorSheet.LanguagePicker -> Triple("Caption language", StudioSheetType.PICKER, StudioSheetHeight.HALF)
+                EditorSheet.AddTrackPicker -> Triple("Add track", StudioSheetType.PICKER, StudioSheetHeight.HALF)
+                is EditorSheet.Confirm -> Triple(sheet.title, StudioSheetType.CONFIRM, StudioSheetHeight.COMPACT)
+                null -> Triple("", StudioSheetType.TOOL, StudioSheetHeight.HALF)
             }
         }
-    }
 
-    // Search Clips & Tools Sheet
-    if (showSearchSheet) {
-        EditorSearchSheet(
-            project = uiState.project,
-            onDismiss = { showSearchSheet = false },
-            onSelectClip = { clip ->
-                viewModel.selectClip(clip.id)
-                viewModel.seekTo(clip.startTimeMs)
-                showSearchSheet = false
+        val leftLabelOverride = when (sheet) {
+            EditorSheet.Export, EditorSheet.ProjectSettings -> "Close"
+            else -> null
+        }
+        val rightLabelOverride = when (sheet) {
+            EditorSheet.Export -> "" // Export sheet has its own primary Export button in body
+            else -> null
+        }
+
+        StudioBottomSheetHost(
+            visible = sheet != null,
+            title = sheetMeta.first,
+            type = sheetMeta.second,
+            initialHeight = sheetMeta.third,
+            leftLabel = leftLabelOverride,
+            rightLabel = if (rightLabelOverride == "") null else rightLabelOverride,
+            rightEnabled = when (sheet) {
+                EditorSheet.RenameProject -> renameDraft.isNotBlank()
+                else -> true
             },
-            onSelectTool = { panel ->
-                viewModel.openToolPanel(panel)
-                showSearchSheet = false
+            isPeeking = isPeekingPreview,
+            onLeftAction = {
+                when (sheet) {
+                    is EditorSheet.Tool -> viewModel.resetActiveTool()
+                    EditorSheet.Captions,
+                    EditorSheet.RenameProject -> viewModel.closeSheet()
+                    EditorSheet.LanguagePicker -> viewModel.openSheet(EditorSheet.Captions)
+                    else -> viewModel.closeSheet()
+                }
+            },
+            onRightAction = {
+                when (sheet) {
+                    is EditorSheet.Tool -> viewModel.closeSheet()
+                    EditorSheet.Captions -> {
+                        if (captionLinesDraft.isNotBlank()) {
+                            viewModel.generateAutoCaptions(
+                                scriptInput = captionLinesDraft,
+                                style = captionStyleDraft,
+                                wordHighlight = captionWordHighlightDraft
+                            )
+                        } else {
+                            viewModel.applyCaptionStyleToAll(
+                                style = captionStyleDraft,
+                                wordHighlight = captionWordHighlightDraft
+                            )
+                        }
+                        viewModel.closeSheet()
+                    }
+                    EditorSheet.RenameProject -> {
+                        viewModel.renameProject(renameDraft)
+                        viewModel.closeSheet()
+                    }
+                    else -> viewModel.closeSheet()
+                }
+            },
+            onDismiss = {
+                if (sheet is EditorSheet.LanguagePicker) {
+                    viewModel.openSheet(EditorSheet.Captions)
+                } else {
+                    viewModel.closeSheet()
+                }
             }
+        ) {
+            when (sheet) {
+                is EditorSheet.Tool -> {
+                    ToolPanelBody(
+                        panel = sheet.panel,
+                        selectedClip = uiState.selectedClip,
+                        playheadMs = uiState.timelineState.playheadMs,
+                        hasCopiedKeyframes = uiState.hasCopiedKeyframes,
+                        isComparingOriginal = uiState.isComparingOriginal,
+                        isRecordingVoiceover = isRecordingVoiceover,
+                        onPeekChange = { isPeekingPreview = it },
+                        onPickVideo = { pickVideoLauncher.launch("video/*") },
+                        onPickOverlayVideo = { pickOverlayLauncher.launch("video/*") },
+                        onPickPhoto = { pickPhotoLauncher.launch("image/*") },
+                        onPickAudio = { pickAudioLauncher.launch("audio/*") },
+                        onToggleVoiceoverRecord = { handleVoiceoverClick() },
+                        viewModel = viewModel,
+                        colors = colors,
+                        typography = typography,
+                        spacing = spacing
+                    )
+                }
+
+                EditorSheet.Captions -> {
+                    CaptionsFormSheetBody(
+                        linesText = captionLinesDraft,
+                        onLinesChange = { captionLinesDraft = it },
+                        selectedStyle = captionStyleDraft,
+                        onStyleSelect = { captionStyleDraft = it },
+                        wordHighlight = captionWordHighlightDraft,
+                        onWordHighlightChange = { captionWordHighlightDraft = it },
+                        captionLanguage = uiState.captionLanguage,
+                        savedPresets = uiState.savedCaptionPresets,
+                        onOpenLanguagePicker = { viewModel.openSheet(EditorSheet.LanguagePicker) },
+                        onAutoCaptions = {
+                            if (captionLinesDraft.isBlank()) {
+                                captionLinesDraft = listOf(
+                                    "Welcome back to the studio",
+                                    "Every cut feels effortless in AURIScut",
+                                    "Watch each word highlight right on beat"
+                                ).joinToString("\n")
+                            }
+                            viewModel.generateAutoCaptions(
+                                scriptInput = captionLinesDraft,
+                                style = captionStyleDraft,
+                                wordHighlight = captionWordHighlightDraft
+                            )
+                        },
+                        onSaveStylePreset = { name ->
+                            viewModel.saveCaptionStylePreset(name, captionStyleDraft, captionWordHighlightDraft)
+                        },
+                        onApplySavedPreset = { preset ->
+                            captionStyleDraft = preset.style
+                            captionWordHighlightDraft = preset.wordHighlightEnabled
+                        },
+                        onDeleteSavedPreset = { viewModel.deleteCaptionStylePreset(it) },
+                        onImportSrt = { pickSrtLauncher.launch(arrayOf("*/*")) },
+                        onCopySrt = {
+                            val srt = viewModel.exportSubtitlesSrt()
+                            if (srt.isNotBlank()) {
+                                clipboard.setText(AnnotatedString(srt))
+                            }
+                        }
+                    )
+                }
+
+                EditorSheet.Export -> {
+                    ExportSheetBody(
+                        project = uiState.project,
+                        isExporting = uiState.isQuickExporting,
+                        exportProgress = uiState.exportProgress,
+                        lastExportedFile = uiState.lastExportedFile,
+                        onStartExport = { settings -> viewModel.startQuickExport(settings) },
+                        onCancelExport = { viewModel.cancelQuickExport() },
+                        onDone = { viewModel.closeSheet() }
+                    )
+                }
+
+                EditorSheet.ProjectSettings -> {
+                    ProjectSettingsSheetBody(
+                        uiState = uiState,
+                        viewModel = viewModel
+                    )
+                }
+
+                EditorSheet.RenameProject -> {
+                    StudioTextField(
+                        value = renameDraft,
+                        onValueChange = { renameDraft = it },
+                        label = "Project name",
+                        placeholder = "Untitled project",
+                        modifier = Modifier.testTag("rename_project_input")
+                    )
+                    StudioHintLine("Tap Apply to save the new project name.")
+                }
+
+                EditorSheet.MoreTools -> {
+                    MoreToolsSheetBody(
+                        hasSelection = uiState.selectedClip != null,
+                        onSelectPanel = { viewModel.openToolPanel(it) },
+                        onOpenCaptions = { viewModel.openSheet(EditorSheet.Captions) },
+                        onOpenProjectSettings = { viewModel.openSheet(EditorSheet.ProjectSettings) },
+                        onPickVideo = {
+                            viewModel.closeSheet()
+                            pickVideoLauncher.launch("video/*")
+                        },
+                        onPickPhoto = {
+                            viewModel.closeSheet()
+                            pickPhotoLauncher.launch("image/*")
+                        },
+                        onPickAudio = {
+                            viewModel.closeSheet()
+                            pickAudioLauncher.launch("audio/*")
+                        }
+                    )
+                }
+
+                EditorSheet.ResolutionPicker -> {
+                    val current = uiState.project?.resolution ?: Resolution.HD_1080
+                    Resolution.entries.forEach { res ->
+                        StudioPickerOptionRow(
+                            title = res.label,
+                            subtitle = "${res.width} × ${res.height}",
+                            selected = res == current,
+                            onClick = {
+                                viewModel.setProjectResolution(res)
+                                viewModel.closeSheet()
+                            }
+                        )
+                    }
+                }
+
+                EditorSheet.FrameRatePicker -> {
+                    val current = uiState.project?.frameRate ?: FrameRate.FPS_30
+                    listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60).forEach { fps ->
+                        StudioPickerOptionRow(
+                            title = "${fps.fps} fps",
+                            subtitle = when (fps) {
+                                FrameRate.FPS_24 -> "Cinematic motion"
+                                FrameRate.FPS_30 -> "Standard social video"
+                                else -> "Smooth high frame rate"
+                            },
+                            selected = fps == current,
+                            onClick = {
+                                viewModel.setProjectFrameRate(fps)
+                                viewModel.closeSheet()
+                            }
+                        )
+                    }
+                }
+
+                EditorSheet.AspectRatioPicker -> {
+                    val current = uiState.project?.aspectRatio ?: AspectRatio.VERTICAL_9_16
+                    AspectRatio.entries.forEach { ratio ->
+                        StudioPickerOptionRow(
+                            title = ratio.label,
+                            subtitle = when (ratio) {
+                                AspectRatio.VERTICAL_9_16 -> "Portrait reels, TikTok, Shorts"
+                                AspectRatio.PORTRAIT_4_5 -> "Tall portrait feed"
+                                AspectRatio.SQUARE_1_1 -> "Square social feed"
+                                AspectRatio.HORIZONTAL_16_9 -> "Widescreen YouTube & cinema"
+                                AspectRatio.HORIZONTAL_4_3 -> "Classic 4:3 frame"
+                                AspectRatio.WIDESCREEN_21_9 -> "Ultrawide cinema frame"
+                            },
+                            selected = ratio == current,
+                            onClick = {
+                                viewModel.setAspectRatio(ratio)
+                                viewModel.closeSheet()
+                            }
+                        )
+                    }
+                }
+
+                EditorSheet.LanguagePicker -> {
+                    CAPTION_LANGUAGES.forEach { lang ->
+                        StudioPickerOptionRow(
+                            title = lang,
+                            selected = lang == uiState.captionLanguage,
+                            onClick = {
+                                viewModel.setCaptionLanguage(lang)
+                                viewModel.openSheet(EditorSheet.Captions)
+                            }
+                        )
+                    }
+                }
+
+                EditorSheet.AddTrackPicker -> {
+                    val trackOptions = listOf(
+                        Triple(TrackType.VIDEO, "Video track", Icons.Outlined.Videocam),
+                        Triple(TrackType.OVERLAY, "Overlay track", Icons.Outlined.Layers),
+                        Triple(TrackType.TEXT, "Text track", Icons.Outlined.Title),
+                        Triple(TrackType.SUBTITLE, "Captions track", Icons.Outlined.ClosedCaption),
+                        Triple(TrackType.AUDIO, "Music track", Icons.Outlined.MusicNote),
+                        Triple(TrackType.SFX, "Sound effects track", Icons.Outlined.GraphicEq),
+                        Triple(TrackType.VOICEOVER, "Voiceover track", Icons.Outlined.Mic)
+                    )
+                    trackOptions.forEach { (type, label, icon) ->
+                        StudioPickerOptionRow(
+                            title = label,
+                            selected = false,
+                            icon = icon,
+                            onClick = {
+                                viewModel.addTrack(type)
+                                viewModel.closeSheet()
+                            }
+                        )
+                    }
+                }
+
+                is EditorSheet.Confirm -> {
+                    ConfirmSheetBody(
+                        title = sheet.title,
+                        message = sheet.message,
+                        confirmLabel = sheet.confirmLabel,
+                        isDanger = sheet.isDanger,
+                        onConfirm = {
+                            if (sheet.actionId == "remove_clip") {
+                                viewModel.deleteSelectedClip(ripple = false)
+                            } else if (sheet.actionId == "discard_changes") {
+                                viewModel.cancelToolPanel()
+                            }
+                            viewModel.closeSheet()
+                        },
+                        onCancel = { viewModel.closeSheet() }
+                    )
+                }
+
+                null -> Unit
+            }
+        }
+
+        // ── 200ms Toast Pill (e.g. "Clip removed · Undo") ─────────────────────
+        val toast = uiState.toast
+        StudioToast(
+            visible = toast != null,
+            message = toast?.message.orEmpty(),
+            actionLabel = toast?.actionLabel,
+            onAction = if (toast?.actionLabel != null) {
+                {
+                    if (toast.isUndoAction) viewModel.undo()
+                    viewModel.dismissToast()
+                }
+            } else null,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 80.dp)
+                .testTag("editor_studio_toast")
         )
-    }
-
-    // Project Settings Sheet (Name, Aspect Ratio, Resolution, Frame Rate, Safe Zones)
-    if (showProjectSettingsSheet) {
-        val proj = uiState.project
-        var nameInput by remember(proj?.name) { mutableStateOf(proj?.name ?: "") }
-        AurisApplyCancelSheet(
-            title = "Project Settings",
-            subtitle = "Canvas ratio, output resolution, and guides",
-            applyLabel = "Save",
-            applyEnabled = nameInput.isNotBlank(),
-            onDismiss = { showProjectSettingsSheet = false },
-            onApply = {
-                if (nameInput.trim() != proj?.name) viewModel.renameProject(nameInput)
-                showProjectSettingsSheet = false
-            }
-        ) {
-            OutlinedTextField(
-                value = nameInput,
-                onValueChange = { nameInput = it },
-                singleLine = true,
-                label = { Text("Project Name") },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text("Aspect Ratio", style = typography.labelMedium, color = colors.textSecondary)
-            SlidingSegmentedControl(
-                items = AspectRatio.entries,
-                selectedItem = proj?.aspectRatio ?: AspectRatio.VERTICAL_9_16,
-                labelOf = { it.label },
-                onSelect = { viewModel.setAspectRatio(it) }
-            )
-            Text("Resolution", style = typography.labelMedium, color = colors.textSecondary)
-            SlidingSegmentedControl(
-                items = Resolution.entries,
-                selectedItem = proj?.resolution ?: Resolution.HD_1080,
-                labelOf = { it.label },
-                onSelect = { viewModel.setProjectResolution(it) }
-            )
-            Text("Frame Rate", style = typography.labelMedium, color = colors.textSecondary)
-            SlidingSegmentedControl(
-                items = listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60),
-                selectedItem = proj?.frameRate?.takeIf { it in listOf(FrameRate.FPS_24, FrameRate.FPS_30, FrameRate.FPS_60) } ?: FrameRate.FPS_30,
-                labelOf = { "${it.fps} fps" },
-                onSelect = { viewModel.setProjectFrameRate(it) }
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Safe Area Guides", style = typography.titleSmall, color = colors.textPrimary)
-                AurisBouncySwitch(
-                    checked = uiState.timelineState.showSafeZones,
-                    onCheckedChange = { viewModel.toggleSafeZones() }
-                )
-            }
-        }
-    }
-
-    // Export Choice slide-up sheet
-    if (showExportChoiceSheet) {
-        val proj = uiState.project
-        AurisApplyCancelSheet(
-            title = "Export Video",
-            subtitle = "${proj?.aspectRatio?.label ?: "9:16"} · ${proj?.resolution?.label ?: "1080p"} · ${proj?.frameRate?.label ?: "30fps"}",
-            applyLabel = "Full Export Screen",
-            cancelLabel = "Cancel",
-            onDismiss = { showExportChoiceSheet = false },
-            onApply = {
-                showExportChoiceSheet = false
-                onNavigateToExport()
-            }
-        ) {
-            Text(
-                "Open the full Export workflow to configure quality, preview, save to device, share, compress, or inspect codec details.",
-                style = typography.bodySmall,
-                color = colors.textSecondary
-            )
-            AurisGlassButton(
-                text = "Quick Export in Background",
-                leadingIcon = Icons.Outlined.Bolt,
-                onClick = {
-                    showExportChoiceSheet = false
-                    viewModel.startQuickExport()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("editor_quick_export_button")
-            )
-        }
     }
 }
 
+// ── 60dp Calm Top Bar (Close, 1080p Chip, Settings, Export) ───────────────────
 @Composable
 private fun EditorTopBar(
     resolutionLabel: String,
     exportProgress: Float?,
     isQuickExporting: Boolean,
     onBack: () -> Unit,
-    onSearchClick: () -> Unit,
+    onResolutionClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onExportClick: () -> Unit,
     colors: AURISColorScheme,
-    typography: AURISTypography,
-    spacing: AURISSpacing
+    typography: AURISTypography
 ) {
-    val reducedMotion = AURIScutTheme.reducedMotion
-    val animatedProgress by animateFloatAsState(
-        targetValue = (exportProgress ?: 0f).coerceIn(0f, 1f),
-        animationSpec = tween(if (reducedMotion) 0 else 200),
-        label = "exportFillProgress"
-    )
-    val exportCyan = Color(0xFF28B9F5)
+    val bg = if (colors.isLight) colors.background else StudioTokens.Bg
+    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
+    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
+    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val ink = if (colors.isLight) Color.White else StudioTokens.Ink
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colors.background)
-            .padding(horizontal = spacing.md, vertical = 8.dp),
+            .height(StudioTokens.TopBarHeight)
+            .background(bg)
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(
             onClick = onBack,
             modifier = Modifier
-                .size(36.dp)
+                .size(StudioTokens.MinTouchTarget)
                 .testTag("editor_back_button")
         ) {
-            Icon(Icons.Outlined.Close, "Close Editor", tint = colors.textPrimary, modifier = Modifier.size(22.dp))
+            Icon(Icons.Outlined.Close, contentDescription = "Close editor", tint = textCol, modifier = Modifier.size(22.dp))
         }
 
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(4.dp))
 
-        // Sleek Resolution Pill (e.g. "1080P ⌄") matching mockup
+        // 1080p chip -> opens Resolution Picker Sheet
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (colors.isLight) colors.surfaceElevated else Color(0xFF171A22))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                .clickable(onClick = onSettingsClick)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
+                .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                .background(raised)
+                .border(1.dp, line, RoundedCornerShape(StudioTokens.ChipRadius))
+                .clickable(onClick = onResolutionClick)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .testTag("editor_resolution_chip"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = resolutionLabel,
-                style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.textPrimary
+                style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = textCol
             )
             Icon(
                 Icons.Outlined.KeyboardArrowDown,
-                contentDescription = "Resolution",
-                tint = colors.textSecondary,
+                contentDescription = "Choose resolution",
+                tint = muted,
                 modifier = Modifier.size(16.dp)
             )
         }
 
         Spacer(Modifier.weight(1f))
 
-        IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp).testTag("editor_search_button")) {
-            Icon(Icons.Outlined.Search, "Search Clips & Tools", tint = colors.textPrimary, modifier = Modifier.size(21.dp))
-        }
-        IconButton(onClick = onSettingsClick, modifier = Modifier.size(36.dp).testTag("editor_settings_button")) {
-            Icon(Icons.Outlined.Settings, "Project Settings", tint = colors.textPrimary, modifier = Modifier.size(20.dp))
+        IconButton(
+            onClick = onSettingsClick,
+            modifier = Modifier
+                .size(StudioTokens.MinTouchTarget)
+                .testTag("editor_settings_button")
+        ) {
+            Icon(Icons.Outlined.Settings, contentDescription = "Project settings", tint = textCol, modifier = Modifier.size(21.dp))
         }
 
         Spacer(Modifier.width(6.dp))
 
-        // Electric Sky-Cyan Export Pill Button matching mockup
-        val exportShape = RoundedCornerShape(14.dp)
+        // Solid soft blue primary Export pill (ink text, no gradients/glow)
         Box(
             modifier = Modifier
-                .height(36.dp)
-                .widthIn(min = 90.dp)
-                .clip(exportShape)
-                .background(if (isQuickExporting) colors.surfaceHighest else exportCyan)
+                .defaultMinSize(minWidth = 88.dp, minHeight = StudioTokens.MinTouchTarget)
+                .clip(RoundedCornerShape(StudioTokens.PillRadius))
+                .background(accent)
                 .clickable(onClick = onExportClick)
+                .padding(horizontal = 16.dp)
                 .testTag("editor_export_button"),
             contentAlignment = Alignment.Center
         ) {
-            if (isQuickExporting) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(animatedProgress.coerceAtLeast(0.05f))
-                        .align(Alignment.CenterStart)
-                        .background(exportCyan)
-                )
-            }
-
             Row(
-                modifier = Modifier.padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Icon(
-                    if (isQuickExporting) Icons.Outlined.StopCircle else Icons.Outlined.ArrowUpward,
+                    Icons.Outlined.ArrowUpward,
                     contentDescription = "Export",
-                    tint = if (isQuickExporting) Color.White else Color(0xFF04131A),
-                    modifier = Modifier.size(15.dp)
+                    tint = ink,
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (isQuickExporting) "${(animatedProgress * 100).roundToInt()}%" else "Export",
+                    text = if (isQuickExporting) "${((exportProgress ?: 0f) * 100f).roundToInt()}%" else "Export",
                     style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (isQuickExporting) Color.White else Color(0xFF04131A)
+                    color = ink
                 )
             }
         }
     }
 }
 
+// ── 68dp Sideways-Scrolling Tool Bar with Right-Edge Fade ─────────────────────
 @Composable
-private fun ContextualEditorToolDock(
+private fun EditorToolBar(
     selectedClip: Clip?,
-    activePanel: ToolPanel,
-    onPanelSelect: (ToolPanel) -> Unit,
-    onOpenRatioSettings: () -> Unit,
-    onExtractAudio: () -> Unit,
-    onReverseToggle: () -> Unit,
-    onClearSelection: () -> Unit,
+    activeSheet: EditorSheet?,
+    onOpenTool: (ToolPanel) -> Unit,
+    onOpenCaptions: () -> Unit,
+    onOpenRatio: () -> Unit,
+    onOpenMore: () -> Unit,
+    onRemoveClip: () -> Unit,
     colors: AURISColorScheme,
     typography: AURISTypography,
     modifier: Modifier = Modifier
 ) {
     val haptic = rememberAurisHaptics()
-    val activeIndicatorCyan = Color(0xFF2EEEDB)
-    val dockBg = if (colors.isLight) colors.surfaceElevated else Color(0xFF11141B)
-    val selectedCardBg = if (colors.isLight) colors.accentContainer else Color(0xFF1B202B)
+    val reducedMotion = AURIScutTheme.reducedMotion
+    val bg = if (colors.isLight) colors.surface else StudioTokens.Bg
+    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
+    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
+    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
 
-    val tools = remember(selectedClip?.id, selectedClip?.type, selectedClip?.isReversed) {
-        when (selectedClip?.type) {
-            ClipType.VIDEO, ClipType.IMAGE -> listOf(
-                ContextualToolItem("Edit", Icons.Outlined.ContentCut, ToolPanel.TRIM, tag = "tool_trim"),
-                ContextualToolItem("Audio", Icons.Outlined.MusicNote, ToolPanel.AUDIO, tag = "tool_volume"),
-                ContextualToolItem("Filters", Icons.Outlined.AutoAwesome, ToolPanel.FILTERS, tag = "tool_filters"),
-                ContextualToolItem("Adjust", Icons.Outlined.Tune, ToolPanel.ADJUST, tag = "tool_adjust"),
-                ContextualToolItem("Crop", Icons.Outlined.Crop, ToolPanel.CROP, tag = "tool_crop"),
-                ContextualToolItem("Transform", Icons.Outlined.Transform, ToolPanel.TRANSFORM, tag = "tool_transform"),
-                ContextualToolItem("Speed", Icons.Outlined.Speed, ToolPanel.SPEED, tag = "tool_speed"),
-                ContextualToolItem("Animation", Icons.Outlined.Animation, ToolPanel.ANIMATION, tag = "tool_animation"),
-                ContextualToolItem("Extract", Icons.Outlined.GraphicEq, null, tag = "tool_extract_audio", onDirectAction = onExtractAudio),
-                ContextualToolItem("Stabilize", Icons.Outlined.CenterFocusStrong, ToolPanel.STABILIZE, tag = "tool_stabilize"),
-                ContextualToolItem("Effects", Icons.Outlined.StarOutline, ToolPanel.EFFECTS, tag = "tool_effects"),
-                ContextualToolItem("Overlay", Icons.Outlined.Layers, ToolPanel.OVERLAY, tag = "tool_overlay"),
-                ContextualToolItem("Mask", Icons.Outlined.FilterTiltShift, ToolPanel.MASK, tag = "tool_mask"),
-                ContextualToolItem("Reverse", Icons.Outlined.Replay, null, active = selectedClip.isReversed, tag = "tool_reverse", onDirectAction = onReverseToggle),
-                ContextualToolItem("Keyframes", Icons.Outlined.Diamond, ToolPanel.KEYFRAMES, tag = "tool_keyframes"),
-                ContextualToolItem("Trans.", Icons.Outlined.AutoAwesomeMotion, ToolPanel.TRANSITIONS, tag = "tool_transitions")
+    val activePanel = (activeSheet as? EditorSheet.Tool)?.panel
+
+    val tools = remember(selectedClip?.id, selectedClip?.type, activeSheet) {
+        if (selectedClip != null) {
+            // Clip tools shown when a clip is selected
+            listOf(
+                StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) },
+                StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() },
+                StudioToolButton("Transform", Icons.Outlined.Transform, activePanel == ToolPanel.TRANSFORM, tag = "tool_transform") { onOpenTool(ToolPanel.TRANSFORM) },
+                StudioToolButton("Animation", Icons.Outlined.Animation, activePanel == ToolPanel.ANIMATION, tag = "tool_animation") { onOpenTool(ToolPanel.ANIMATION) },
+                StudioToolButton("Keyframes", Icons.Outlined.Diamond, activePanel == ToolPanel.KEYFRAMES, tag = "tool_keyframes") { onOpenTool(ToolPanel.KEYFRAMES) },
+                StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) },
+                StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) },
+                StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) },
+                StudioToolButton("Filters", Icons.Outlined.AutoAwesome, activePanel == ToolPanel.FILTERS, tag = "tool_filters") { onOpenTool(ToolPanel.FILTERS) },
+                StudioToolButton("Adjust", Icons.Outlined.Tune, activePanel == ToolPanel.ADJUST, tag = "tool_adjust") { onOpenTool(ToolPanel.ADJUST) },
+                StudioToolButton("Speed", Icons.Outlined.Speed, activePanel == ToolPanel.SPEED, tag = "tool_speed") { onOpenTool(ToolPanel.SPEED) },
+                StudioToolButton("Crop", Icons.Outlined.Crop, activePanel == ToolPanel.CROP, tag = "tool_crop") { onOpenTool(ToolPanel.CROP) },
+                StudioToolButton("Mask", Icons.Outlined.FilterTiltShift, activePanel == ToolPanel.MASK, tag = "tool_mask") { onOpenTool(ToolPanel.MASK) },
+                StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() }
             )
-            ClipType.AUDIO -> listOf(
-                ContextualToolItem("Volume", Icons.Outlined.VolumeUp, ToolPanel.AUDIO, tag = "tool_audio"),
-                ContextualToolItem("Speed", Icons.Outlined.Speed, ToolPanel.SPEED, tag = "tool_speed"),
-                ContextualToolItem("Trim", Icons.Outlined.ContentCut, ToolPanel.TRIM, tag = "tool_trim"),
-                ContextualToolItem("Keyframes", Icons.Outlined.Diamond, ToolPanel.KEYFRAMES, tag = "tool_keyframes")
-            )
-            ClipType.TEXT, ClipType.STICKER -> listOf(
-                ContextualToolItem("Text", Icons.Outlined.Title, ToolPanel.TEXT, tag = "tool_text"),
-                ContextualToolItem("Captions", Icons.Outlined.ClosedCaption, ToolPanel.CAPTIONS, tag = "tool_captions"),
-                ContextualToolItem("Transform", Icons.Outlined.Transform, ToolPanel.TRANSFORM, tag = "tool_transform"),
-                ContextualToolItem("Animation", Icons.Outlined.Animation, ToolPanel.ANIMATION, tag = "tool_animation"),
-                ContextualToolItem("Keyframes", Icons.Outlined.Diamond, ToolPanel.KEYFRAMES, tag = "tool_keyframes")
-            )
-            null -> listOf(
-                ContextualToolItem("Edit", Icons.Outlined.ContentCut, ToolPanel.TRIM, tag = "tool_edit"),
-                ContextualToolItem("Audio", Icons.Outlined.MusicNote, ToolPanel.AUDIO, tag = "tool_audio"),
-                ContextualToolItem("Text", Icons.Outlined.Title, ToolPanel.TEXT, tag = "tool_text"),
-                ContextualToolItem("Overlay", Icons.Outlined.Layers, ToolPanel.OVERLAY, tag = "tool_overlay"),
-                ContextualToolItem("Effects", Icons.Outlined.StarOutline, ToolPanel.EFFECTS, tag = "tool_effects"),
-                ContextualToolItem("Ratio", Icons.Outlined.CropSquare, null, tag = "tool_ratio", onDirectAction = onOpenRatioSettings),
-                ContextualToolItem("Media", Icons.Outlined.PermMedia, ToolPanel.MEDIA, tag = "tool_media"),
-                ContextualToolItem("Captions", Icons.Outlined.ClosedCaption, ToolPanel.CAPTIONS, tag = "tool_captions"),
-                ContextualToolItem("Filters", Icons.Outlined.AutoAwesome, ToolPanel.FILTERS, tag = "tool_filters"),
-                ContextualToolItem("Stickers", Icons.Outlined.EmojiEmotions, ToolPanel.STICKERS, tag = "tool_stickers"),
-                ContextualToolItem("AI", Icons.Outlined.AutoFixNormal, ToolPanel.AI_STUDIO, tag = "tool_ai")
+        } else {
+            // Default editor tools: Edit, Audio, Text, Overlay, Effects, Ratio, More
+            listOf(
+                StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) },
+                StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) },
+                StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) },
+                StudioToolButton("Overlay", Icons.Outlined.Layers, activePanel == ToolPanel.OVERLAY, tag = "tool_overlay") { onOpenTool(ToolPanel.OVERLAY) },
+                StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) },
+                StudioToolButton("Ratio", Icons.Outlined.AspectRatio, activeSheet is EditorSheet.AspectRatioPicker, tag = "tool_ratio") { onOpenRatio() },
+                StudioToolButton("More", Icons.Outlined.MoreHoriz, activeSheet is EditorSheet.MoreTools, tag = "tool_more") { onOpenMore() }
             )
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
-            .background(if (colors.isLight) colors.surface else Color(0xFF090B0E))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .fillMaxWidth()
+            .height(StudioTokens.ToolBarHeight)
+            .background(bg)
+            .border(width = 0.dp, color = Color.Transparent)
     ) {
-        if (selectedClip != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(activeIndicatorCyan)
-                    )
-                    Text(
-                        text = "${selectedClip.type.name.lowercase().replaceFirstChar { it.uppercase() }} · ${selectedClip.label.ifBlank { "Clip" }.take(24)}",
-                        style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Text(
-                    text = "All Tools",
-                    style = typography.labelSmall,
-                    color = activeIndicatorCyan,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onClearSelection)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-        }
+        HorizontalDivider(
+            color = line,
+            thickness = 1.dp,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
 
-        // Floating rounded dark glass dock matching mockup
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(dockBg)
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                .fillMaxSize()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(start = 10.dp, end = 30.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            tools.forEachIndexed { idx, item ->
-                val isSelected = (item.panel != null && item.panel == activePanel) || item.active || (activePanel == ToolPanel.NONE && idx == 0)
-                val bg by animateColorAsState(
-                    targetValue = if (isSelected) selectedCardBg else Color.Transparent,
-                    animationSpec = tween(180),
-                    label = "ctxToolBg"
+            tools.forEach { item ->
+                val itemBg by animateColorAsState(
+                    targetValue = if (item.selected) accentSoft else Color.Transparent,
+                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    label = "toolBarBg"
                 )
-                val tint by animateColorAsState(
-                    targetValue = if (isSelected) colors.textPrimary else colors.textSecondary,
-                    animationSpec = tween(180),
-                    label = "ctxToolTint"
+                val fgColor by animateColorAsState(
+                    targetValue = when {
+                        item.isDanger -> StudioTokens.DangerText
+                        item.selected -> accent
+                        else -> muted
+                    },
+                    animationSpec = tween(if (reducedMotion) 0 else 180),
+                    label = "toolBarFg"
                 )
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                     modifier = Modifier
-                        .widthIn(min = 56.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(bg)
+                        .defaultMinSize(minWidth = 58.dp, minHeight = 52.dp)
+                        .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                        .background(itemBg)
                         .clickable {
                             haptic(AurisHaptics.TICK)
-                            if (item.onDirectAction != null) {
-                                item.onDirectAction.invoke()
-                            } else if (item.panel != null) {
-                                onPanelSelect(item.panel)
-                            }
+                            item.onClick()
                         }
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                         .testTag(item.tag)
                 ) {
-                    Icon(item.icon, contentDescription = item.label, tint = tint, modifier = Modifier.size(21.dp))
+                    Icon(item.icon, contentDescription = item.label, tint = fgColor, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = item.label,
                         style = typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium
+                            fontSize = 11.sp,
+                            fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium
                         ),
-                        color = tint,
+                        color = fgColor,
                         maxLines = 1
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(26.dp)
-                            .height(2.5.dp)
-                            .clip(CircleShape)
-                            .background(if (isSelected) activeIndicatorCyan else Color.Transparent)
+                }
+            }
+        }
+
+        // Right-edge scroll fade indicator
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(28.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, bg)
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditorSearchSheet(
-    project: Project?,
-    onDismiss: () -> Unit,
-    onSelectClip: (Clip) -> Unit,
-    onSelectTool: (ToolPanel) -> Unit
-) {
-    val colors = AURIScutTheme.colors
-    val typography = AURIScutTheme.typography
-    var query by remember { mutableStateOf("") }
-
-    val searchableTools = remember {
-        listOf(
-            ToolPanel.FILTERS to "Filters",
-            ToolPanel.ADJUST to "Adjust (Brightness, Contrast, Saturation)",
-            ToolPanel.CROP to "Crop",
-            ToolPanel.TRANSFORM to "Transform & Blend",
-            ToolPanel.SPEED to "Speed & Reverse",
-            ToolPanel.ANIMATION to "Animation",
-            ToolPanel.AUDIO to "Audio & Beat Sync",
-            ToolPanel.STABILIZE to "Stabilize",
-            ToolPanel.EFFECTS to "Effects",
-            ToolPanel.OVERLAY to "Overlay",
-            ToolPanel.MASK to "Mask",
-            ToolPanel.TEXT to "Text",
-            ToolPanel.CAPTIONS to "Auto Captions",
-            ToolPanel.TRIM to "Trim",
-            ToolPanel.KEYFRAMES to "Keyframes",
-            ToolPanel.TRANSITIONS to "Transitions"
+                )
         )
-    }
-
-    val matchingTools = remember(query) {
-        if (query.isBlank()) searchableTools.take(6)
-        else searchableTools.filter { it.second.contains(query, ignoreCase = true) }
-    }
-    val matchingClips = remember(project, query) {
-        val allClips = project?.tracks?.flatMap { it.clips } ?: emptyList()
-        if (query.isBlank()) allClips.take(4)
-        else allClips.filter {
-            it.label.contains(query, ignoreCase = true) ||
-                (it.textData?.text?.contains(query, ignoreCase = true) == true)
-        }
-    }
-
-    AurisApplyCancelSheet(
-        title = "Search Editor",
-        subtitle = "Jump directly to a tool or timeline clip",
-        applyLabel = "Done",
-        cancelLabel = "Close",
-        onDismiss = onDismiss,
-        onApply = onDismiss
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textSecondary) },
-            placeholder = { Text("Search tools or clips…") },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().testTag("editor_search_input")
-        )
-
-        if (matchingTools.isNotEmpty()) {
-            Text("Tools", style = typography.labelMedium, color = colors.textSecondary)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                matchingTools.take(6).forEach { (panel, title) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                            .clickable { onSelectTool(panel) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(title, style = typography.bodySmall, color = colors.textPrimary)
-                        Icon(Icons.Outlined.ChevronRight, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-        }
-
-        if (matchingClips.isNotEmpty()) {
-            Text("Timeline Clips", style = typography.labelMedium, color = colors.textSecondary)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                matchingClips.take(5).forEach { clip ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.surface)
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
-                            .clickable { onSelectClip(clip) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            clip.textData?.text ?: clip.label.ifBlank { clip.type.name },
-                            style = typography.bodySmall,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(clip.type.name, style = typography.mono.copy(fontSize = 10.sp), color = colors.teal)
-                    }
-                }
-            }
-        }
     }
 }
