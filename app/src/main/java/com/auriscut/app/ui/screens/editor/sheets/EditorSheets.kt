@@ -42,6 +42,7 @@ import com.auriscut.app.data.repository.MusicSourcePlatform
 import com.auriscut.app.data.repository.OnlineAudioTrack
 import com.auriscut.app.data.repository.ResolvedMusicLinkResult
 import com.auriscut.app.engine.ExportFileManager
+import com.auriscut.app.engine.GeminiAiEngine
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.screens.editor.EditorSheet
 import com.auriscut.app.ui.screens.editor.EditorUiState
@@ -83,7 +84,12 @@ fun CaptionsFormSheetBody(
     onApplySavedPreset: (CaptionStylePreset) -> Unit,
     onDeleteSavedPreset: (String) -> Unit,
     onImportSrt: () -> Unit,
-    onCopySrt: () -> Unit
+    onCopySrt: () -> Unit,
+    hasGeminiApiKey: Boolean = false,
+    activeGeminiModelName: String = "",
+    autoSwitchEnabled: Boolean = true,
+    onGenerateAiVideoCaptions: (() -> Unit)? = null,
+    onSwitchNextGeminiModel: (() -> Unit)? = null
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
@@ -96,6 +102,84 @@ fun CaptionsFormSheetBody(
 
     var showSaveStyleInput by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
+
+    // ── STRICT KEY-GATE: Show AI Timed Running Video Captions (អក្សររត់តាមវីដេអូ) ONLY when user has input Gemini API Key ──
+    if (hasGeminiApiKey && onGenerateAiVideoCaptions != null) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(accentSoft.copy(alpha = 0.45f))
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp)
+                .testTag("ai_video_captions_card"),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "AI Timed Video Captions (អក្សររត់តាមវីដេអូ)",
+                            style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = textCol
+                        )
+                        Text(
+                            text = "Model: ${activeGeminiModelName.ifBlank { "Gemini Flash" }} · ${if (autoSwitchEnabled) "Auto-Switch ON (អស់ token)" else "Manual model"}",
+                            style = typography.caption,
+                            color = muted
+                        )
+                    }
+                }
+                if (onSwitchNextGeminiModel != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(raised)
+                            .border(1.dp, line, RoundedCornerShape(999.dp))
+                            .clickable { onSwitchNextGeminiModel() }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                            .testTag("captions_switch_ai_model_chip"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Autorenew,
+                            contentDescription = "Switch Gemini Model",
+                            tint = accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Switch Model",
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent
+                        )
+                    }
+                }
+            }
+
+            StudioActionButton(
+                text = "AI Generate Captions from Video ($captionLanguage)",
+                icon = Icons.Outlined.AutoAwesome,
+                variant = StudioButtonVariant.PRIMARY,
+                onClick = onGenerateAiVideoCaptions,
+                modifier = Modifier.fillMaxWidth().testTag("captions_ai_generate_video_button")
+            )
+        }
+    }
 
     // Top row: Auto Captions + Language Picker
     Row(
@@ -461,6 +545,176 @@ fun ProjectSettingsSheetBody(
         }
     }
 
+    var keyDraft by remember(uiState.geminiApiKey) { mutableStateOf(uiState.geminiApiKey) }
+    var showKeyText by remember { mutableStateOf(false) }
+
+    // ── AI Feature Key (Gemini API) inline card inside Editor Settings Sheet ──
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(StudioTokens.CardRadius))
+            .background(raised)
+            .border(
+                1.dp,
+                if (uiState.hasGeminiApiKey) accent.copy(alpha = 0.55f) else line,
+                RoundedCornerShape(StudioTokens.CardRadius)
+            )
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.Key, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Column {
+                    Text(
+                        text = "AI Feature Key (Gemini API)",
+                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    Text(
+                        text = if (uiState.hasGeminiApiKey) "AI Studio & AI Timed Captions unlocked" else "Enter Gemini API Key to unlock AI features",
+                        style = typography.caption,
+                        color = muted
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (uiState.hasGeminiApiKey) colors.accentContainer else colors.surface)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = if (uiState.hasGeminiApiKey) "ACTIVE" else "NO KEY",
+                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (uiState.hasGeminiApiKey) accent else muted
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioTextField(
+                value = if (showKeyText) keyDraft else keyDraft.map { '•' }.joinToString(""),
+                onValueChange = { newVal ->
+                    if (showKeyText || keyDraft.isEmpty()) keyDraft = newVal
+                },
+                placeholder = "Paste Gemini API Key (AIzaSy...)",
+                modifier = Modifier.weight(1f).testTag("project_settings_gemini_key_input")
+            )
+            IconButton(
+                onClick = { showKeyText = !showKeyText },
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surface)
+                    .border(1.dp, line, RoundedCornerShape(10.dp))
+            ) {
+                Icon(
+                    imageVector = if (showKeyText) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    contentDescription = "Toggle key visibility",
+                    tint = textCol,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioActionButton(
+                text = "Paste",
+                icon = Icons.Outlined.ContentPaste,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+                    if (clip.isNotBlank()) {
+                        keyDraft = clip
+                        viewModel.setGeminiApiKey(clip)
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            )
+            StudioActionButton(
+                text = "Save Key",
+                icon = Icons.Outlined.Check,
+                variant = StudioButtonVariant.PRIMARY,
+                enabled = keyDraft.trim().isNotBlank(),
+                onClick = { viewModel.setGeminiApiKey(keyDraft.trim()) },
+                modifier = Modifier.weight(1f).testTag("project_settings_save_gemini_key")
+            )
+            if (uiState.hasGeminiApiKey) {
+                StudioActionButton(
+                    text = "Clear",
+                    icon = Icons.Outlined.DeleteOutline,
+                    variant = StudioButtonVariant.DANGER,
+                    onClick = {
+                        keyDraft = ""
+                        viewModel.setGeminiApiKey("")
+                    }
+                )
+            }
+        }
+
+        // ── STRICT KEY-GATE: Show Pro Plan, Auto-Switch (អស់ token), and Model Selector ONLY when key is active ──
+        if (uiState.hasGeminiApiKey) {
+            HorizontalDivider(color = line)
+            StudioSwitchRow(
+                title = "Gemini Pro Plan Account",
+                subtitle = if (uiState.geminiProPlanEnabled) "Showing Pro + Standard models" else "Free tier: showing non-Pro models only",
+                checked = uiState.geminiProPlanEnabled,
+                onCheckedChange = { viewModel.setGeminiProPlanEnabled(it) }
+            )
+            StudioSwitchRow(
+                title = "Auto-Switch Model (អស់ Token)",
+                subtitle = "Automatically switch to next AI model on quota limit",
+                checked = uiState.autoSwitchGeminiModel,
+                onCheckedChange = { viewModel.setAutoSwitchGeminiModel(it) }
+            )
+            val availableModels = remember(uiState.geminiProPlanEnabled) {
+                GeminiAiEngine.availableModels(uiState.geminiProPlanEnabled)
+            }
+            val activeModel = remember(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled) {
+                GeminiAiEngine.resolveActiveModel(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "AI Model (${availableModels.size} available)",
+                    style = typography.labelMedium,
+                    color = muted
+                )
+                StudioActionButton(
+                    text = "Switch Model",
+                    icon = Icons.Outlined.Autorenew,
+                    variant = StudioButtonVariant.SECONDARY,
+                    onClick = { viewModel.switchToNextGeminiModel() }
+                )
+            }
+            StudioChipGroup(
+                items = availableModels,
+                selectedItem = activeModel,
+                labelOf = { m -> if (m.isProPlanOnly) "${m.displayName} [PRO]" else m.displayName },
+                onSelect = { viewModel.setSelectedGeminiModelId(it.id) }
+            )
+        }
+    }
+
     SettingsNavRow("Theme", uiState.appTheme.label, Icons.Outlined.Palette) {
         viewModel.openSheet(EditorSheet.ThemePicker)
     }
@@ -596,6 +850,7 @@ private fun SettingsNavRow(
 @Composable
 fun MoreToolsSheetBody(
     hasSelection: Boolean,
+    hasGeminiApiKey: Boolean = false,
     onSelectPanel: (ToolPanel) -> Unit,
     onOpenCaptions: () -> Unit,
     onOpenAudioSearch: () -> Unit,
@@ -623,23 +878,27 @@ fun MoreToolsSheetBody(
     }
 
     Text("Studio tools", style = typography.labelMedium, color = muted)
-    val tools = listOf(
-        Triple("Motion Blur", Icons.Outlined.BlurOn) { onSelectPanel(ToolPanel.MOTION_BLUR) },
-        Triple("Song search", Icons.Outlined.Search) { onOpenAudioSearch() },
-        Triple("Captions", Icons.Outlined.ClosedCaption) { onOpenCaptions() },
-        Triple("Filters", Icons.Outlined.AutoAwesome) { onSelectPanel(ToolPanel.FILTERS) },
-        Triple("Adjust", Icons.Outlined.Tune) { onSelectPanel(ToolPanel.ADJUST) },
-        Triple("Crop", Icons.Outlined.Crop) { onSelectPanel(ToolPanel.CROP) },
-        Triple("Transform", Icons.Outlined.Transform) { onSelectPanel(ToolPanel.TRANSFORM) },
-        Triple("Speed", Icons.Outlined.Speed) { onSelectPanel(ToolPanel.SPEED) },
-        Triple("Animation", Icons.Outlined.Animation) { onSelectPanel(ToolPanel.ANIMATION) },
-        Triple("Keyframes", Icons.Outlined.Diamond) { onSelectPanel(ToolPanel.KEYFRAMES) },
-        Triple("Transitions", Icons.Outlined.AutoAwesomeMotion) { onSelectPanel(ToolPanel.TRANSITIONS) },
-        Triple("Mask", Icons.Outlined.FilterTiltShift) { onSelectPanel(ToolPanel.MASK) },
-        Triple("Stabilize", Icons.Outlined.CenterFocusStrong) { onSelectPanel(ToolPanel.STABILIZE) },
-        Triple("Stickers", Icons.Outlined.EmojiEmotions) { onSelectPanel(ToolPanel.STICKERS) },
-        Triple("Settings", Icons.Outlined.Settings) { onOpenProjectSettings() }
-    )
+    val tools = buildList {
+        // STRICT KEY-GATE: Show AI Studio tool chip ONLY when user has input Gemini API Key
+        if (hasGeminiApiKey) {
+            add(Triple("AI Studio", Icons.Outlined.AutoAwesome) { onSelectPanel(ToolPanel.AI_STUDIO) })
+        }
+        add(Triple("Motion Blur", Icons.Outlined.BlurOn) { onSelectPanel(ToolPanel.MOTION_BLUR) })
+        add(Triple("Song search", Icons.Outlined.Search) { onOpenAudioSearch() })
+        add(Triple("Captions", Icons.Outlined.ClosedCaption) { onOpenCaptions() })
+        add(Triple("Filters", Icons.Outlined.AutoAwesome) { onSelectPanel(ToolPanel.FILTERS) })
+        add(Triple("Adjust", Icons.Outlined.Tune) { onSelectPanel(ToolPanel.ADJUST) })
+        add(Triple("Crop", Icons.Outlined.Crop) { onSelectPanel(ToolPanel.CROP) })
+        add(Triple("Transform", Icons.Outlined.Transform) { onSelectPanel(ToolPanel.TRANSFORM) })
+        add(Triple("Speed", Icons.Outlined.Speed) { onSelectPanel(ToolPanel.SPEED) })
+        add(Triple("Animation", Icons.Outlined.Animation) { onSelectPanel(ToolPanel.ANIMATION) })
+        add(Triple("Keyframes", Icons.Outlined.Diamond) { onSelectPanel(ToolPanel.KEYFRAMES) })
+        add(Triple("Transitions", Icons.Outlined.AutoAwesomeMotion) { onSelectPanel(ToolPanel.TRANSITIONS) })
+        add(Triple("Mask", Icons.Outlined.FilterTiltShift) { onSelectPanel(ToolPanel.MASK) })
+        add(Triple("Stabilize", Icons.Outlined.CenterFocusStrong) { onSelectPanel(ToolPanel.STABILIZE) })
+        add(Triple("Stickers", Icons.Outlined.EmojiEmotions) { onSelectPanel(ToolPanel.STICKERS) })
+        add(Triple("Settings", Icons.Outlined.Settings) { onOpenProjectSettings() })
+    }
 
     FlowRow(
         modifier = Modifier.fillMaxWidth(),

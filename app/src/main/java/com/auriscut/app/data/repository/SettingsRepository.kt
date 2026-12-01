@@ -30,8 +30,16 @@ data class AppSettings(
     val feedbackCardDismissed: Boolean = false,
     val captionLanguage: String = "English",
     val savedCaptionPresets: List<CaptionStylePreset> = emptyList(),
-    val hasSeenOnboarding: Boolean = false
-)
+    val hasSeenOnboarding: Boolean = false,
+    val geminiApiKey: String = "",
+    val geminiProPlanEnabled: Boolean = false,
+    val selectedGeminiModelId: String = "gemini-2.5-flash",
+    val autoSwitchGeminiModel: Boolean = true
+) {
+    /** True strictly when the user has entered a non-empty Gemini API Key. */
+    val hasGeminiApiKey: Boolean
+        get() = geminiApiKey.trim().isNotEmpty()
+}
 
 class SettingsRepository(private val context: Context) {
 
@@ -53,6 +61,10 @@ class SettingsRepository(private val context: Context) {
         val CAPTION_LANGUAGE = stringPreferencesKey("caption_language")
         val SAVED_CAPTION_PRESETS = stringPreferencesKey("saved_caption_presets")
         val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
+        val GEMINI_API_KEY = stringPreferencesKey("gemini_api_key")
+        val GEMINI_PRO_PLAN_ENABLED = booleanPreferencesKey("gemini_pro_plan_enabled")
+        val SELECTED_GEMINI_MODEL_ID = stringPreferencesKey("selected_gemini_model_id")
+        val AUTO_SWITCH_GEMINI_MODEL = booleanPreferencesKey("auto_switch_gemini_model")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -63,6 +75,11 @@ class SettingsRepository(private val context: Context) {
                 gson.fromJson<List<CaptionStylePreset>>(presetsJson, type) ?: emptyList()
             }.getOrDefault(emptyList())
         } else emptyList()
+
+        val proPlan = prefs[Keys.GEMINI_PRO_PLAN_ENABLED] ?: false
+        val rawModelId = prefs[Keys.SELECTED_GEMINI_MODEL_ID] ?: "gemini-2.5-flash"
+        val resolvedModelId = com.auriscut.app.engine.GeminiAiEngine
+            .resolveActiveModel(rawModelId, proPlan).id
 
         AppSettings(
             defaultResolution = prefs[Keys.DEFAULT_RES]?.let { runCatching { Resolution.valueOf(it) }.getOrNull() } ?: Resolution.HD_1080,
@@ -78,8 +95,37 @@ class SettingsRepository(private val context: Context) {
             feedbackCardDismissed = prefs[Keys.FEEDBACK_CARD_DISMISSED] ?: false,
             captionLanguage = prefs[Keys.CAPTION_LANGUAGE] ?: "English",
             savedCaptionPresets = presets,
-            hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false
+            hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false,
+            geminiApiKey = prefs[Keys.GEMINI_API_KEY] ?: "",
+            geminiProPlanEnabled = proPlan,
+            selectedGeminiModelId = resolvedModelId,
+            autoSwitchGeminiModel = prefs[Keys.AUTO_SWITCH_GEMINI_MODEL] ?: true
         )
+    }
+
+    suspend fun setGeminiApiKey(apiKey: String) {
+        context.dataStore.edit { it[Keys.GEMINI_API_KEY] = apiKey.trim() }
+    }
+
+    suspend fun setGeminiProPlanEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GEMINI_PRO_PLAN_ENABLED] = enabled
+            val currentModel = prefs[Keys.SELECTED_GEMINI_MODEL_ID] ?: "gemini-2.5-flash"
+            val validModel = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(currentModel, enabled)
+            prefs[Keys.SELECTED_GEMINI_MODEL_ID] = validModel.id
+        }
+    }
+
+    suspend fun setSelectedGeminiModelId(modelId: String) {
+        context.dataStore.edit { prefs ->
+            val proPlan = prefs[Keys.GEMINI_PRO_PLAN_ENABLED] ?: false
+            val validModel = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(modelId, proPlan)
+            prefs[Keys.SELECTED_GEMINI_MODEL_ID] = validModel.id
+        }
+    }
+
+    suspend fun setAutoSwitchGeminiModel(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_SWITCH_GEMINI_MODEL] = enabled }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean = true) {

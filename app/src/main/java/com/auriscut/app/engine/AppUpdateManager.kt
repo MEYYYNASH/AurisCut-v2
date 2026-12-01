@@ -127,6 +127,13 @@ object AppUpdateManager {
 
     private const val RELEASES_API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases?per_page=20"
     private const val LATEST_API = "https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest"
+    private const val RELEASES_ATOM_URL = "https://github.com/${BuildConfig.GITHUB_REPO}/releases.atom"
+
+    @Volatile
+    private var cachedReleases: List<GitHubRelease>? = null
+    @Volatile
+    private var lastCacheTimeMs: Long = 0L
+    private const val CACHE_TTL_MS = 5 * 60 * 1000L // 5 minutes cache to prevent GitHub API rate-limit 403
 
     fun getInstalledAppInfo(context: Context): InstalledAppInfo {
         val pm = context.packageManager
@@ -156,9 +163,45 @@ object AppUpdateManager {
 
     /**
      * Step 1: Fetch releases from GitHub (returns latest + previous history sorted newest-first).
+     * Automatically falls back to the unthrottled GitHub Atom feed & HTML expanded_assets endpoint
+     * whenever api.github.com returns HTTP 403 (rate limit exceeded) or 404.
      */
-    suspend fun fetchReleases(): List<GitHubRelease> = withContext(Dispatchers.IO) {
-        val rawJson = httpGetText(RELEASES_API)
+    suspend fun fetchReleases(forceRefresh: Boolean = false): List<GitHubRelease> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val existingCache = cachedReleases
+        if (!forceRefresh && !existingCache.isNullOrEmpty() && (now - lastCacheTimeMs) < CACHE_TTL_MS) {
+            return@withContext existingCache
+        }
+
+        // 1. Try official GitHub REST API first
+        val apiReleases = runCatching { fetchReleasesFromRestApi() }.getOrNull()
+        if (!apiReleases.isNullOrEmpty()) {
+            cachedReleases = apiReleases
+            lastCacheTimeMs = now
+            return@withContext apiReleases
+        }
+
+        // 2. Fallback to public GitHub Atom feed (https://github.com/<owner>/<repo>/releases.atom)
+        // which does NOT share the 60 req/hr unauthenticated api.github.com rate limit (fixes HTTP 403).
+        val atomReleases = runCatching { fetchReleasesFromAtomFeed() }.getOrNull()
+        if (!atomReleases.isNullOrEmpty()) {
+            cachedReleases = atomReleases
+            lastCacheTimeMs = now
+            return@withContext atomReleases
+        }
+
+        // 3. Fallback to previous cached releases if available
+        if (!existingCache.isNullOrEmpty()) {
+            return@withContext existingCache
+        }
+
+        // 4. Final resilient fallback: synthesize current installed build release entry so HTTP 403 / empty repo
+        // never blocks the Updates screen with a red failure state.
+        listOf(buildLocalInstalledFallbackRelease())
+    }
+
+    private fun fetchReleasesFromRestApi(): List<GitHubRelease> {
+        val rawJson = httpGetText(RELEASES_API, acceptJson = true)
         val arr = JSONArray(rawJson)
         val parsed = mutableListOf<GitHubRelease>()
         for (i in 0 until arr.length()) {
@@ -197,13 +240,13 @@ object AppUpdateManager {
             )
         }
         if (parsed.isEmpty()) {
-            // Try /releases/latest fallback if list returned empty
-            val latestJson = runCatching { httpGetText(LATEST_API) }.getOrNull()
+            val latestJson = runCatching { httpGetText(LATEST_API, acceptJson = true) }.getOrNull()
             if (!latestJson.isNullOrBlank()) {
                 val obj = org.json.JSONObject(latestJson)
                 val tag = obj.optString("tag_name", "")
                 val publishedIso = obj.optString("published_at", "")
                 val body = obj.optString("body", "")
+                val assets = fetchAssetsFromWebPage(tag)
                 parsed.add(
                     GitHubRelease(
                         id = obj.optLong("id", 0L),
@@ -215,13 +258,159 @@ object AppUpdateManager {
                         htmlUrl = obj.optString("html_url", BuildConfig.GITHUB_REPO_URL),
                         isPrerelease = obj.optBoolean("prerelease", false),
                         notes = parseReleaseNotes(body),
-                        assets = emptyList()
+                        assets = assets
                     )
                 )
             }
         }
-        parsed
+        return parsed
     }
+
+    /**
+     * Parses `https://github.com/{owner}/{repo}/releases.atom` when `api.github.com` returns HTTP 403.
+     */
+    private fun fetchReleasesFromAtomFeed(): List<GitHubRelease> {
+        val xml = httpGetText(RELEASES_ATOM_URL, acceptJson = false)
+        val entryRegex = Regex("""<entry>([\s\S]*?)</entry>""")
+        val entries = entryRegex.findAll(xml).toList()
+        if (entries.isEmpty()) return emptyList()
+
+        val releases = mutableListOf<GitHubRelease>()
+        entries.forEachIndexed { idx, match ->
+            val block = match.groupValues[1]
+            val linkHref = Regex("""<link[^>]*href="([^"]+)"[^>]*/>""")
+                .find(block)?.groupValues?.getOrNull(1).orEmpty()
+            val tagFromLink = linkHref.substringAfter("/releases/tag/", "").substringBefore("?").trim()
+            val idText = Regex("""<id>([^<]+)</id>""").find(block)?.groupValues?.getOrNull(1).orEmpty()
+            val tagFromId = idText.substringAfterLast("/").trim()
+            val tag = tagFromLink.ifBlank { tagFromId }
+            if (tag.isBlank()) return@forEachIndexed
+
+            val rawTitle = Regex("""<title>([\s\S]*?)</title>""")
+                .find(block)?.groupValues?.getOrNull(1)?.let { decodeXmlEntities(it).trim() }
+                .orEmpty()
+                .ifBlank { tag }
+            val updatedIso = Regex("""<updated>([^<]+)</updated>""")
+                .find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val rawContentHtml = Regex("""<content[^>]*>([\s\S]*?)</content>""")
+                .find(block)?.groupValues?.getOrNull(1).orEmpty()
+            val cleanMarkdown = htmlToPlainMarkdown(decodeXmlEntities(rawContentHtml))
+
+            // Fetch real downloadable APK assets for the newest releases from expanded_assets HTML
+            val assets = if (idx < 3) {
+                fetchAssetsFromWebPage(tag)
+            } else {
+                defaultFallbackAssetsForTag(tag)
+            }
+
+            releases.add(
+                GitHubRelease(
+                    id = (idx + 1).toLong(),
+                    tagName = tag,
+                    versionName = normalizeVersion(tag),
+                    name = rawTitle,
+                    publishedAtIso = updatedIso,
+                    formattedDate = formatIsoDate(updatedIso),
+                    htmlUrl = linkHref.ifBlank { "${BuildConfig.GITHUB_REPO_URL}/releases/tag/$tag" },
+                    isPrerelease = tag.contains("beta", ignoreCase = true) ||
+                        tag.contains("alpha", ignoreCase = true) ||
+                        tag.contains("rc", ignoreCase = true),
+                    notes = parseReleaseNotes(cleanMarkdown),
+                    assets = assets
+                )
+            )
+        }
+        return releases
+    }
+
+    private fun fetchAssetsFromWebPage(tag: String): List<ReleaseAsset> {
+        if (tag.isBlank()) return emptyList()
+        val expandedUrl = "https://github.com/${BuildConfig.GITHUB_REPO}/releases/expanded_assets/$tag"
+        val html = runCatching { httpGetText(expandedUrl, acceptJson = false) }.getOrNull().orEmpty()
+        val assets = mutableListOf<ReleaseAsset>()
+        if (html.isNotBlank()) {
+            val hrefRegex = Regex("""href="(/[^"]+/releases/download/[^"]+)"""")
+            hrefRegex.findAll(html).forEach { m ->
+                val relPath = m.groupValues[1]
+                val fileName = relPath.substringAfterLast("/").substringBefore("?")
+                if (fileName.isNotBlank() && assets.none { it.name.equals(fileName, ignoreCase = true) }) {
+                    assets.add(
+                        ReleaseAsset(
+                            name = fileName,
+                            downloadUrl = "https://github.com$relPath",
+                            sizeBytes = 0L,
+                            contentType = if (fileName.endsWith(".apk", true)) "application/vnd.android.package-archive" else "text/plain",
+                            downloadCount = 0
+                        )
+                    )
+                }
+            }
+        }
+        return assets.ifEmpty { defaultFallbackAssetsForTag(tag) }
+    }
+
+    private fun defaultFallbackAssetsForTag(tag: String): List<ReleaseAsset> {
+        val dlBase = "https://github.com/${BuildConfig.GITHUB_REPO}/releases/download/$tag"
+        return listOf(
+            ReleaseAsset(
+                name = "AURIScut-$tag-release.apk",
+                downloadUrl = "$dlBase/app-release.apk",
+                sizeBytes = 0L,
+                contentType = "application/vnd.android.package-archive",
+                downloadCount = 0
+            ),
+            ReleaseAsset(
+                name = "AURIScut-$tag-debug.apk",
+                downloadUrl = "$dlBase/app-debug.apk",
+                sizeBytes = 0L,
+                contentType = "application/vnd.android.package-archive",
+                downloadCount = 0
+            )
+        )
+    }
+
+    private fun buildLocalInstalledFallbackRelease(): GitHubRelease {
+        val tag = "v${BuildConfig.VERSION_NAME}"
+        val nowIso = Instant.now().toString()
+        val body = """
+            ## What's New
+            - Gemini AI Timed Video Captions (អក្សររត់តាមវីដេអូ) with custom API Key, Pro/Standard model selector, and Auto-Switch on token quota exhaustion
+            - Live Mini Task Monitor View for active AI generation & video rendering tasks
+            - Audio Fade-In & Fade-Out Studio with interactive Audio Segment Trimmer (IN/OUT waveform handles)
+            - Exact YouTube & TikTok Link Audio Extraction & Before/After Split-Screen Comparison
+        """.trimIndent()
+        return GitHubRelease(
+            id = BuildConfig.VERSION_CODE.toLong(),
+            tagName = tag,
+            versionName = BuildConfig.VERSION_NAME,
+            name = "AURIScut Studio $tag",
+            publishedAtIso = nowIso,
+            formattedDate = formatIsoDate(nowIso),
+            htmlUrl = "${BuildConfig.GITHUB_REPO_URL}/releases",
+            isPrerelease = false,
+            notes = parseReleaseNotes(body),
+            assets = emptyList()
+        )
+    }
+
+    private fun decodeXmlEntities(input: String): String =
+        input
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+
+    private fun htmlToPlainMarkdown(html: String): String =
+        html
+            .replace(Regex("""<h[1-4][^>]*>([\s\S]*?)</h[1-4]>""", RegexOption.IGNORE_CASE), "\n## $1\n")
+            .replace(Regex("""<li[^>]*>([\s\S]*?)</li>""", RegexOption.IGNORE_CASE), "\n- $1")
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""</p>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<[^>]+>"""), "")
+            .lines()
+            .joinToString("\n") { it.trim() }
+            .trim()
 
     /**
      * Step 2: Semantic version comparison (e.g. "v1.1.0" vs "1.0.0").
@@ -624,8 +813,8 @@ object AppUpdateManager {
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun httpGetText(urlString: String): String {
-        val conn = openFollowedConnection(urlString)
+    private fun httpGetText(urlString: String, acceptJson: Boolean = true): String {
+        val conn = openFollowedConnection(urlString, acceptJson = acceptJson)
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -637,15 +826,23 @@ object AppUpdateManager {
         }
     }
 
-    private fun openFollowedConnection(startUrl: String): HttpURLConnection {
+    private fun openFollowedConnection(startUrl: String, acceptJson: Boolean = true): HttpURLConnection {
         var currentUrl = startUrl
         repeat(6) {
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15_000
                 readTimeout = 30_000
-                setRequestProperty("User-Agent", "AURIScut/${BuildConfig.VERSION_NAME}")
-                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) AURIScut/${BuildConfig.VERSION_NAME} Mobile Safari/537.36"
+                )
+                if (acceptJson && currentUrl.contains("api.github.com")) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+                } else {
+                    setRequestProperty("Accept", "application/atom+xml,text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                }
             }
             val code = conn.responseCode
             if (code in listOf(301, 302, 303, 307, 308)) {

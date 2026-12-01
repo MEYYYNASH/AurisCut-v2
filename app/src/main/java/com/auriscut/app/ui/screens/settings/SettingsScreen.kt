@@ -72,6 +72,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val _hasUpdateAvailable = MutableStateFlow(false)
     val hasUpdateAvailable = _hasUpdateAvailable.asStateFlow()
 
+    private val _geminiVerifyStatus = MutableStateFlow<String?>(null)
+    val geminiVerifyStatus = _geminiVerifyStatus.asStateFlow()
+
+    private val _isVerifyingGeminiKey = MutableStateFlow(false)
+    val isVerifyingGeminiKey = _isVerifyingGeminiKey.asStateFlow()
+
     init {
         refreshCacheSize()
         checkUpdatesQuietly()
@@ -120,6 +126,104 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setSafeZones(enabled: Boolean) = viewModelScope.launch { repo.setSafeZones(enabled) }
     fun setAppTheme(theme: AppTheme) = viewModelScope.launch { repo.setAppTheme(theme) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { repo.setReducedMotion(enabled) }
+
+    fun saveGeminiApiKey(rawKey: String) {
+        viewModelScope.launch {
+            val clean = rawKey.trim()
+            repo.setGeminiApiKey(clean)
+            _geminiVerifyStatus.value = if (clean.isNotEmpty()) {
+                "AI Feature Key saved · AI Captions & Studio tools unlocked"
+            } else {
+                "AI Feature Key removed · AI tools hidden"
+            }
+        }
+    }
+
+    fun clearGeminiApiKey() {
+        viewModelScope.launch {
+            repo.setGeminiApiKey("")
+            _geminiVerifyStatus.value = "AI Feature Key cleared · AI tools hidden"
+        }
+    }
+
+    fun setGeminiProPlan(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setGeminiProPlanEnabled(enabled)
+            val resolved = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+                settings.value.selectedGeminiModelId,
+                enabled
+            )
+            _geminiVerifyStatus.value = if (enabled) {
+                "Pro Plan enabled · Pro & Standard AI models available"
+            } else {
+                "Standard Plan · Showing non-Pro models (active: ${resolved.displayName})"
+            }
+        }
+    }
+
+    fun setSelectedGeminiModel(modelId: String) {
+        viewModelScope.launch {
+            repo.setSelectedGeminiModelId(modelId)
+            val spec = com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+                modelId,
+                settings.value.geminiProPlanEnabled
+            )
+            _geminiVerifyStatus.value = "Selected AI Model: ${spec.displayName}"
+        }
+    }
+
+    fun setAutoSwitchGeminiModel(enabled: Boolean) {
+        viewModelScope.launch {
+            repo.setAutoSwitchGeminiModel(enabled)
+            _geminiVerifyStatus.value = if (enabled) {
+                "Auto-Switch ON: will switch to next model automatically when out of tokens (អស់ token)"
+            } else {
+                "Auto-Switch OFF: will use only the selected model"
+            }
+        }
+    }
+
+    fun switchToNextAvailableGeminiModel() {
+        viewModelScope.launch {
+            val current = settings.value
+            val next = com.auriscut.app.engine.GeminiAiEngine.nextFallbackModel(
+                currentModelId = current.selectedGeminiModelId,
+                isProPlan = current.geminiProPlanEnabled
+            )
+            if (next != null) {
+                repo.setSelectedGeminiModelId(next.id)
+                _geminiVerifyStatus.value = "Switched AI Model → ${next.displayName}"
+            }
+        }
+    }
+
+    fun verifyGeminiApiKey(keyToTest: String = settings.value.geminiApiKey) {
+        val clean = keyToTest.trim()
+        if (clean.isEmpty()) {
+            _geminiVerifyStatus.value = "Enter a Gemini API Key first"
+            return
+        }
+        viewModelScope.launch {
+            _isVerifyingGeminiKey.value = true
+            _geminiVerifyStatus.value = "Verifying key with Gemini API…"
+            repo.setGeminiApiKey(clean)
+            val current = settings.value
+            com.auriscut.app.engine.GeminiAiEngine.verifyApiKey(
+                apiKey = clean,
+                selectedModelId = current.selectedGeminiModelId,
+                isProPlan = current.geminiProPlanEnabled,
+                autoSwitchOnQuota = current.autoSwitchGeminiModel,
+                onModelAutoSwitched = { _, to, _ ->
+                    repo.setSelectedGeminiModelId(to.id)
+                }
+            ).onSuccess { msg ->
+                _geminiVerifyStatus.value = msg
+            }.onFailure { err ->
+                _geminiVerifyStatus.value = err.message ?: "Verification failed"
+            }
+            _isVerifyingGeminiKey.value = false
+        }
+    }
 }
 
 @Composable
@@ -142,8 +246,13 @@ fun SettingsScreen(
     val hasUpdateAvailable by viewModel.hasUpdateAvailable.collectAsState()
     val importedFonts by CustomFontRepository.importedFonts.collectAsState()
 
+    val geminiVerifyStatus by viewModel.geminiVerifyStatus.collectAsState()
+    val isVerifyingGeminiKey by viewModel.isVerifyingGeminiKey.collectAsState()
+
     var showAboutUsSheet by remember { mutableStateOf(false) }
     var fontStatusMessage by remember { mutableStateOf<String?>(null) }
+    var geminiKeyDraft by remember(settings.geminiApiKey) { mutableStateOf(settings.geminiApiKey) }
+    var showRawGeminiKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         CustomFontRepository.refreshImportedFonts(context)
@@ -177,7 +286,7 @@ fun SettingsScreen(
             ) {
                 Column {
                     Text("Settings", style = typography.displayMedium, color = colors.textPrimary)
-                    Text("Studio defaults, themes & motion", style = typography.caption, color = colors.textSecondary)
+                    Text("AI Feature Key, studio defaults & themes", style = typography.caption, color = colors.textSecondary)
                 }
                 Box(
                     modifier = Modifier
@@ -202,8 +311,367 @@ fun SettingsScreen(
                     .padding(top = 6.dp, bottom = 116.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // ── 0. AI Feature Key (Gemini API) & Model Configuration ──────
+                PopInItem(key = "settings_gemini_ai_key", index = 0) {
+                    AurisGlassCard(
+                        cornerRadius = 24.dp,
+                        borderColor = if (settings.hasGeminiApiKey) colors.accent.copy(alpha = 0.55f) else colors.borderSubtle,
+                        contentPadding = PaddingValues(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("AI Feature Key (Gemini API)", style = typography.titleLarge, color = colors.textPrimary)
+                                Text(
+                                    text = if (settings.hasGeminiApiKey) {
+                                        "AI Captions (អក្សររត់តាមវីដេអូ) & AI Studio unlocked"
+                                    } else {
+                                        "Enter your Gemini API Key to unlock AI Captions & AI tools"
+                                    },
+                                    style = typography.caption,
+                                    color = if (settings.hasGeminiApiKey) colors.accentLight else colors.textTertiary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (settings.hasGeminiApiKey) colors.success.copy(alpha = 0.16f)
+                                        else colors.surfaceElevated
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (settings.hasGeminiApiKey) colors.success.copy(alpha = 0.45f)
+                                        else colors.borderSubtle,
+                                        RoundedCornerShape(999.dp)
+                                    )
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (settings.hasGeminiApiKey) "Active ✓" else "Not set",
+                                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (settings.hasGeminiApiKey) colors.success else colors.textSecondary
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        // API Key Input Field + Show/Hide + Paste
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val displayKeyValue = if (showRawGeminiKey || geminiKeyDraft.length <= 10) {
+                                geminiKeyDraft
+                            } else {
+                                "${geminiKeyDraft.take(6)}••••••••${geminiKeyDraft.takeLast(4)}"
+                            }
+                            StudioTextField(
+                                value = if (showRawGeminiKey) geminiKeyDraft else displayKeyValue,
+                                onValueChange = { newVal ->
+                                    showRawGeminiKey = true
+                                    geminiKeyDraft = newVal
+                                },
+                                placeholder = "Paste Gemini API Key (AIzaSy…)",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_gemini_api_key_input")
+                            )
+                            IconButton(
+                                onClick = {
+                                    haptic(AurisHaptics.TICK)
+                                    showRawGeminiKey = !showRawGeminiKey
+                                },
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.surfaceElevated)
+                                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
+                            ) {
+                                Icon(
+                                    imageVector = if (showRawGeminiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle key visibility",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+
+                        // Action Buttons Row: Paste, Save Key, Verify, Clear
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            StudioActionButton(
+                                text = "Paste",
+                                icon = Icons.Outlined.ContentPaste,
+                                variant = StudioButtonVariant.SECONDARY,
+                                onClick = {
+                                    haptic(AurisHaptics.TICK)
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    val pasted = clipboard?.primaryClip
+                                        ?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)
+                                        ?.coerceToText(context)
+                                        ?.toString()
+                                        ?.trim()
+                                        .orEmpty()
+                                    if (pasted.isNotEmpty()) {
+                                        geminiKeyDraft = pasted
+                                        viewModel.saveGeminiApiKey(pasted)
+                                    }
+                                },
+                                modifier = Modifier.weight(1f).testTag("settings_paste_gemini_key_button")
+                            )
+                            StudioActionButton(
+                                text = "Save Key",
+                                icon = Icons.Outlined.Key,
+                                variant = StudioButtonVariant.PRIMARY,
+                                enabled = geminiKeyDraft.trim().isNotEmpty(),
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    showRawGeminiKey = false
+                                    viewModel.saveGeminiApiKey(geminiKeyDraft)
+                                },
+                                modifier = Modifier.weight(1.1f).testTag("settings_save_gemini_key_button")
+                            )
+                            if (settings.hasGeminiApiKey) {
+                                StudioActionButton(
+                                    text = if (isVerifyingGeminiKey) "…" else "Verify",
+                                    icon = Icons.Outlined.CheckCircleOutline,
+                                    variant = StudioButtonVariant.SECONDARY,
+                                    enabled = !isVerifyingGeminiKey,
+                                    onClick = {
+                                        haptic(AurisHaptics.CLICK)
+                                        viewModel.verifyGeminiApiKey(geminiKeyDraft)
+                                    },
+                                    modifier = Modifier.weight(0.95f).testTag("settings_verify_gemini_key_button")
+                                )
+                                IconButton(
+                                    onClick = {
+                                        haptic(AurisHaptics.CLICK)
+                                        geminiKeyDraft = ""
+                                        viewModel.clearGeminiApiKey()
+                                    },
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.error.copy(alpha = 0.14f))
+                                        .border(1.dp, colors.error.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                        .testTag("settings_clear_gemini_key_button")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remove key",
+                                        tint = colors.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!geminiVerifyStatus.isNullOrBlank()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = geminiVerifyStatus!!,
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.accentLight
+                            )
+                        }
+
+                        // ── STRICT VISIBILITY GATE: Only show AI Models, Pro Plan & Auto-Switch when Key is entered! ──
+                        if (settings.hasGeminiApiKey) {
+                            Spacer(Modifier.height(14.dp))
+                            HorizontalDivider(color = colors.borderSubtle)
+                            Spacer(Modifier.height(12.dp))
+
+                            // 1. Pro Plan Toggle ("user have Pro plan app Show Model AI and Ai have in pro plan When use no pro plane just show model AI ដែល មិនមាន pro plan")
+                            SettingToggleRow(
+                                title = "Gemini Pro Plan Account",
+                                subtitle = if (settings.geminiProPlanEnabled) {
+                                    "Pro Plan ON · Showing all Pro & Standard Gemini AI models"
+                                } else {
+                                    "No Pro Plan (Free Tier) · Showing only non-Pro Gemini AI models"
+                                },
+                                checked = settings.geminiProPlanEnabled,
+                                onCheckedChange = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setGeminiProPlan(it)
+                                },
+                                tag = "toggle_gemini_pro_plan"
+                            )
+
+                            SettingsRowDivider()
+
+                            // 2. Auto-Switch Gemini Model when Out of Tokens ("have button auto switch Gemini model when អស់ token")
+                            SettingToggleRow(
+                                title = "Auto-Switch Model When Out of Tokens (អស់ Token)",
+                                subtitle = "Automatically fall back to the next available model on quota / 429 error",
+                                checked = settings.autoSwitchGeminiModel,
+                                onCheckedChange = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAutoSwitchGeminiModel(it)
+                                },
+                                tag = "toggle_gemini_auto_switch"
+                            )
+
+                            Spacer(Modifier.height(10.dp))
+
+                            val availableModels = remember(settings.geminiProPlanEnabled) {
+                                com.auriscut.app.engine.GeminiAiEngine.availableModels(settings.geminiProPlanEnabled)
+                            }
+                            val activeModelSpec = remember(settings.selectedGeminiModelId, settings.geminiProPlanEnabled) {
+                                com.auriscut.app.engine.GeminiAiEngine.resolveActiveModel(
+                                    settings.selectedGeminiModelId,
+                                    settings.geminiProPlanEnabled
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = if (settings.geminiProPlanEnabled) {
+                                            "Select AI Model (Pro + Standard · ${availableModels.size})"
+                                        } else {
+                                            "Select AI Model (Non-Pro Free Tier · ${availableModels.size})"
+                                        },
+                                        style = typography.labelLarge,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        text = "Active: ${activeModelSpec.displayName}",
+                                        style = typography.caption,
+                                        color = colors.accentLight
+                                    )
+                                }
+
+                                // Quick manual button to switch to next model immediately
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colors.accentContainer)
+                                        .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            haptic(AurisHaptics.CLICK)
+                                            viewModel.switchToNextAvailableGeminiModel()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                        .testTag("settings_switch_next_gemini_model_button")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Autorenew,
+                                            contentDescription = "Switch next model",
+                                            tint = colors.accentLight,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Switch Model",
+                                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = colors.accentLight
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                availableModels.forEach { model ->
+                                    val isSelected = model.id == activeModelSpec.id
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                if (isSelected) colors.accentContainer.copy(alpha = 0.7f)
+                                                else colors.surfaceElevated.copy(alpha = 0.75f)
+                                            )
+                                            .border(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) colors.accent else colors.borderSubtle,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                            .clickable {
+                                                haptic(AurisHaptics.CLICK)
+                                                viewModel.setSelectedGeminiModel(model.id)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("gemini_model_option_${model.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (model.isProPlanOnly) Icons.Outlined.WorkspacePremium else Icons.Outlined.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (isSelected) colors.accentLight else colors.textSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = model.displayName,
+                                                    style = typography.labelLarge.copy(
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                                    ),
+                                                    color = colors.textPrimary
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(5.dp))
+                                                        .background(
+                                                            if (model.isProPlanOnly) colors.accent.copy(alpha = 0.24f)
+                                                            else colors.tealContainer
+                                                        )
+                                                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                ) {
+                                                    Text(
+                                                        text = model.badge,
+                                                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                        color = if (model.isProPlanOnly) colors.accentLight else colors.teal
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = model.subtitle,
+                                                style = typography.caption,
+                                                color = colors.textTertiary
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CheckCircle,
+                                                contentDescription = "Selected model",
+                                                tint = colors.accentLight,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // ── 1. Themes (5 Clean Studio Themes) ─────────────────────────
-                PopInItem(key = "settings_theme", index = 0) {
+                PopInItem(key = "settings_theme", index = 1) {
                     AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
                         SectionHeading("Appearance", "5 clean studio themes · cross-fades live")
                         Spacer(Modifier.height(14.dp))

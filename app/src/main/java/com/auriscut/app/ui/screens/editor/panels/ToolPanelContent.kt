@@ -42,7 +42,9 @@ import androidx.compose.ui.unit.*
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.CustomFontRepository
 import com.auriscut.app.data.repository.ImportedFont
+import com.auriscut.app.engine.GeminiAiEngine
 import com.auriscut.app.ui.components.*
+import com.auriscut.app.ui.screens.editor.EditorSheet
 import com.auriscut.app.ui.screens.editor.EditorViewModel
 import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
@@ -73,7 +75,7 @@ fun toolPanelTitle(panel: ToolPanel): String = when (panel) {
     ToolPanel.TRANSFORM   -> "Transform"
     ToolPanel.KEYFRAMES   -> "Keyframes"
     ToolPanel.STICKERS    -> "Stickers"
-    ToolPanel.AI_STUDIO   -> "Automations"
+    ToolPanel.AI_STUDIO   -> "AI Studio"
     ToolPanel.MOTION_BLUR -> "Motion Blur"
     ToolPanel.NONE        -> ""
 }
@@ -2488,35 +2490,330 @@ private fun StickersPanel(
     }
 }
 
-// ── 12. Automations Panel ──────────────────────────────────────────────────────
+// ── 12. AI Studio Panel (Strictly Gated Behind Gemini API Key) ─────────────────
 @Composable
 private fun AIStudioPanel(
     viewModel: EditorViewModel,
     colors: AURISColorScheme,
     typography: AURISTypography
 ) {
+    val uiState by viewModel.uiState.collectAsState()
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
+
+    // STRICT KEY-GATE: If the user hasn't entered a Gemini API Key, do NOT show AI models or AI generation buttons
+    if (!uiState.hasGeminiApiKey) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(raised)
+                .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "AI Feature Key Required",
+                style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = textCol
+            )
+            Text(
+                text = "Input your Gemini API Key in Settings to unlock AI Timed Video Captions (អក្សររត់តាមវីដេអូ) and AI Studio tools.",
+                style = typography.caption,
+                color = muted
+            )
+            StudioActionButton(
+                text = "Input AI Feature Key in Settings",
+                icon = Icons.Outlined.Key,
+                variant = StudioButtonVariant.PRIMARY,
+                onClick = { viewModel.openSheet(EditorSheet.ProjectSettings) },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        return
+    }
+
+    val availableModels = remember(uiState.geminiProPlanEnabled) {
+        GeminiAiEngine.availableModels(uiState.geminiProPlanEnabled)
+    }
+    val activeModel = remember(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled) {
+        GeminiAiEngine.resolveActiveModel(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled)
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        StudioHintLine("Quick on-device studio automations.")
+        // ── Active Gemini Model & Auto-Switch (អស់ Token) Control Card ──
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(raised)
+                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = activeModel.displayName,
+                                style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                color = textCol
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (activeModel.isProPlanOnly) accent else accentSoft)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (activeModel.isProPlanOnly) "PRO PLAN" else "STANDARD",
+                                    style = typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                    color = if (activeModel.isProPlanOnly) colors.onAccent else accent
+                                )
+                            }
+                        }
+                        Text(
+                            text = "${activeModel.badge} · ${if (uiState.autoSwitchGeminiModel) "Auto-Switch ON (អស់ token)" else "Manual model"}",
+                            style = typography.caption,
+                            color = muted
+                        )
+                    }
+                }
+
+                // Manual Switch Model button
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accentSoft)
+                        .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                        .clickable { viewModel.switchToNextGeminiModel() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("ai_studio_switch_model_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Autorenew,
+                        contentDescription = "Switch Model",
+                        tint = accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Switch Model",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent
+                    )
+                }
+            }
+
+            // Plan & Auto-Switch quick toggles
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Pro Plan vs No Pro Plan toggle pill
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (uiState.geminiProPlanEnabled) accentSoft else colors.surface)
+                        .border(
+                            1.dp,
+                            if (uiState.geminiProPlanEnabled) accent else line,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { viewModel.setGeminiProPlanEnabled(!uiState.geminiProPlanEnabled) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("ai_studio_pro_plan_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.WorkspacePremium,
+                        contentDescription = null,
+                        tint = if (uiState.geminiProPlanEnabled) accent else muted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (uiState.geminiProPlanEnabled) "Pro Plan: ON" else "No Pro Plan",
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (uiState.geminiProPlanEnabled) accent else textCol
+                        )
+                        Text(
+                            text = if (uiState.geminiProPlanEnabled) "Pro + Standard AI" else "Non-Pro models only",
+                            style = typography.caption.copy(fontSize = 10.sp),
+                            color = muted,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Auto-Switch when Out of Tokens (អស់ token) toggle pill
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (uiState.autoSwitchGeminiModel) accentSoft else colors.surface)
+                        .border(
+                            1.dp,
+                            if (uiState.autoSwitchGeminiModel) accent else line,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable { viewModel.setAutoSwitchGeminiModel(!uiState.autoSwitchGeminiModel) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("ai_studio_auto_switch_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Autorenew,
+                        contentDescription = null,
+                        tint = if (uiState.autoSwitchGeminiModel) accent else muted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Column {
+                        Text(
+                            text = if (uiState.autoSwitchGeminiModel) "Auto-Switch: ON" else "Auto-Switch: OFF",
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (uiState.autoSwitchGeminiModel) accent else textCol
+                        )
+                        Text(
+                            text = "ប្តូរ Model ពេលអស់ token",
+                            style = typography.caption.copy(fontSize = 10.sp),
+                            color = muted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Model selector chips (filtered by Pro Plan vs Non-Pro Plan)
+            StudioChipGroup(
+                items = availableModels,
+                selectedItem = activeModel,
+                labelOf = { m -> if (m.isProPlanOnly) "${m.displayName} [PRO]" else m.displayName },
+                onSelect = { viewModel.setSelectedGeminiModelId(it.id) },
+                modifier = Modifier.testTag("ai_studio_model_chips")
+            )
+        }
+
+        // ── Primary AI Feature: AI Timed Video Captions (អក្សររត់តាមវីដេអូ) ──
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(accentSoft.copy(alpha = 0.42f))
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.ClosedCaption, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "AI Timed Video Captions (អក្សររត់តាមវីដេអូ)",
+                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    Text(
+                        text = "Analyzes video audio/frames with ${activeModel.displayName} and generates synchronized running captions (${uiState.captionLanguage}).",
+                        style = typography.caption,
+                        color = muted
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioActionButton(
+                    text = "Generate AI Captions (${uiState.captionLanguage})",
+                    icon = Icons.Outlined.AutoAwesome,
+                    variant = StudioButtonVariant.PRIMARY,
+                    onClick = {
+                        viewModel.generateAiTimedCaptionsFromVideo(
+                            style = CaptionStyle.CLEAN,
+                            wordHighlight = true
+                        )
+                    },
+                    modifier = Modifier.weight(1f).testTag("ai_studio_generate_video_captions")
+                )
+                StudioActionButton(
+                    text = "Style",
+                    icon = Icons.Outlined.Tune,
+                    variant = StudioButtonVariant.SECONDARY,
+                    onClick = { viewModel.openSheet(EditorSheet.Captions) }
+                )
+            }
+        }
+
+        // ── Additional Master Prompt AI Studio Tools ──
+        Text("AI Studio Tools", style = typography.labelMedium, color = muted)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StudioActionButton(
-                text = "Auto captions",
-                icon = Icons.Outlined.ClosedCaption,
-                variant = StudioButtonVariant.PRIMARY,
-                onClick = { viewModel.generateAutoCaptions() },
-                modifier = Modifier.weight(1f)
+                text = "AI Enhance Video",
+                icon = Icons.Outlined.AutoFixHigh,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = { viewModel.runAiVideoEnhancement() },
+                modifier = Modifier.weight(1f).testTag("ai_studio_enhance_video_btn")
             )
             StudioActionButton(
-                text = "Beat sync 120",
+                text = "AI Audio Denoise",
                 icon = Icons.Outlined.GraphicEq,
                 variant = StudioButtonVariant.SECONDARY,
+                onClick = { viewModel.runAiAudioDenoise() },
+                modifier = Modifier.weight(1f).testTag("ai_studio_audio_denoise_btn")
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioActionButton(
+                text = "AI Motion Track",
+                icon = Icons.Outlined.CenterFocusStrong,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = { viewModel.runAiSmartMotionTracking() },
+                modifier = Modifier.weight(1f).testTag("ai_studio_motion_track_btn")
+            )
+            StudioActionButton(
+                text = "Beat Sync 120",
+                icon = Icons.Outlined.MusicNote,
+                variant = StudioButtonVariant.SECONDARY,
                 onClick = { viewModel.syncBeatsForProject(120) },
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).testTag("ai_studio_beat_sync_btn")
             )
         }
     }
