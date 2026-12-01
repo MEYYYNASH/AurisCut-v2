@@ -258,8 +258,12 @@ enum class BlendMode(val label: String) {
 data class TextClipData(
     val text: String = "Double tap to edit",
     val fontFamily: String = "Sans",
+    val fontStyleId: String = "",
+    val customFontPath: String? = null,
     val fontSize: Float = 28f,
     val fontWeight: Int = 700,
+    val isItalic: Boolean = false,
+    val isAllCaps: Boolean = false,
     val color: Long = 0xFFFFFFFF,
     val backgroundColor: Long = 0x00000000,
     val alignment: TextAlignment = TextAlignment.CENTER,

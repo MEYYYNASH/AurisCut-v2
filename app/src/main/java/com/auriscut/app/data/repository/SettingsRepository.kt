@@ -22,7 +22,9 @@ data class AppSettings(
     val hapticFeedback: Boolean = true,
     val showSafeZones: Boolean = false,
     val appTheme: AppTheme = AppTheme.AURORA,
-    val reducedMotion: Boolean = false
+    val reducedMotion: Boolean = false,
+    val feedbackCardShownCount: Int = 0,
+    val feedbackCardDismissed: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -38,6 +40,8 @@ class SettingsRepository(private val context: Context) {
         val SAFE_ZONES = booleanPreferencesKey("show_safe_zones")
         val APP_THEME = stringPreferencesKey("app_theme")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val FEEDBACK_CARD_SHOWN_COUNT = intPreferencesKey("feedback_card_shown_count")
+        val FEEDBACK_CARD_DISMISSED = booleanPreferencesKey("feedback_card_dismissed")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -50,7 +54,9 @@ class SettingsRepository(private val context: Context) {
             hapticFeedback = prefs[Keys.HAPTICS] ?: true,
             showSafeZones = prefs[Keys.SAFE_ZONES] ?: false,
             appTheme = prefs[Keys.APP_THEME]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.AURORA,
-            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false
+            reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            feedbackCardShownCount = prefs[Keys.FEEDBACK_CARD_SHOWN_COUNT] ?: 0,
+            feedbackCardDismissed = prefs[Keys.FEEDBACK_CARD_DISMISSED] ?: false
         )
     }
 
@@ -88,6 +94,21 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setReducedMotion(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun recordFeedbackCardImpression() {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.FEEDBACK_CARD_SHOWN_COUNT] ?: 0
+            if (current < 10) {
+                prefs[Keys.FEEDBACK_CARD_SHOWN_COUNT] = current + 1
+            }
+        }
+    }
+
+    suspend fun dismissFeedbackCard() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.FEEDBACK_CARD_DISMISSED] = true
+        }
     }
 
     fun getCacheSizeBytes(): Long {

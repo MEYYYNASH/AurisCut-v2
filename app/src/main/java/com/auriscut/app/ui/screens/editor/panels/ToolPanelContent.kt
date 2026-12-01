@@ -1,5 +1,7 @@
 package com.auriscut.app.ui.screens.editor.panels
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -17,15 +19,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.auriscut.app.data.model.*
+import com.auriscut.app.data.repository.CustomFontRepository
+import com.auriscut.app.data.repository.ImportedFont
 import com.auriscut.app.ui.components.AurisBouncySwitch
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.SlidingSegmentedControl
@@ -33,6 +44,7 @@ import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.screens.editor.EditorViewModel
 import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
@@ -560,7 +572,7 @@ private fun FiltersPanel(
     }
 }
 
-// ── 4. Text Panel ──────────────────────────────────────────────────────────────
+// ── 4. Text Panel (200 Font Styles + Custom .TTF/.OTF Font Import) ───────────
 @Composable
 private fun TextPanel(
     selectedClip: Clip?,
@@ -570,6 +582,67 @@ private fun TextPanel(
     spacing: AURISSpacing
 ) {
     val haptic = rememberAurisHaptics()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val importedFonts by CustomFontRepository.importedFonts.collectAsState()
+    var selectedCategory by remember { mutableStateOf(FontStyleCategory.ALL) }
+    var fontQuery by remember { mutableStateOf("") }
+    var fontImportStatus by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        CustomFontRepository.refreshImportedFonts(context)
+    }
+
+    val latestSelectedClip by rememberUpdatedState(selectedClip)
+    val fontPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val result = CustomFontRepository.importFontFromUri(context, uri)
+                result.onSuccess { imported ->
+                    fontImportStatus = "Imported font: ${imported.displayName}"
+                    selectedCategory = FontStyleCategory.IMPORTED
+                    val clip = latestSelectedClip
+                    val td = clip?.textData
+                    if (clip != null && td != null) {
+                        viewModel.updateTextClip(clip.id, VideoFontCatalog.applyImportedFontTo(td, imported))
+                    } else {
+                        viewModel.addTextClip(
+                            VideoFontCatalog.applyImportedFontTo(
+                                TextClipData(text = "Title Text", fontSize = 32f),
+                                imported
+                            ),
+                            isSubtitle = false
+                        )
+                    }
+                }.onFailure { err ->
+                    fontImportStatus = err.message ?: "Could not import font (.ttf/.otf)"
+                }
+            }
+        }
+    }
+
+    val filteredPresets = remember(selectedCategory, fontQuery) {
+        val q = fontQuery.trim()
+        val base = when (selectedCategory) {
+            FontStyleCategory.ALL -> VideoFontCatalog.allStyles
+            FontStyleCategory.IMPORTED -> emptyList()
+            else -> VideoFontCatalog.allStyles.filter { it.category == selectedCategory }
+        }
+        if (q.isBlank()) base else base.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.familyLabel.contains(q, ignoreCase = true) ||
+                it.category.label.contains(q, ignoreCase = true)
+        }
+    }
+
+    val filteredImported = remember(importedFonts, fontQuery) {
+        val q = fontQuery.trim()
+        if (q.isBlank()) importedFonts else importedFonts.filter { it.displayName.contains(q, ignoreCase = true) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -577,7 +650,12 @@ private fun TextPanel(
             .padding(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             SmallActionPill("Add Title", Icons.Outlined.Title, colors, typography, highlighted = true) {
                 haptic(AurisHaptics.CLICK)
                 viewModel.addTextClip(TextClipData(text = "Title Text", fontSize = 30f), isSubtitle = false)
@@ -586,9 +664,175 @@ private fun TextPanel(
                 haptic(AurisHaptics.CLICK)
                 viewModel.addTextClip(TextClipData(text = "Subtitle line", fontSize = 18f), isSubtitle = true)
             }
+            SmallActionPill("Import Font", Icons.Outlined.UploadFile, colors, typography) {
+                haptic(AurisHaptics.CLICK)
+                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+            }
+        }
+
+        if (fontImportStatus != null) {
+            Text(
+                text = fontImportStatus!!,
+                style = typography.caption,
+                color = colors.teal
+            )
+        }
+
+        // ── 200 Font Styles + Imported Custom Fonts Browser ───────────────────
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Font Styles (${VideoFontCatalog.allStyles.size} + ${importedFonts.size} custom)",
+                style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.textPrimary
+            )
+            Text(
+                text = "+ .TTF / .OTF",
+                style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.teal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.tealContainer)
+                    .clickable {
+                        haptic(AurisHaptics.CLICK)
+                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("text_import_font_button")
+            )
+        }
+
+        OutlinedTextField(
+            value = fontQuery,
+            onValueChange = { fontQuery = it },
+            placeholder = { Text("Search 200 font styles or imported fonts…", style = typography.caption) },
+            leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textTertiary, modifier = Modifier.size(16.dp)) },
+            trailingIcon = if (fontQuery.isNotBlank()) {
+                {
+                    IconButton(onClick = { fontQuery = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Outlined.Close, "Clear", tint = colors.textTertiary, modifier = Modifier.size(14.dp))
+                    }
+                }
+            } else null,
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("font_style_search_input")
+        )
+
+        // Category pills
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(FontStyleCategory.entries) { category ->
+                val isSelected = selectedCategory == category
+                val chipLabel = when (category) {
+                    FontStyleCategory.ALL -> "All (200)"
+                    FontStyleCategory.IMPORTED -> "Imported (${importedFonts.size})"
+                    else -> category.label
+                }
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        selectedCategory = category
+                    },
+                    label = { Text(chipLabel, style = typography.labelSmall) }
+                )
+            }
         }
 
         val td = selectedClip?.textData
+
+        // Live-rendered Font Styles Carousel (Imported + 200 Built-In Styles)
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().testTag("font_styles_carousel")
+        ) {
+            if (selectedCategory == FontStyleCategory.IMPORTED || selectedCategory == FontStyleCategory.ALL) {
+                items(filteredImported, key = { it.id }) { imported ->
+                    val isActive = td?.customFontPath == imported.filePath
+                    val fam = remember(imported.filePath) {
+                        CustomFontRepository.getComposeFontFamily(imported.filePath) ?: FontFamily.SansSerif
+                    }
+                    ImportedFontPreviewCard(
+                        font = imported,
+                        fontFamily = fam,
+                        selected = isActive,
+                        onSelect = {
+                            haptic(AurisHaptics.TICK)
+                            if (selectedClip != null && td != null) {
+                                viewModel.updateTextClip(selectedClip.id, VideoFontCatalog.applyImportedFontTo(td, imported))
+                            } else {
+                                viewModel.addTextClip(
+                                    VideoFontCatalog.applyImportedFontTo(
+                                        TextClipData(text = "Title Text", fontSize = 30f),
+                                        imported
+                                    ),
+                                    isSubtitle = false
+                                )
+                            }
+                        },
+                        onDelete = {
+                            haptic(AurisHaptics.CLICK)
+                            scope.launch { CustomFontRepository.deleteImportedFont(context, imported) }
+                        },
+                        colors = colors,
+                        typography = typography
+                    )
+                }
+            }
+
+            if (selectedCategory == FontStyleCategory.IMPORTED && filteredImported.isEmpty()) {
+                item(key = "empty_imported_font_cta") {
+                    Box(
+                        modifier = Modifier
+                            .width(180.dp)
+                            .height(68.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.teal.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                            .clickable {
+                                haptic(AurisHaptics.CLICK)
+                                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                            }
+                            .padding(10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Outlined.UploadFile, null, tint = colors.teal, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.height(3.dp))
+                            Text("Tap to import .TTF / .OTF", style = typography.labelSmall, color = colors.textPrimary)
+                        }
+                    }
+                }
+            }
+
+            items(filteredPresets, key = { it.id }) { preset ->
+                val isActive = td?.fontStyleId == preset.id
+                FontStylePreviewCard(
+                    preset = preset,
+                    selected = isActive,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        if (selectedClip != null && td != null) {
+                            viewModel.updateTextClip(selectedClip.id, VideoFontCatalog.applyPresetTo(td, preset))
+                        } else {
+                            viewModel.addTextClip(
+                                VideoFontCatalog.applyPresetTo(
+                                    TextClipData(text = "Title Text", fontSize = 30f),
+                                    preset
+                                ),
+                                isSubtitle = false
+                            )
+                        }
+                    },
+                    colors = colors,
+                    typography = typography
+                )
+            }
+        }
+
         if (selectedClip != null && td != null) {
             var editText by remember(selectedClip.id, td.text) { mutableStateOf(td.text) }
             var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
@@ -609,6 +853,34 @@ private fun TextPanel(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            // Quick Style Toggles: Bold, Italic, ALL CAPS
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = td.fontWeight >= 700,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        viewModel.updateTextClip(selectedClip.id, td.copy(fontWeight = if (td.fontWeight >= 700) 400 else 800))
+                    },
+                    label = { Text("Bold", style = typography.labelSmall.copy(fontWeight = FontWeight.Bold)) }
+                )
+                FilterChip(
+                    selected = td.isItalic,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        viewModel.updateTextClip(selectedClip.id, td.copy(isItalic = !td.isItalic))
+                    },
+                    label = { Text("Italic", style = typography.labelSmall.copy(fontStyle = FontStyle.Italic)) }
+                )
+                FilterChip(
+                    selected = td.isAllCaps,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        viewModel.updateTextClip(selectedClip.id, td.copy(isAllCaps = !td.isAllCaps))
+                    },
+                    label = { Text("CAPS", style = typography.labelSmall) }
+                )
+            }
 
             CompactSlider("Size", td.fontSize, 12f..84f, "${td.fontSize.roundToInt()}pt", colors, typography) {
                 viewModel.updateTextClip(selectedClip.id, td.copy(fontSize = it))
@@ -685,6 +957,135 @@ private fun TextPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FontStylePreviewCard(
+    preset: VideoFontStylePreset,
+    selected: Boolean,
+    onClick: () -> Unit,
+    colors: AURISColorScheme,
+    typography: AURISTypography
+) {
+    val fontFamily = remember(preset.fontKey) { VideoFontCatalog.getFontFamilyByKey(preset.fontKey) }
+    val sampleWord = if (preset.category == FontStyleCategory.KHMER) "អក្សរ" else if (preset.isAllCaps) "STUDIO" else "Studio"
+    val previewBg = if ((preset.backgroundColor ushr 24) and 0xFFL > 0L) Color(preset.backgroundColor) else Color(0xFF10131A)
+
+    Column(
+        modifier = Modifier
+            .width(104.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) colors.accentContainer else colors.surfaceElevated)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) colors.teal else colors.borderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(previewBg),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = sampleWord,
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontSize = if (preset.fontKey == "press_start_2p") 10.sp else 15.sp,
+                    fontWeight = FontWeight(preset.fontWeight.coerceIn(100, 900)),
+                    fontStyle = if (preset.isItalic) FontStyle.Italic else FontStyle.Normal,
+                    letterSpacing = (preset.letterSpacing * 0.4f).sp,
+                    color = Color(preset.textColor),
+                    shadow = if (preset.shadowRadius > 0.1f) {
+                        Shadow(
+                            color = Color(preset.shadowColor),
+                            offset = Offset(1f, 1f),
+                            blurRadius = preset.shadowRadius * 0.6f
+                        )
+                    } else null
+                )
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = preset.name,
+            style = typography.labelSmall.copy(fontSize = 9.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+            color = if (selected) colors.textPrimary else colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun ImportedFontPreviewCard(
+    font: ImportedFont,
+    fontFamily: androidx.compose.ui.text.font.FontFamily,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+    colors: AURISColorScheme,
+    typography: AURISTypography
+) {
+    Column(
+        modifier = Modifier
+            .width(110.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) colors.tealContainer else colors.surfaceElevated)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) colors.teal else colors.borderSubtle,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onSelect)
+            .padding(6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(Color(0xFF10131A))
+        ) {
+            Text(
+                text = "AaBb",
+                maxLines = 1,
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontSize = 15.sp,
+                    color = Color.White
+                ),
+                modifier = Modifier.align(Alignment.Center)
+            )
+            Icon(
+                Icons.Outlined.Close,
+                contentDescription = "Delete Font",
+                tint = Color.White.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(13.dp)
+                    .clickable(onClick = onDelete)
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = font.displayName,
+            style = typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
+            color = if (selected) colors.teal else colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

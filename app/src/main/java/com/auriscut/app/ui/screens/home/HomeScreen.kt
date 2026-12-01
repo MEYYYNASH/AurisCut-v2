@@ -148,6 +148,20 @@ fun HomeScreen(
                 )
             }
 
+            // ── First-Edition Feedback & Feature Request Card (shown first 3 opens only) ──
+            if (uiState.showFeedbackCard) {
+                item(key = "home_telegram_feedback") {
+                    TelegramFeedbackCard(
+                        showDismiss = true,
+                        onDismiss = { viewModel.dismissFeedbackCard() },
+                        onSent = { viewModel.dismissFeedbackCard() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.lg)
+                    )
+                }
+            }
+
             // ── Recent Header ─────────────────────────────────────────────────
             item {
                 Row(

@@ -230,15 +230,13 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **Studio Editor & Clean Timeline Redesign**: Sleek matte dark timeline with electric cyan-teal `Now` playhead & marker line, quick left-rail `Mute` and `Add Audio` cards, preserved video filmstrip with duration pill & inline `+` button, emerald-teal audio waveform pills, luminous violet text pills, dark obsidian overlay pills, and floating glass bottom tool dock with active cyan indicator
-            - **Refined Editor Top Bar & Transport Bar**: Streamlined close button, `1080P ⌄` resolution pill, electric sky-cyan `Export` pill, centered translucent preview play button, and unified current/total timecode + undo/redo/fullscreen transport row
-
-            ### Bug Fixes
-            - **Fixed Added Music & Audio Playback**: Built a synchronized multi-track Media3 `ExoPlayer` audio mixer for `AUDIO`, `SFX`, and `VOICEOVER` tracks with non-competing audio attributes, live volume/mute/fade-in/fade-out/speed/pitch sync, and seamless clip transitions — added music, extracted audio, SFX, and voiceovers now play audibly in real time during preview
-            - **Hardened Audio File Import**: Improved file extension detection using MIME type fallback and verified copied media integrity during import
+            - **200 Custom Video Font Styles**: Browse, search, and filter 200 distinct typographic styles across 20 locally bundled Google Font families (Modern, Cinematic, Bold, Script, Serif, Neon, Retro, Mono & Khmer Studio) with live-rendered previews, drop/neon shadows, Bold, Italic, and ALL CAPS controls
+            - **Import Your Own Fonts (.TTF / .OTF)**: Import custom `.ttf` and `.otf` fonts directly from device storage in the Text editor or Settings, validated and stored persistently for immediate use on video overlays
+            - **Feature Request & Feedback to Telegram (`@MeyyS2A`)**: Send feature requests, font requests, or bug reports directly to Telegram `@MeyyS2A` — shown on Home for the first 3 opens and always available inside Settings
+            - **About Us in Settings**: Added a dedicated About Us studio card and sheet with creator info, version details, GitHub releases link, and Telegram contact
 
             ### Improvements
-            - `versionCode = 9`, `versionName = 1.9.0`
+            - `versionCode = 10`, `versionName = 1.9.5`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

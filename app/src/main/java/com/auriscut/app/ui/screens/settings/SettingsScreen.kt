@@ -1,6 +1,8 @@
 package com.auriscut.app.ui.screens.settings
 
 import android.app.Application
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -33,6 +36,7 @@ import com.auriscut.app.data.model.AspectRatio
 import com.auriscut.app.data.model.FrameRate
 import com.auriscut.app.data.model.Resolution
 import com.auriscut.app.data.repository.AppSettings
+import com.auriscut.app.data.repository.CustomFontRepository
 import com.auriscut.app.data.repository.SettingsRepository
 import com.auriscut.app.engine.AppUpdateManager
 import com.auriscut.app.engine.VersionComparison
@@ -128,12 +132,34 @@ fun SettingsScreen(
     val typography = AURIScutTheme.typography
     val spacing = AURIScutTheme.spacing
     val haptic = rememberAurisHaptics()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     val settings by viewModel.settings.collectAsState()
     val cacheMb by viewModel.cacheMb.collectAsState()
     val cacheCleared by viewModel.cacheClearedBanner.collectAsState()
     val latestReleaseTag by viewModel.latestReleaseTag.collectAsState()
     val hasUpdateAvailable by viewModel.hasUpdateAvailable.collectAsState()
+    val importedFonts by CustomFontRepository.importedFonts.collectAsState()
+
+    var showAboutUsSheet by remember { mutableStateOf(false) }
+    var fontStatusMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        CustomFontRepository.refreshImportedFonts(context)
+    }
+
+    val importFontLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                CustomFontRepository.importFontFromUri(context, uri)
+                    .onSuccess { fontStatusMessage = "Imported \"${it.displayName}\"" }
+                    .onFailure { fontStatusMessage = it.message ?: "Could not import font" }
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(
@@ -389,8 +415,87 @@ fun SettingsScreen(
                     }
                 }
 
-                // ── 5. Storage ────────────────────────────────────────────────
-                PopInItem(key = "settings_storage", index = 4) {
+                // ── 5. Custom Video Fonts (.TTF / .OTF) ───────────────────────
+                PopInItem(key = "settings_custom_fonts", index = 4) {
+                    AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Video Fonts", style = typography.titleLarge, color = colors.textPrimary)
+                                Text(
+                                    text = "${VideoFontCatalog.allStyles.size} built-in styles · ${importedFonts.size} imported",
+                                    style = typography.caption,
+                                    color = colors.textTertiary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colors.tealContainer)
+                                    .border(1.dp, colors.teal.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptic(AurisHaptics.CLICK)
+                                        importFontLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    .testTag("settings_import_font_button")
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Icon(Icons.Outlined.UploadFile, null, tint = colors.teal, modifier = Modifier.size(15.dp))
+                                    Text("Import", style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = colors.teal)
+                                }
+                            }
+                        }
+
+                        if (fontStatusMessage != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(fontStatusMessage!!, style = typography.caption, color = colors.teal)
+                        }
+
+                        if (importedFonts.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                importedFonts.forEach { font ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(colors.surfaceElevated.copy(alpha = 0.72f))
+                                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(Icons.Outlined.FontDownload, null, tint = colors.accentLight, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = font.displayName,
+                                            style = typography.labelMedium,
+                                            color = colors.textPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(font.extension, style = typography.mono.copy(fontSize = 9.sp), color = colors.textTertiary)
+                                        Spacer(Modifier.width(8.dp))
+                                        IconButton(
+                                            onClick = {
+                                                haptic(AurisHaptics.CLICK)
+                                                scope.launch { CustomFontRepository.deleteImportedFont(context, font) }
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.DeleteOutline, "Remove Font", tint = colors.error, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── 6. Storage ────────────────────────────────────────────────
+                PopInItem(key = "settings_storage", index = 5) {
                     AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(16.dp)) {
                         Row(
                             modifier = Modifier
@@ -433,8 +538,59 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                // ── 7. Feedback & Feature Request (Telegram @MeyyS2A) ─────────
+                PopInItem(key = "settings_feedback_telegram", index = 6) {
+                    TelegramFeedbackCard(
+                        showDismiss = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // ── 8. About Us ───────────────────────────────────────────────
+                PopInItem(key = "settings_about_us", index = 7) {
+                    AurisGlassCard(
+                        cornerRadius = 24.dp,
+                        contentPadding = PaddingValues(18.dp),
+                        onClick = {
+                            haptic(AurisHaptics.CLICK)
+                            showAboutUsSheet = true
+                        },
+                        modifier = Modifier.testTag("settings_about_us_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.accentContainer)
+                                    .border(1.dp, colors.accent.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Outlined.Info, "About Us", tint = colors.accentLight, modifier = Modifier.size(22.dp))
+                            }
+                            Spacer(Modifier.width(13.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("About Us", style = typography.titleMedium, color = colors.textPrimary)
+                                Text(
+                                    text = "AURIScut Studio v${BuildConfig.VERSION_NAME} · Story, credits & contact",
+                                    style = typography.caption,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Icon(Icons.Outlined.ChevronRight, null, tint = colors.textSecondary, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showAboutUsSheet) {
+        AboutUsSheet(onDismiss = { showAboutUsSheet = false })
     }
 }
 

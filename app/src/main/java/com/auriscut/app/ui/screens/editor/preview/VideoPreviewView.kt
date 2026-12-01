@@ -43,7 +43,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -641,15 +643,19 @@ fun VideoPreviewView(
                     }
                 }
 
-                // Live Text & Word-by-Word Highlighted Caption overlays
+                // Live Text & Word-by-Word Highlighted Caption overlays (200 Font Styles + Imported .TTF/.OTF)
                 activeTextClips.forEach { textClip ->
                     val td = textClip.textData ?: return@forEach
                     val evalText = KeyframeEngine.evaluateClip(textClip, playheadMs)
                     val isCaption = textClip.label.startsWith("Sub") || td.wordHighlightEnabled || td.fontSize <= 20f
+                    val displayRawText = if (td.isAllCaps) td.text.uppercase() else td.text
+                    val resolvedFontFamily = remember(td.fontFamily, td.customFontPath) {
+                        VideoFontCatalog.resolveComposeFontFamily(td)
+                    }
 
-                    val styledText = remember(td, playheadMs, textClip.startTimeMs, textClip.durationMs, colors.accent, colors.teal) {
+                    val styledText = remember(td, displayRawText, playheadMs, textClip.startTimeMs, textClip.durationMs, colors.accent, colors.teal) {
                         if (td.wordHighlightEnabled) {
-                            val words = td.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                            val words = displayRawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                             if (words.isNotEmpty()) {
                                 val elapsed = (playheadMs - textClip.startTimeMs).coerceAtLeast(0L)
                                 val frac = (elapsed.toFloat() / textClip.durationMs.coerceAtLeast(1L)).coerceIn(0f, 0.999f)
@@ -693,10 +699,10 @@ fun VideoPreviewView(
                                     }
                                 }
                             } else {
-                                buildAnnotatedString { append(td.text) }
+                                buildAnnotatedString { append(displayRawText) }
                             }
                         } else {
-                            buildAnnotatedString { append(td.text) }
+                            buildAnnotatedString { append(displayRawText) }
                         }
                     }
 
@@ -738,18 +744,30 @@ fun VideoPreviewView(
                             )
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
+                        val textShadow = if (td.shadowRadius > 0.1f) {
+                            Shadow(
+                                color = Color(td.shadowColor),
+                                offset = Offset(td.shadowDx, td.shadowDy),
+                                blurRadius = td.shadowRadius
+                            )
+                        } else null
                         Text(
                             text = styledText,
-                            color = Color(td.color),
-                            fontSize = (td.fontSize * 0.62f).sp,
-                            letterSpacing = td.letterSpacing.sp,
-                            lineHeight = (td.fontSize * 0.85f).sp,
-                            fontWeight = if (td.fontWeight >= 700) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = when (td.alignment) {
-                                TextAlignment.LEFT -> TextAlign.Start
-                                TextAlignment.CENTER -> TextAlign.Center
-                                TextAlignment.RIGHT -> TextAlign.End
-                            }
+                            style = TextStyle(
+                                color = Color(td.color),
+                                fontFamily = resolvedFontFamily,
+                                fontSize = (td.fontSize * 0.62f).sp,
+                                letterSpacing = td.letterSpacing.sp,
+                                lineHeight = (td.fontSize * 0.85f).sp,
+                                fontWeight = FontWeight(td.fontWeight.coerceIn(100, 900)),
+                                fontStyle = if (td.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                shadow = textShadow,
+                                textAlign = when (td.alignment) {
+                                    TextAlignment.LEFT -> TextAlign.Start
+                                    TextAlignment.CENTER -> TextAlign.Center
+                                    TextAlignment.RIGHT -> TextAlign.End
+                                }
+                            )
                         )
                     }
                 }

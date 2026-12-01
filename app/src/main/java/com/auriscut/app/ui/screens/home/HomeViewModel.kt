@@ -22,7 +22,8 @@ data class HomeUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val latestReleaseTag: String? = null,
-    val hasUpdateAvailable: Boolean = false
+    val hasUpdateAvailable: Boolean = false,
+    val showFeedbackCard: Boolean = false
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -33,14 +34,39 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _isImporting = MutableStateFlow(false)
     private val _error = MutableStateFlow<String?>(null)
     private val _updateBanner = MutableStateFlow<Pair<String?, Boolean>>(null to false)
+    private val _showFeedbackCardThisSession = MutableStateFlow(false)
+    private var feedbackImpressionRecorded = false
+
+    init {
+        viewModelScope.launch {
+            val prefs = settingsRepo.settings.first()
+            if (!prefs.feedbackCardDismissed && prefs.feedbackCardShownCount < 3) {
+                _showFeedbackCardThisSession.value = true
+                if (!feedbackImpressionRecorded) {
+                    feedbackImpressionRecorded = true
+                    settingsRepo.recordFeedbackCardImpression()
+                }
+            }
+        }
+    }
 
     val uiState: StateFlow<HomeUiState> = combine(
         repository.projects,
         _searchQuery,
         _isImporting,
         _error,
-        _updateBanner
-    ) { projects, query, importing, error, updateInfo ->
+        _updateBanner,
+        _showFeedbackCardThisSession
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val projects = arr[0] as List<Project>
+        val query = arr[1] as String
+        val importing = arr[2] as Boolean
+        val error = arr[3] as String?
+        @Suppress("UNCHECKED_CAST")
+        val updateInfo = arr[4] as Pair<String?, Boolean>
+        val showFeedback = arr[5] as Boolean
+
         val active = projects.filter { !it.isTrashed && !it.isArchived }
         val filtered = if (query.isBlank()) active
         else active.filter { it.name.contains(query.trim(), ignoreCase = true) }
@@ -52,13 +78,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             isLoading = false,
             error = error,
             latestReleaseTag = updateInfo.first,
-            hasUpdateAvailable = updateInfo.second
+            hasUpdateAvailable = updateInfo.second,
+            showFeedbackCard = showFeedback
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = HomeUiState(isLoading = true)
     )
+
+    fun dismissFeedbackCard() {
+        _showFeedbackCardThisSession.value = false
+        viewModelScope.launch {
+            settingsRepo.dismissFeedbackCard()
+        }
+    }
 
     fun checkForUpdatesQuietly() {
         viewModelScope.launch {
