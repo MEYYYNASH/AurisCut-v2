@@ -29,7 +29,8 @@ data class AppSettings(
     val feedbackCardShownCount: Int = 0,
     val feedbackCardDismissed: Boolean = false,
     val captionLanguage: String = "English",
-    val savedCaptionPresets: List<CaptionStylePreset> = emptyList()
+    val savedCaptionPresets: List<CaptionStylePreset> = emptyList(),
+    val hasSeenOnboarding: Boolean = false
 )
 
 class SettingsRepository(private val context: Context) {
@@ -51,6 +52,7 @@ class SettingsRepository(private val context: Context) {
         val FEEDBACK_CARD_DISMISSED = booleanPreferencesKey("feedback_card_dismissed")
         val CAPTION_LANGUAGE = stringPreferencesKey("caption_language")
         val SAVED_CAPTION_PRESETS = stringPreferencesKey("saved_caption_presets")
+        val HAS_SEEN_ONBOARDING = booleanPreferencesKey("has_seen_onboarding")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -75,8 +77,13 @@ class SettingsRepository(private val context: Context) {
             feedbackCardShownCount = prefs[Keys.FEEDBACK_CARD_SHOWN_COUNT] ?: 0,
             feedbackCardDismissed = prefs[Keys.FEEDBACK_CARD_DISMISSED] ?: false,
             captionLanguage = prefs[Keys.CAPTION_LANGUAGE] ?: "English",
-            savedCaptionPresets = presets
+            savedCaptionPresets = presets,
+            hasSeenOnboarding = prefs[Keys.HAS_SEEN_ONBOARDING] ?: false
         )
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean = true) {
+        context.dataStore.edit { it[Keys.HAS_SEEN_ONBOARDING] = completed }
     }
 
     suspend fun setDefaultResolution(res: Resolution) {

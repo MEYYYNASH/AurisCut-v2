@@ -213,7 +213,7 @@ fun AurisLaunchSplashOverlay(
         ) {
             Box(
                 modifier = Modifier
-                    .size(310.dp)
+                    .size(138.dp)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -257,33 +257,33 @@ fun AurisLaunchSplashOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             val wordmarkAlpha = ((elapsedSeconds - 1.15f) / 0.45f).coerceIn(0f, 1f)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.graphicsLayer {
                     alpha = wordmarkAlpha
-                    translationY = (1f - wordmarkAlpha) * 14f
+                    translationY = (1f - wordmarkAlpha) * 10f
                 }
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "AURIS",
                         color = if (isLightTheme) Color(0xFF141414) else Color(0xFFF5F5F7),
-                        fontSize = 24.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (-0.5).sp
+                        letterSpacing = (-0.4).sp
                     )
                     Text(
                         text = "cut",
                         color = TileYellow,
-                        fontSize = 24.sp,
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
+                        letterSpacing = (-0.4).sp
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = TileYellow.copy(alpha = 0.14f)
@@ -291,10 +291,10 @@ fun AurisLaunchSplashOverlay(
                     Text(
                         text = "STUDIO 2.0.1",
                         color = TileYellow,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.2.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        letterSpacing = 1.1.sp,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
                     )
                 }
             }

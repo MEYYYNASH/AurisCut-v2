@@ -55,10 +55,10 @@ import kotlin.math.sin
 // Play Cut Loader — Tweakable Timing, Geometry & Style Constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-// 1. Layout & Typography
-const val PLAY_CUT_DEFAULT_ICON_SIZE_DP = 52f
-const val PLAY_CUT_ROW_GAP_DP = 12f
-const val PLAY_CUT_TEXT_SIZE_SP = 20f
+// 1. Layout & Typography (compact inline default, overrideable via PlayCutLoader params)
+const val PLAY_CUT_DEFAULT_ICON_SIZE_DP = 28f
+const val PLAY_CUT_ROW_GAP_DP = 8f
+const val PLAY_CUT_TEXT_SIZE_SP = 14f
 
 // 2. Theme Palette Constants
 val PlayCutLightIconColor = Color(0xFF1C1503)
