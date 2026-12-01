@@ -3,7 +3,7 @@ package com.auriscut.app.ui.screens.export
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
-import android.view.TextureView
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +33,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -39,22 +41,33 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.auriscut.app.R
 import com.auriscut.app.engine.ExportFileManager
 import com.auriscut.app.engine.ExportedVideoInfo
 import com.auriscut.app.ui.components.*
@@ -62,7 +75,14 @@ import com.auriscut.app.ui.theme.AURIScutTheme
 import com.auriscut.app.ui.theme.StudioTokens
 import kotlinx.coroutines.delay
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private enum class ExportCompareMode(val label: String) {
+    AFTER("After"),
+    SPLIT("Before / After"),
+    BEFORE("Before")
+}
 
 private data class QuickShareTarget(
     val id: String,
@@ -259,6 +279,9 @@ fun ExportCompleteScreen(
             // ── 2. Large Embedded Playable Video Preview & Compact Details ────
             EmbeddedExportVideoPreviewCard(
                 info = info,
+                originalMediaUri = uiState.originalMediaUri,
+                originalClipTrimStartMs = uiState.originalClipTrimStartMs,
+                originalMediaIsImage = uiState.originalMediaIsImage,
                 onFullscreen = {
                     haptic(AurisHaptics.TICK)
                     if (info.isPlayableVideo) {
@@ -492,6 +515,9 @@ fun ExportCompleteScreen(
     if (showPreviewDialog && info.isPlayableVideo) {
         ExportVideoPlayerDialog(
             info = info,
+            originalMediaUri = uiState.originalMediaUri,
+            originalClipTrimStartMs = uiState.originalClipTrimStartMs,
+            originalMediaIsImage = uiState.originalMediaIsImage,
             onDismiss = { showPreviewDialog = false }
         )
     }
@@ -654,22 +680,40 @@ private fun ExportSuccessTopSection(
  * Large embedded playable ExoPlayer preview with Play/Pause, Mute/Unmute, Fullscreen, Scrub bar,
  * Duration badge, Thumbnail fallback, and compact Video Metadata (Filename, Resolution, FPS, Size, Format, Export Date).
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 private fun EmbeddedExportVideoPreviewCard(
     info: ExportedVideoInfo,
+    originalMediaUri: String?,
+    originalClipTrimStartMs: Long,
+    originalMediaIsImage: Boolean,
     onFullscreen: () -> Unit
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptic = rememberAurisHaptics()
+
+    val hasBeforeSource = !originalMediaUri.isNullOrBlank() && info.isPlayableVideo
+    var compareMode by remember(info.filePath) { mutableStateOf(ExportCompareMode.AFTER) }
+    var splitFraction by remember(info.filePath) { mutableFloatStateOf(0.5f) }
+    var previewBoxSize by remember { mutableStateOf(IntSize(1, 1)) }
 
     var isPlaying by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
     var hasStartedPlayback by remember { mutableStateOf(false) }
     var positionMs by remember { mutableStateOf(0L) }
     var durationMs by remember(info.durationMs) { mutableStateOf(info.durationMs.coerceAtLeast(1L)) }
-    var attachedView by remember { mutableStateOf<TextureView?>(null) }
+    var attachedPlayerView by remember { mutableStateOf<PlayerView?>(null) }
+    var attachedBeforePlayerView by remember { mutableStateOf<PlayerView?>(null) }
+    var liveAspectRatio by remember(info.width, info.height) {
+        mutableStateOf(
+            if (info.width > 0 && info.height > 0) {
+                (info.width.toFloat() / info.height.toFloat()).coerceIn(0.45f, 2.2f)
+            } else 9f / 16f
+        )
+    }
 
     val exoPlayer = remember(info.filePath, info.isPlayableVideo) {
         if (!info.isPlayableVideo) null
@@ -677,6 +721,29 @@ private fun EmbeddedExportVideoPreviewCard(
             runCatching {
                 ExoPlayer.Builder(context).build().apply {
                     setMediaItem(ExoMediaItem.fromUri(android.net.Uri.fromFile(File(info.filePath))))
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    playWhenReady = false
+                    prepare()
+                }
+            }.getOrNull()
+        }
+    }
+
+    val needsBeforePlayer = hasBeforeSource && !originalMediaIsImage && compareMode != ExportCompareMode.AFTER
+    val beforeExoPlayer = remember(originalMediaUri, originalClipTrimStartMs, needsBeforePlayer) {
+        if (!needsBeforePlayer || originalMediaUri.isNullOrBlank()) null
+        else {
+            runCatching {
+                val clipConfig = ExoMediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(originalClipTrimStartMs.coerceAtLeast(0L))
+                    .build()
+                val mediaItem = ExoMediaItem.Builder()
+                    .setUri(originalMediaUri)
+                    .setClippingConfiguration(clipConfig)
+                    .build()
+                ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(mediaItem)
+                    volume = 0f // Muted so only exported track audio plays
                     repeatMode = Player.REPEAT_MODE_ONE
                     playWhenReady = false
                     prepare()
@@ -696,29 +763,68 @@ private fun EmbeddedExportVideoPreviewCard(
                 val dur = exoPlayer.duration
                 if (dur > 0L) durationMs = dur
             }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val rotated = (videoSize.unappliedRotationDegrees % 180) != 0
+                    val w = if (rotated) videoSize.height else videoSize.width
+                    val h = if (rotated) videoSize.width else videoSize.height
+                    val pixelRatio = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                    liveAspectRatio = ((w.toFloat() * pixelRatio) / h.toFloat()).coerceIn(0.45f, 2.2f)
+                }
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
-            attachedView?.let { exoPlayer.clearVideoTextureView(it) }
+            attachedPlayerView?.player = null
             exoPlayer.release()
         }
     }
 
-    LaunchedEffect(exoPlayer, isPlaying) {
+    DisposableEffect(beforeExoPlayer) {
+        if (beforeExoPlayer == null) return@DisposableEffect onDispose {}
+        onDispose {
+            attachedBeforePlayerView?.player = null
+            beforeExoPlayer.release()
+        }
+    }
+
+    // Keep Before (original) player synced with After (exported) player
+    LaunchedEffect(beforeExoPlayer, exoPlayer, isPlaying, compareMode) {
+        val before = beforeExoPlayer ?: return@LaunchedEffect
+        val after = exoPlayer ?: return@LaunchedEffect
+        val targetPos = after.currentPosition.coerceAtLeast(0L)
+        val beforeDur = before.duration
+        val clampedPos = if (beforeDur > 0L) targetPos.coerceIn(0L, beforeDur) else targetPos
+        before.seekTo(clampedPos)
+        before.playWhenReady = isPlaying
+    }
+
+    LaunchedEffect(exoPlayer, beforeExoPlayer, isPlaying) {
         if (exoPlayer == null) return@LaunchedEffect
         while (isPlaying) {
             val dur = exoPlayer.duration
             if (dur > 0L) durationMs = dur
-            positionMs = exoPlayer.currentPosition.coerceIn(0L, durationMs)
+            val pos = exoPlayer.currentPosition.coerceIn(0L, durationMs)
+            positionMs = pos
+            val before = beforeExoPlayer
+            if (before != null) {
+                val bDur = before.duration
+                val expected = if (bDur > 0L) pos.coerceIn(0L, bDur) else pos
+                if (abs(before.currentPosition - expected) > 180L) {
+                    before.seekTo(expected)
+                }
+            }
             delay(80L)
         }
     }
 
-    val aspectRatio = remember(info.width, info.height) {
-        if (info.width > 0 && info.height > 0) {
-            (info.width.toFloat() / info.height.toFloat()).coerceIn(0.56f, 1.78f)
-        } else 9f / 16f
+    val previewHeight = remember(liveAspectRatio) {
+        when {
+            liveAspectRatio < 0.85f -> 280.dp
+            liveAspectRatio < 1.2f -> 250.dp
+            else -> 215.dp
+        }
     }
 
     Column(
@@ -734,46 +840,81 @@ private fun EmbeddedExportVideoPreviewCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 190.dp, max = 270.dp)
+                .height(previewHeight)
+                .onSizeChanged { previewBoxSize = it }
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF090B10))
                 .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
                 .clickable {
                     haptic(AurisHaptics.TICK)
                     if (exoPlayer != null) {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                            beforeExoPlayer?.pause()
+                        } else {
+                            exoPlayer.play()
+                            beforeExoPlayer?.play()
+                        }
                     } else {
                         onFullscreen()
                     }
                 }
+                .then(
+                    if (compareMode == ExportCompareMode.SPLIT) {
+                        Modifier.pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, dragAmount ->
+                                change.consume()
+                                val w = previewBoxSize.width.coerceAtLeast(1).toFloat()
+                                splitFraction = (splitFraction + dragAmount / w).coerceIn(0.06f, 0.94f)
+                            }
+                        }
+                    } else Modifier
+                )
                 .testTag("export_video_preview_container"),
             contentAlignment = Alignment.Center
         ) {
+            // Base layer: After (Exported Video)
             if (exoPlayer != null) {
                 AndroidView(
                     factory = { ctx ->
-                        TextureView(ctx).apply {
+                        (LayoutInflater.from(ctx).inflate(
+                            R.layout.auris_texture_player_view,
+                            null,
+                            false
+                        ) as PlayerView).apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
                             )
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            player = exoPlayer
+                            attachedPlayerView = this
                         }
                     },
                     update = { view ->
-                        if (attachedView !== view) {
-                            attachedView?.let { exoPlayer.clearVideoTextureView(it) }
-                            exoPlayer.setVideoTextureView(view)
-                            attachedView = view
+                        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        if (view.player !== exoPlayer) {
+                            view.player = exoPlayer
+                        }
+                        if (attachedPlayerView !== view) {
+                            attachedPlayerView = view
                         }
                     },
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(aspectRatio)
+                    onRelease = { view ->
+                        view.player = null
+                        if (attachedPlayerView === view) {
+                            attachedPlayerView = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // Thumbnail Poster overlay before first play
-            if (!hasStartedPlayback && !info.thumbnailPath.isNullOrBlank()) {
+            // Thumbnail Poster overlay before first play (only in normal After mode)
+            if (!hasStartedPlayback && compareMode == ExportCompareMode.AFTER && !info.thumbnailPath.isNullOrBlank()) {
                 AsyncImage(
                     model = File(info.thumbnailPath),
                     contentDescription = info.fileName,
@@ -782,8 +923,125 @@ private fun EmbeddedExportVideoPreviewCard(
                 )
             }
 
-            // Center Play/Pause overlay button when paused
-            if (!isPlaying) {
+            // Overlay layer: Before (Original Clip) clipped to left side in Split mode or full in Before mode
+            if (hasBeforeSource && compareMode != ExportCompareMode.AFTER) {
+                val clipFrac = if (compareMode == ExportCompareMode.BEFORE) 1f else splitFraction
+                val beforeClipModifier = Modifier
+                    .fillMaxSize()
+                    .drawWithContent {
+                        clipRect(
+                            left = 0f,
+                            top = 0f,
+                            right = size.width * clipFrac,
+                            bottom = size.height
+                        ) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+
+                if (originalMediaIsImage) {
+                    AsyncImage(
+                        model = originalMediaUri,
+                        contentDescription = "Original before export",
+                        contentScale = ContentScale.Fit,
+                        modifier = beforeClipModifier.background(Color(0xFF090B10))
+                    )
+                } else if (beforeExoPlayer != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            (LayoutInflater.from(ctx).inflate(
+                                R.layout.auris_texture_player_view,
+                                null,
+                                false
+                            ) as PlayerView).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                player = beforeExoPlayer
+                                attachedBeforePlayerView = this
+                            }
+                        },
+                        update = { view ->
+                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            if (view.player !== beforeExoPlayer) {
+                                view.player = beforeExoPlayer
+                            }
+                            if (attachedBeforePlayerView !== view) {
+                                attachedBeforePlayerView = view
+                            }
+                        },
+                        onRelease = { view ->
+                            view.player = null
+                            if (attachedBeforePlayerView === view) {
+                                attachedBeforePlayerView = null
+                            }
+                        },
+                        modifier = beforeClipModifier
+                    )
+                }
+            }
+
+            // Split Wipe Divider Line + Draggable Handle
+            if (hasBeforeSource && compareMode == ExportCompareMode.SPLIT && previewBoxSize.width > 1) {
+                val dividerX = (previewBoxSize.width * splitFraction).roundToInt()
+                val handleRadiusPx = with(density) { 17.dp.roundToPx() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset { IntOffset(dividerX - with(density) { 1.dp.roundToPx() }, 0) }
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(Color.White.copy(alpha = 0.92f))
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset { IntOffset(dividerX - handleRadiusPx, 0) }
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .border(1.5.dp, Color.White, CircleShape)
+                        .testTag("export_before_after_divider_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CompareArrows,
+                        contentDescription = "Drag to compare Before and After",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Top-left Before / After status badges
+            if (hasBeforeSource && compareMode != ExportCompareMode.AFTER) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompareBadge(
+                        text = if (compareMode == ExportCompareMode.BEFORE) "ORIGINAL · BEFORE" else "BEFORE",
+                        accentColor = Color(0xFFFFB74D)
+                    )
+                    if (compareMode == ExportCompareMode.SPLIT) {
+                        CompareBadge(
+                            text = "AFTER",
+                            accentColor = colors.teal
+                        )
+                    }
+                }
+            }
+
+            // Center Play/Pause overlay button when paused (hidden right over divider handle in split mode)
+            if (!isPlaying && compareMode != ExportCompareMode.SPLIT) {
                 Box(
                     modifier = Modifier
                         .size(54.dp)
@@ -839,6 +1097,7 @@ private fun EmbeddedExportVideoPreviewCard(
                         .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                         .clickable {
                             exoPlayer?.pause()
+                            beforeExoPlayer?.pause()
                             onFullscreen()
                         }
                         .testTag("export_preview_fullscreen_button"),
@@ -893,6 +1152,68 @@ private fun EmbeddedExportVideoPreviewCard(
             }
         }
 
+        // Before / After Comparison Mode Switcher
+        if (hasBeforeSource) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ExportCompareMode.entries.forEach { mode ->
+                    val selected = compareMode == mode
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 36.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (selected) colors.accentContainer else Color.Transparent)
+                            .border(
+                                width = if (selected) 1.dp else 0.dp,
+                                color = if (selected) colors.accent.copy(alpha = 0.45f) else Color.Transparent,
+                                shape = RoundedCornerShape(9.dp)
+                            )
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                compareMode = mode
+                                if (mode != ExportCompareMode.AFTER) {
+                                    hasStartedPlayback = true
+                                }
+                            }
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("export_compare_${mode.name.lowercase()}"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = when (mode) {
+                                ExportCompareMode.AFTER -> Icons.Outlined.AutoAwesome
+                                ExportCompareMode.SPLIT -> Icons.Outlined.Compare
+                                ExportCompareMode.BEFORE -> Icons.Outlined.History
+                            },
+                            contentDescription = mode.label,
+                            tint = if (selected) colors.accent else colors.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = mode.label,
+                            style = typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (selected) colors.accent else colors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         // Compact Video Metadata Section
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -923,6 +1244,20 @@ private fun EmbeddedExportVideoPreviewCard(
             }
         }
     }
+}
+
+@Composable
+private fun CompareBadge(text: String, accentColor: Color) {
+    Text(
+        text = text,
+        style = AURIScutTheme.typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+        color = Color.White,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .border(1.dp, accentColor.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    )
 }
 
 @Composable

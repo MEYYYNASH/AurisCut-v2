@@ -230,7 +230,9 @@ private class MotionBlurShaderProgram(
         // Record current raw frame into history ring buffer for the next frame
         if (historyInitialized && copyProgram != null && effectiveStrength > 0.005f) {
             val targetFbo = IntArray(1)
+            val prevViewport = IntArray(4)
             GLES20.glGetIntegerv(GLES20.GL_FRAMEBUFFER_BINDING, targetFbo, 0)
+            GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, prevViewport, 0)
             try {
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, historyFboIds[writeHistorySlot])
                 GLES20.glViewport(0, 0, frameWidth, frameHeight)
@@ -244,6 +246,8 @@ private class MotionBlurShaderProgram(
                 // Non-fatal: continue without interrupting export
             } finally {
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, targetFbo[0])
+                GLES20.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3])
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             }
         }
     }

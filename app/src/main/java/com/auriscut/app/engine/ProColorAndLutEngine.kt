@@ -629,6 +629,7 @@ private class ProColorAndKeyShaderProgram(
             GLES20.GL_UNSIGNED_BYTE,
             buf
         )
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
     }
 
     override fun configure(inputWidth: Int, inputHeight: Int): Size = Size(inputWidth, inputHeight)
@@ -659,6 +660,7 @@ private class ProColorAndKeyShaderProgram(
 
         glProgram.bindAttributesAndUniforms()
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
     }
 
     override fun release() {

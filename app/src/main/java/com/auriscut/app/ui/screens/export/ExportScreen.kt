@@ -59,7 +59,10 @@ data class ExportUiState(
     val transformLabel: String? = null,
     val transformProgress: Float = 0f,
     val isDeleted: Boolean = false,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+    val originalMediaUri: String? = null,
+    val originalClipTrimStartMs: Long = 0L,
+    val originalMediaIsImage: Boolean = false
 )
 
 class ExportViewModel(application: Application) : AndroidViewModel(application) {
@@ -87,12 +90,16 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             if (project != null) {
+                val primaryClip = findPrimaryVideoClip(project)
                 _uiState.update {
                     it.copy(
                         projectName = project.name,
                         clipCount = project.tracks.sumOf { t -> t.clips.size },
                         durationMs = project.duration,
-                        settings = defaultSettings
+                        settings = defaultSettings,
+                        originalMediaUri = primaryClip?.mediaUri?.takeIf { u -> u.isNotBlank() },
+                        originalClipTrimStartMs = primaryClip?.trimStartMs?.coerceAtLeast(0L) ?: 0L,
+                        originalMediaIsImage = primaryClip?.type == ClipType.IMAGE
                     )
                 }
             }
@@ -155,6 +162,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
         exportJob?.cancel()
         exportJob = viewModelScope.launch {
             val project = repository.getProject(projectId) ?: Project(id = projectId, name = _uiState.value.projectName)
+            val primaryClip = findPrimaryVideoClip(project)
             val settings = _uiState.value.settings
             _uiState.update {
                 it.copy(
@@ -164,7 +172,10 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                     isDeleted = false,
                     savedMediaUri = null,
                     exportedInfo = null,
-                    error = null
+                    error = null,
+                    originalMediaUri = primaryClip?.mediaUri?.takeIf { u -> u.isNotBlank() },
+                    originalClipTrimStartMs = primaryClip?.trimStartMs?.coerceAtLeast(0L) ?: 0L,
+                    originalMediaIsImage = primaryClip?.type == ClipType.IMAGE
                 )
             }
             try {
@@ -201,6 +212,18 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     fun cancelExport() {
         exportJob?.cancel()
         _uiState.update { it.copy(isExporting = false, progress = 0f) }
+    }
+
+    private fun findPrimaryVideoClip(project: Project): Clip? {
+        return project.tracks
+            .filter { !it.isHidden && it.type == TrackType.VIDEO }
+            .flatMap { it.clips }
+            .sortedBy { it.startTimeMs }
+            .firstOrNull { clip ->
+                if (clip.mediaUri.isBlank()) return@firstOrNull false
+                val uri = runCatching { Uri.parse(clip.mediaUri) }.getOrNull() ?: return@firstOrNull false
+                if (uri.scheme == "file") uri.path?.let { File(it).exists() } == true else true
+            }
     }
 
     fun saveToDevice() {

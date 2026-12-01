@@ -199,9 +199,20 @@ object MediaExportEngine {
             .ifBlank { "AURIScut_video" }
         val outFile = File(parentDir, "${base}_${suffix}_${System.currentTimeMillis()}.mp4")
 
-        val videoEffects = buildList {
+        val videoEffects = buildList<Effect> {
             if (targetHeight != null && targetHeight >= 360) {
-                add(Presentation.createForHeight(targetHeight))
+                val aligned = resolveAlignedDimensionsForFile(sourceFile, targetHeight)
+                if (aligned != null) {
+                    add(
+                        Presentation.createForWidthAndHeight(
+                            aligned.first,
+                            aligned.second,
+                            Presentation.LAYOUT_SCALE_TO_FIT
+                        )
+                    )
+                } else {
+                    add(Presentation.createForHeight(targetHeight))
+                }
             }
         }
         val mediaItem = MediaItem.fromUri(Uri.fromFile(sourceFile))
@@ -296,14 +307,25 @@ object MediaExportEngine {
             val durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
             val wStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
             val hStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+            val rotStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
             val brStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
             val fpsStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
             } else null
 
             durStr?.toLongOrNull()?.takeIf { it > 0L }?.let { durationMs = it }
-            wStr?.toIntOrNull()?.takeIf { it > 0 }?.let { width = it }
-            hStr?.toIntOrNull()?.takeIf { it > 0 }?.let { height = it }
+            var probedW = wStr?.toIntOrNull()?.takeIf { it > 0 }
+            var probedH = hStr?.toIntOrNull()?.takeIf { it > 0 }
+            val rotationDeg = rotStr?.toIntOrNull() ?: 0
+            if (probedW != null && probedH != null) {
+                if ((rotationDeg % 180) != 0) {
+                    val tmp = probedW
+                    probedW = probedH
+                    probedH = tmp
+                }
+                width = probedW
+                height = probedH
+            }
             brStr?.toLongOrNull()?.takeIf { it > 0L }?.let { bitrate = it }
             fpsStr?.toFloatOrNull()?.takeIf { it > 0f }?.let { fps = it.roundToInt() }
 
@@ -462,7 +484,7 @@ object MediaExportEngine {
                     .setClippingConfiguration(clipConfig)
                     .build()
 
-                val videoEffects = buildVideoEffectsForClip(clip, settings)
+                val videoEffects = buildVideoEffectsForClip(context, clip, settings)
                 val audioProcessors = buildAudioProcessorsForClip(clip)
 
                 val builder = EditedMediaItem.Builder(mediaItem)
@@ -650,7 +672,7 @@ object MediaExportEngine {
     }
 
     @OptIn(UnstableApi::class)
-    private fun buildVideoEffectsForClip(clip: Clip, settings: ExportSettings): List<Effect> = buildList {
+    private fun buildVideoEffectsForClip(context: Context, clip: Clip, settings: ExportSettings): List<Effect> = buildList {
         // 1. Speed parity (Velocity Speed Curve OR constant speed)
         if (clip.type != ClipType.IMAGE) {
             if (clip.hasSpeedCurve) {
@@ -674,8 +696,19 @@ object MediaExportEngine {
             add(Crop(left, right, bottom, top))
         }
 
-        // 3. Target output resolution
-        add(Presentation.createForHeight(settings.resolution.height))
+        // 3. Target output resolution (aligned even dimensions honoring portrait/landscape orientation)
+        val alignedTarget = resolveAlignedTargetDimensions(context, clip, settings)
+        if (alignedTarget != null) {
+            add(
+                Presentation.createForWidthAndHeight(
+                    alignedTarget.first,
+                    alignedTarget.second,
+                    Presentation.LAYOUT_SCALE_TO_FIT
+                )
+            )
+        } else {
+            add(Presentation.createForHeight(settings.resolution.height))
+        }
 
         // 4. Transform (Scale X/Y, Flip H/V, Rotation) + Stabilization Zoom
         val stabFactor = 1f + clip.stabilizeStrength.coerceIn(0f, 1f) * 0.16f
@@ -868,4 +901,129 @@ object MediaExportEngine {
         canvas.restore()
         bitmap
     }.getOrNull()
+
+    /**
+     * Resolves hardware-encoder-safe, even-aligned output dimensions preserving the clip's
+     * true display aspect ratio (accounting for rotation metadata and user crop) while
+     * matching the requested resolution tier on the short edge.
+     */
+    private fun resolveAlignedTargetDimensions(
+        context: Context,
+        clip: Clip,
+        settings: ExportSettings
+    ): Pair<Int, Int>? {
+        val raw = probeDisplayDimensions(context, clip) ?: return null
+        val t = clip.transform
+        val cropWFrac = (1f - t.cropLeft.coerceIn(0f, 0.45f) - t.cropRight.coerceIn(0f, 0.45f)).coerceAtLeast(0.1f)
+        val cropHFrac = (1f - t.cropTop.coerceIn(0f, 0.45f) - t.cropBottom.coerceIn(0f, 0.45f)).coerceAtLeast(0.1f)
+        val effW = (raw.first * cropWFrac).coerceAtLeast(16f)
+        val effH = (raw.second * cropHFrac).coerceAtLeast(16f)
+
+        val targetShort = settings.resolution.height.coerceIn(360, 2160)
+        val maxLong = settings.resolution.width.coerceIn(640, 3840)
+        val isPortrait = effH > effW
+        val aspect = effW / effH
+
+        var outW: Float
+        var outH: Float
+        if (isPortrait) {
+            outW = targetShort.toFloat()
+            outH = outW / aspect
+            if (outH > maxLong) {
+                outH = maxLong.toFloat()
+                outW = outH * aspect
+            }
+        } else {
+            outH = targetShort.toFloat()
+            outW = outH * aspect
+            if (outW > maxLong) {
+                outW = maxLong.toFloat()
+                outH = outW / aspect
+            }
+        }
+
+        // Align to multiples of 2 so hardware encoders never pad right-side stride black
+        val alignedW = (((outW.roundToInt() + 1) / 2) * 2).coerceIn(128, 3840)
+        val alignedH = (((outH.roundToInt() + 1) / 2) * 2).coerceIn(128, 3840)
+        return alignedW to alignedH
+    }
+
+    private fun resolveAlignedDimensionsForFile(sourceFile: File, targetShortSide: Int): Pair<Int, Int>? {
+        val retriever = MediaMetadataRetriever()
+        val raw = try {
+            retriever.setDataSource(sourceFile.absolutePath)
+            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (w != null && h != null && w > 0 && h > 0) {
+                if ((rot % 180) != 0) h to w else w to h
+            } else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        } ?: return null
+
+        val effW = raw.first.toFloat().coerceAtLeast(16f)
+        val effH = raw.second.toFloat().coerceAtLeast(16f)
+        val aspect = effW / effH
+        val targetShort = targetShortSide.coerceIn(360, 2160).toFloat()
+        val maxLong = 3840f
+
+        var outW: Float
+        var outH: Float
+        if (effH > effW) {
+            outW = targetShort
+            outH = outW / aspect
+            if (outH > maxLong) {
+                outH = maxLong
+                outW = outH * aspect
+            }
+        } else {
+            outH = targetShort
+            outW = outH * aspect
+            if (outW > maxLong) {
+                outW = maxLong
+                outH = outW / aspect
+            }
+        }
+        val alignedW = (((outW.roundToInt() + 1) / 2) * 2).coerceIn(128, 3840)
+        val alignedH = (((outH.roundToInt() + 1) / 2) * 2).coerceIn(128, 3840)
+        return alignedW to alignedH
+    }
+
+    private fun probeDisplayDimensions(context: Context, clip: Clip): Pair<Int, Int>? {
+        val uri = runCatching { Uri.parse(clip.mediaUri) }.getOrNull() ?: return null
+        if (clip.type == ClipType.IMAGE) {
+            return runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                if (uri.scheme == "file") {
+                    android.graphics.BitmapFactory.decodeFile(uri.path, opts)
+                } else {
+                    context.contentResolver.openInputStream(uri)?.use {
+                        android.graphics.BitmapFactory.decodeStream(it, null, opts)
+                    }
+                }
+                if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+            }.getOrNull()
+        }
+        val retriever = MediaMetadataRetriever()
+        return try {
+            if (uri.scheme == "file") {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
+            val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rot = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            if (w != null && h != null && w > 0 && h > 0) {
+                if ((rot % 180) != 0) h to w else w to h
+            } else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
 }

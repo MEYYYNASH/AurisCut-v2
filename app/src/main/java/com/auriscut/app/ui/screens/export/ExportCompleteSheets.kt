@@ -1,11 +1,12 @@
 package com.auriscut.app.ui.screens.export
 
-import android.view.TextureView
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,20 +19,34 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import com.auriscut.app.R
 import com.auriscut.app.data.model.VideoCodec
 import com.auriscut.app.engine.ExportFileManager
 import com.auriscut.app.engine.ExportedVideoInfo
@@ -41,6 +56,8 @@ import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.theme.AURIScutTheme
 import kotlinx.coroutines.delay
 import java.io.File
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class CompressPreset(
     val title: String,
@@ -76,15 +93,25 @@ enum class SupportedConvertProfile(
 /**
  * Interactive built-in video preview modal with Play/Pause, Seek timeline, Fullscreen toggle, and leak-free ExoPlayer disposal.
  */
+@OptIn(UnstableApi::class)
 @Composable
 fun ExportVideoPlayerDialog(
     info: ExportedVideoInfo,
+    originalMediaUri: String? = null,
+    originalClipTrimStartMs: Long = 0L,
+    originalMediaIsImage: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val context = LocalContext.current
+    val density = LocalDensity.current
     val haptic = rememberAurisHaptics()
+
+    val hasBeforeSource = !originalMediaUri.isNullOrBlank()
+    var showBeforeAfterSplit by remember { mutableStateOf(false) }
+    var splitFraction by remember { mutableFloatStateOf(0.5f) }
+    var stageSize by remember { mutableStateOf(IntSize(1, 1)) }
 
     var isFullscreen by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
@@ -92,7 +119,8 @@ fun ExportVideoPlayerDialog(
     var durationMs by remember { mutableStateOf(info.durationMs.coerceAtLeast(1L)) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableStateOf(0f) }
-    var attachedView by remember { mutableStateOf<TextureView?>(null) }
+    var attachedPlayerView by remember { mutableStateOf<PlayerView?>(null) }
+    var attachedBeforePlayerView by remember { mutableStateOf<PlayerView?>(null) }
 
     val exoPlayer = remember(info.filePath) {
         ExoPlayer.Builder(context).build().apply {
@@ -100,6 +128,28 @@ fun ExportVideoPlayerDialog(
             repeatMode = Player.REPEAT_MODE_OFF
             playWhenReady = true
             prepare()
+        }
+    }
+
+    val beforeExoPlayer = remember(originalMediaUri, originalClipTrimStartMs, showBeforeAfterSplit, originalMediaIsImage) {
+        if (!showBeforeAfterSplit || originalMediaIsImage || originalMediaUri.isNullOrBlank()) null
+        else {
+            runCatching {
+                val clipConfig = ExoMediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(originalClipTrimStartMs.coerceAtLeast(0L))
+                    .build()
+                val mediaItem = ExoMediaItem.Builder()
+                    .setUri(originalMediaUri)
+                    .setClippingConfiguration(clipConfig)
+                    .build()
+                ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(mediaItem)
+                    volume = 0f
+                    repeatMode = Player.REPEAT_MODE_OFF
+                    playWhenReady = false
+                    prepare()
+                }
+            }.getOrNull()
         }
     }
 
@@ -119,26 +169,45 @@ fun ExportVideoPlayerDialog(
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
-            attachedView?.let { exoPlayer.clearVideoTextureView(it) }
+            attachedPlayerView?.player = null
             exoPlayer.release()
         }
     }
 
-    LaunchedEffect(exoPlayer) {
+    DisposableEffect(beforeExoPlayer) {
+        if (beforeExoPlayer == null) return@DisposableEffect onDispose {}
+        onDispose {
+            attachedBeforePlayerView?.player = null
+            beforeExoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(beforeExoPlayer, exoPlayer, isPlaying, showBeforeAfterSplit) {
+        val before = beforeExoPlayer ?: return@LaunchedEffect
+        val targetPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val beforeDur = before.duration
+        before.seekTo(if (beforeDur > 0L) targetPos.coerceIn(0L, beforeDur) else targetPos)
+        before.playWhenReady = isPlaying
+    }
+
+    LaunchedEffect(exoPlayer, beforeExoPlayer) {
         while (true) {
             if (!isScrubbing) {
                 val dur = exoPlayer.duration
                 if (dur > 0L) durationMs = dur
-                positionMs = exoPlayer.currentPosition.coerceIn(0L, durationMs)
+                val pos = exoPlayer.currentPosition.coerceIn(0L, durationMs)
+                positionMs = pos
+                val before = beforeExoPlayer
+                if (before != null) {
+                    val bDur = before.duration
+                    val expected = if (bDur > 0L) pos.coerceIn(0L, bDur) else pos
+                    if (abs(before.currentPosition - expected) > 180L) {
+                        before.seekTo(expected)
+                    }
+                }
             }
             delay(100L)
         }
-    }
-
-    val aspectRatio = remember(info.width, info.height) {
-        if (info.width > 0 && info.height > 0) {
-            (info.width.toFloat() / info.height.toFloat()).coerceIn(0.45f, 2.2f)
-        } else 9f / 16f
     }
 
     Dialog(
@@ -186,6 +255,21 @@ fun ExportVideoPlayerDialog(
                             color = Color.White.copy(alpha = 0.62f)
                         )
                     }
+                    if (hasBeforeSource) {
+                        IconButton(
+                            onClick = {
+                                haptic(AurisHaptics.TICK)
+                                showBeforeAfterSplit = !showBeforeAfterSplit
+                            },
+                            modifier = Modifier.testTag("export_fullscreen_before_after_toggle")
+                        ) {
+                            Icon(
+                                Icons.Outlined.Compare,
+                                contentDescription = "Toggle Before and After comparison",
+                                tint = if (showBeforeAfterSplit) Color(0xFF2FD4C4) else Color.White
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             haptic(AurisHaptics.TICK)
@@ -215,38 +299,189 @@ fun ExportVideoPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .background(Color.Black),
+                        .onSizeChanged { stageSize = it }
+                        .background(Color.Black)
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                                beforeExoPlayer?.pause()
+                            } else {
+                                if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                                    exoPlayer.seekTo(0L)
+                                    beforeExoPlayer?.seekTo(0L)
+                                }
+                                exoPlayer.play()
+                                beforeExoPlayer?.play()
+                            }
+                        }
+                        .then(
+                            if (showBeforeAfterSplit && hasBeforeSource) {
+                                Modifier.pointerInput(Unit) {
+                                    detectHorizontalDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val w = stageSize.width.coerceAtLeast(1).toFloat()
+                                        splitFraction = (splitFraction + dragAmount / w).coerceIn(0.06f, 0.94f)
+                                    }
+                                }
+                            } else Modifier
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     AndroidView(
                         factory = { ctx ->
-                            TextureView(ctx).apply {
+                            (LayoutInflater.from(ctx).inflate(
+                                R.layout.auris_texture_player_view,
+                                null,
+                                false
+                            ) as PlayerView).apply {
                                 layoutParams = ViewGroup.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
-                                exoPlayer.setVideoTextureView(this)
-                                attachedView = this
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                player = exoPlayer
+                                attachedPlayerView = this
                             }
                         },
-                        update = { tv ->
-                            if (attachedView !== tv) {
-                                exoPlayer.setVideoTextureView(tv)
-                                attachedView = tv
+                        update = { view ->
+                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            if (view.player !== exoPlayer) {
+                                view.player = exoPlayer
+                            }
+                            if (attachedPlayerView !== view) {
+                                attachedPlayerView = view
                             }
                         },
-                        modifier = Modifier
-                            .aspectRatio(aspectRatio, matchHeightConstraintsFirst = true)
-                            .clickable {
-                                haptic(AurisHaptics.TICK)
-                                if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                } else {
-                                    if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0L)
-                                    exoPlayer.play()
+                        onRelease = { view ->
+                            view.player = null
+                            if (attachedPlayerView === view) {
+                                attachedPlayerView = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (showBeforeAfterSplit && hasBeforeSource) {
+                        val beforeModifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                clipRect(
+                                    left = 0f,
+                                    top = 0f,
+                                    right = size.width * splitFraction,
+                                    bottom = size.height
+                                ) {
+                                    this@drawWithContent.drawContent()
                                 }
                             }
-                    )
+                        if (originalMediaIsImage) {
+                            AsyncImage(
+                                model = originalMediaUri,
+                                contentDescription = "Original before export",
+                                contentScale = ContentScale.Fit,
+                                modifier = beforeModifier.background(Color.Black)
+                            )
+                        } else if (beforeExoPlayer != null) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    (LayoutInflater.from(ctx).inflate(
+                                        R.layout.auris_texture_player_view,
+                                        null,
+                                        false
+                                    ) as PlayerView).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                        setBackgroundColor(android.graphics.Color.BLACK)
+                                        player = beforeExoPlayer
+                                        attachedBeforePlayerView = this
+                                    }
+                                },
+                                update = { view ->
+                                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    if (view.player !== beforeExoPlayer) {
+                                        view.player = beforeExoPlayer
+                                    }
+                                    if (attachedBeforePlayerView !== view) {
+                                        attachedBeforePlayerView = view
+                                    }
+                                },
+                                onRelease = { view ->
+                                    view.player = null
+                                    if (attachedBeforePlayerView === view) {
+                                        attachedBeforePlayerView = null
+                                    }
+                                },
+                                modifier = beforeModifier
+                            )
+                        }
+
+                        if (stageSize.width > 1) {
+                            val dividerX = (stageSize.width * splitFraction).roundToInt()
+                            val handleRadiusPx = with(density) { 18.dp.roundToPx() }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .offset { IntOffset(dividerX - with(density) { 1.dp.roundToPx() }, 0) }
+                                    .width(2.dp)
+                                    .fillMaxHeight()
+                                    .background(Color.White.copy(alpha = 0.92f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .offset { IntOffset(dividerX - handleRadiusPx, 0) }
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.78f))
+                                    .border(1.5.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Outlined.CompareArrows,
+                                    contentDescription = "Drag to compare Before and After",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "BEFORE",
+                                style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(1.dp, Color(0xFFFFB74D), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                            Text(
+                                text = "AFTER",
+                                style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .border(1.dp, Color(0xFF2FD4C4), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Controls Bar (Play/Pause + Seekbar)
@@ -267,6 +502,10 @@ fun ExportVideoPlayerDialog(
                         onValueChangeFinished = {
                             val target = (scrubValue * durationMs).toLong().coerceIn(0L, durationMs)
                             exoPlayer.seekTo(target)
+                            beforeExoPlayer?.let { b ->
+                                val bDur = b.duration
+                                b.seekTo(if (bDur > 0L) target.coerceIn(0L, bDur) else target)
+                            }
                             positionMs = target
                             isScrubbing = false
                         },
