@@ -67,7 +67,7 @@ internal fun AdjustPanel(
                 viewModel.autoColorClip(selectedClip.id)
             }
             PanelPill(
-                label = if (isComparing) "Original" else "Compare",
+                label = if (isComparing) "Before" else "Compare",
                 icon = Icons.Outlined.Compare,
                 colors = colors,
                 typography = typography,
@@ -75,6 +75,15 @@ internal fun AdjustPanel(
             ) {
                 haptic(AurisHaptics.TICK)
                 viewModel.setComparingOriginal(!isComparing)
+            }
+            PanelPill(
+                label = "Split B/A",
+                icon = Icons.Outlined.VerticalSplit,
+                colors = colors,
+                typography = typography
+            ) {
+                haptic(AurisHaptics.TICK)
+                viewModel.toggleMotionBlurBeforeAfter()
             }
             Spacer(Modifier.weight(1f))
             PanelPill("Reset", Icons.Outlined.RestartAlt, colors, typography) {

@@ -593,6 +593,73 @@ fun MotionBlurStudioControls(
                 )
             }
 
+            // 4. Before / After Comparison Controls (Split Screen Wipe + Hold for Original)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val splitActive = uiState.showMotionBlurBeforeAfter
+                val comparingOrig = uiState.isComparingOriginal
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (splitActive) colors.accent.copy(alpha = 0.16f) else colors.surfaceElevated)
+                        .border(
+                            1.dp,
+                            if (splitActive) colors.accent else colors.borderSubtle,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable(enabled = !isProcessing) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.toggleMotionBlurBeforeAfter()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("motion_blur_before_after_split_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = if (splitActive) "Before / After Split: ON" else "Before / After Split",
+                        style = typography.labelMedium.copy(
+                            fontWeight = if (splitActive) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (splitActive) colors.accent else colors.textPrimary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (comparingOrig) colors.accent.copy(alpha = 0.16f) else colors.surfaceElevated)
+                        .border(
+                            1.dp,
+                            if (comparingOrig) colors.accent else colors.borderSubtle,
+                            RoundedCornerShape(10.dp)
+                        )
+                        .clickable(enabled = !isProcessing) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.setComparingOriginal(!comparingOrig)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("motion_blur_compare_original_toggle"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = if (comparingOrig) "Showing Before" else "Compare Before",
+                        style = typography.labelMedium.copy(
+                            fontWeight = if (comparingOrig) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (comparingOrig) colors.accent else colors.textPrimary
+                    )
+                }
+            }
+
             // Clear notice when Times > 1 that multi-pass layering is approximated in live preview
             if (resolvedPasses.count > 1 && blurPercent > 0) {
                 Text(

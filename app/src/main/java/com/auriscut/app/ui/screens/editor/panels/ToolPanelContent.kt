@@ -412,7 +412,7 @@ private fun FiltersPanel(
                 viewModel.autoColorClip(selectedClip.id)
             }
             SmallActionPill(
-                label = if (isComparing) "Original" else "Compare",
+                label = if (isComparing) "Before" else "Compare",
                 icon = Icons.Outlined.Compare,
                 colors = colors,
                 typography = typography,
@@ -420,6 +420,15 @@ private fun FiltersPanel(
             ) {
                 haptic(AurisHaptics.TICK)
                 viewModel.setComparingOriginal(!isComparing)
+            }
+            SmallActionPill(
+                label = "Split B/A",
+                icon = Icons.Outlined.VerticalSplit,
+                colors = colors,
+                typography = typography
+            ) {
+                haptic(AurisHaptics.TICK)
+                viewModel.toggleMotionBlurBeforeAfter()
             }
             SmallActionPill(
                 label = if (showFineAdjust) "Hide fine" else "Fine tune",

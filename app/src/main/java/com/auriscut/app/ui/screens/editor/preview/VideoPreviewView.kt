@@ -36,11 +36,13 @@ import android.os.Build
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -118,6 +120,7 @@ fun VideoPreviewView(
     onToggleMute: () -> Unit,
     onToggleFullscreen: () -> Unit,
     onToggleSafeZones: () -> Unit,
+    onToggleBeforeAfterSplit: () -> Unit = {},
     onCompareStart: () -> Unit,
     onCompareEnd: () -> Unit,
     onImportTap: (() -> Unit)? = null,
@@ -366,6 +369,7 @@ fun VideoPreviewView(
     var showUtilityControls by remember { mutableStateOf(false) }
     var previewZoom by remember { mutableStateOf(1f) }
     var previewPan by remember { mutableStateOf(Offset.Zero) }
+    var splitFraction by remember { mutableFloatStateOf(0.5f) }
 
     Column(
         modifier = modifier.background(colors.background),
@@ -388,6 +392,17 @@ fun VideoPreviewView(
             val latestToolPanel by rememberUpdatedState(activeToolPanel)
             val latestTransformGesture by rememberUpdatedState(onTransformGesture)
             val latestMaskGesture by rememberUpdatedState(onMaskGesture)
+
+            val rightSplitClipModifier = if (showBeforeAfterSplit && !isComparing) {
+                Modifier.drawWithContent {
+                    val splitX = size.width * splitFraction.coerceIn(0.05f, 0.95f)
+                    clipRect(left = splitX, top = 0f, right = size.width, bottom = size.height) {
+                        this@drawWithContent.drawContent()
+                    }
+                }
+            } else {
+                Modifier
+            }
 
             Box(
                 modifier = Modifier
@@ -571,13 +586,32 @@ fun VideoPreviewView(
                             } else null
                         }
 
-                        AsyncImage(
-                            model = activeVideoClip.mediaUri,
-                            contentDescription = activeVideoClip.label,
-                            contentScale = ContentScale.Crop,
-                            colorFilter = colorFilter,
-                            modifier = transformMod
-                        )
+                        if (showBeforeAfterSplit && !isComparing && colorFilter != null) {
+                            // Left side: Original ungraded image
+                            AsyncImage(
+                                model = activeVideoClip.mediaUri,
+                                contentDescription = activeVideoClip.label,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = null,
+                                modifier = transformMod
+                            )
+                            // Right side (clipped to splitFraction..1f): Graded image
+                            AsyncImage(
+                                model = activeVideoClip.mediaUri,
+                                contentDescription = activeVideoClip.label,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = colorFilter,
+                                modifier = rightSplitClipModifier.then(transformMod)
+                            )
+                        } else {
+                            AsyncImage(
+                                model = activeVideoClip.mediaUri,
+                                contentDescription = activeVideoClip.label,
+                                contentScale = ContentScale.Crop,
+                                colorFilter = colorFilter,
+                                modifier = transformMod
+                            )
+                        }
                     } else {
                         AndroidView(
                             factory = { ctx ->
@@ -632,7 +666,7 @@ fun VideoPreviewView(
                                     contentDescription = "Motion blur frame preview",
                                     contentScale = ContentScale.Crop,
                                     alpha = compositeAlpha,
-                                    modifier = transformMod
+                                    modifier = rightSplitClipModifier.then(transformMod)
                                 )
                             }
                         }
@@ -644,7 +678,7 @@ fun VideoPreviewView(
                             clip = activeVideoClip,
                             showGuide = activeToolPanel == ToolPanel.MASK,
                             accentColor = colors.teal,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().then(rightSplitClipModifier)
                         )
                     }
 
@@ -655,7 +689,7 @@ fun VideoPreviewView(
                             grade = activeVideoClip.colorGrade,
                             intensity = activeVideoClip.filterIntensity,
                             isImageClip = activeVideoClip.type == ClipType.IMAGE,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize().then(rightSplitClipModifier)
                         )
                     }
 
@@ -667,8 +701,8 @@ fun VideoPreviewView(
                             playheadMs = playheadMs,
                             evaluated = evaluated,
                             previewQuality = previewQuality,
-                            splitHalfOnly = showBeforeAfterSplit,
-                            modifier = Modifier.fillMaxSize()
+                            splitHalfOnly = false,
+                            modifier = Modifier.fillMaxSize().then(rightSplitClipModifier)
                         )
                     }
 
@@ -694,17 +728,93 @@ fun VideoPreviewView(
                         }
                     }
 
-                    // Before / After visual split indicator when comparing Motion Blur
+                    // Interactive Draggable Before / After Split Wipe & Hold-to-Compare Overlay
                     if (showBeforeAfterSplit || isComparing) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            if (showBeforeAfterSplit && !isComparing) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .fillMaxHeight()
-                                        .width(1.5.dp)
-                                        .background(Color.White.copy(alpha = 0.85f))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (showBeforeAfterSplit && !isComparing) {
+                                        Modifier.pointerInput(Unit) {
+                                            detectDragGestures { change, dragAmount ->
+                                                change.consume()
+                                                val w = size.width.coerceAtLeast(1).toFloat()
+                                                splitFraction = (splitFraction + dragAmount.x / w).coerceIn(0.08f, 0.92f)
+                                            }
+                                        }
+                                    } else Modifier
                                 )
+                        ) {
+                            if (showBeforeAfterSplit && !isComparing) {
+                                // Vertical split divider line & center drag handle drawn via Canvas
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val splitX = size.width * splitFraction.coerceIn(0.08f, 0.92f)
+                                    val centerY = size.height / 2f
+
+                                    // Subtle dark outer line for contrast
+                                    drawLine(
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        start = Offset(splitX, 0f),
+                                        end = Offset(splitX, size.height),
+                                        strokeWidth = 3.5.dp.toPx()
+                                    )
+                                    // Crisp white split line
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.95f),
+                                        start = Offset(splitX, 0f),
+                                        end = Offset(splitX, size.height),
+                                        strokeWidth = 1.8.dp.toPx()
+                                    )
+
+                                    // Circular draggable split handle in the middle
+                                    val handleR = 15.dp.toPx()
+                                    drawCircle(
+                                        color = Color.Black.copy(alpha = 0.78f),
+                                        radius = handleR,
+                                        center = Offset(splitX, centerY)
+                                    )
+                                    drawCircle(
+                                        color = Color.White,
+                                        radius = handleR,
+                                        center = Offset(splitX, centerY),
+                                        style = Stroke(width = 1.8.dp.toPx())
+                                    )
+
+                                    // Left & right arrows inside the handle
+                                    val arrowOffset = 5.dp.toPx()
+                                    val arrowSize = 3.5.dp.toPx()
+                                    // Left chevron (<)
+                                    drawLine(
+                                        color = Color.White,
+                                        start = Offset(splitX - arrowOffset, centerY),
+                                        end = Offset(splitX - arrowOffset + arrowSize, centerY - arrowSize),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawLine(
+                                        color = Color.White,
+                                        start = Offset(splitX - arrowOffset, centerY),
+                                        end = Offset(splitX - arrowOffset + arrowSize, centerY + arrowSize),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                    // Right chevron (>)
+                                    drawLine(
+                                        color = Color(0xFFFFB020),
+                                        start = Offset(splitX + arrowOffset, centerY),
+                                        end = Offset(splitX + arrowOffset - arrowSize, centerY - arrowSize),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawLine(
+                                        color = Color(0xFFFFB020),
+                                        start = Offset(splitX + arrowOffset, centerY),
+                                        end = Offset(splitX + arrowOffset - arrowSize, centerY + arrowSize),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+
                                 Text(
                                     text = "BEFORE",
                                     style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
@@ -713,30 +823,33 @@ fun VideoPreviewView(
                                         .align(Alignment.TopStart)
                                         .padding(10.dp)
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.Black.copy(alpha = 0.65f))
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                                 Text(
                                     text = "AFTER",
                                     style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                    color = colors.accent,
+                                    color = Color(0xFFFFB020),
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(10.dp)
+                                        .padding(top = 10.dp, end = 42.dp)
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.Black.copy(alpha = 0.65f))
-                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .border(1.dp, Color(0xFFFFB020).copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             } else if (isComparing) {
                                 Text(
-                                    text = "ORIGINAL",
+                                    text = "BEFORE (ORIGINAL)",
                                     style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
                                     color = Color.White,
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
                                         .padding(top = 10.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .background(Color.Black.copy(alpha = 0.76f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
@@ -1135,7 +1248,7 @@ fun VideoPreviewView(
                 }
             }
 
-            // Calm collapsible top-right preview utility controls (secondary controls hidden until opened)
+            // Top-right preview controls: Before/After Split & Hold-to-Compare are always accessible when a clip is active
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -1143,34 +1256,52 @@ fun VideoPreviewView(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (showUtilityControls) {
-                    if (activeVideoClip != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isComparing) colors.accent else colors.surfaceElevated.copy(alpha = 0.82f))
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(10.dp))
-                                .pointerInput(Unit) {
-                                    detectTapGestures(
-                                        onPress = {
-                                            haptic(AurisHaptics.TICK)
-                                            onCompareStart()
-                                            tryAwaitRelease()
-                                            onCompareEnd()
-                                        }
-                                    )
-                                }
-                                .padding(7.dp)
-                        ) {
-                            Icon(
-                                Icons.Outlined.Compare,
-                                contentDescription = "Hold to Compare",
-                                tint = if (isComparing) Color.White else colors.textPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
+                if (activeVideoClip != null) {
+                    // 1. Tap to toggle interactive Before/After Split Screen wipe
+                    PreviewGlassPill(
+                        icon = Icons.Outlined.VerticalSplit,
+                        contentDescription = "Toggle Before / After Split",
+                        active = showBeforeAfterSplit,
+                        activeColor = Color(0xFFFFB020),
+                        onClick = {
+                            haptic(AurisHaptics.TICK)
+                            onToggleBeforeAfterSplit()
                         }
-                    }
+                    )
 
+                    // 2. Hold to compare full-frame Before (Original) vs After (Edited)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isComparing) colors.accent else colors.surfaceElevated.copy(alpha = 0.82f))
+                            .border(
+                                1.dp,
+                                if (isComparing) colors.accent else colors.borderSubtle,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .pointerInput(Unit) {
+                                detectTapGestures(
+                                    onPress = {
+                                        haptic(AurisHaptics.TICK)
+                                        onCompareStart()
+                                        tryAwaitRelease()
+                                        onCompareEnd()
+                                    }
+                                )
+                            }
+                            .padding(7.dp)
+                            .testTag("preview_hold_to_compare_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.Compare,
+                            contentDescription = "Hold to Compare Before / After",
+                            tint = if (isComparing) Color.White else colors.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                if (showUtilityControls) {
                     PreviewGlassPill(
                         icon = if (isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                         contentDescription = "Mute Preview",
