@@ -81,6 +81,7 @@ fun HomeScreen(
     var selectedResolution by remember { mutableStateOf(Resolution.HD_1080) }
     var renameTarget by remember { mutableStateOf<Project?>(null) }
     var renameText by remember { mutableStateOf("") }
+    var actionSheetProject by remember { mutableStateOf<Project?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshProjects()
@@ -236,13 +237,10 @@ fun HomeScreen(
                         HomeProjectCard(
                             project = project,
                             onClick = { onOpenProject(project.id) },
-                            onRename = {
-                                renameTarget = project
-                                renameText = project.name
+                            onShowActions = {
+                                haptic(AurisHaptics.CLICK)
+                                actionSheetProject = project
                             },
-                            onDuplicate = { viewModel.duplicateProject(project.id) },
-                            onArchive = { viewModel.archiveProject(project.id) },
-                            onTrash = { viewModel.moveToTrash(project.id) },
                             colors = colors,
                             typography = typography,
                             spacing = spacing
@@ -251,6 +249,23 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    // ── Project Actions Bottom Sheet (Opened via ... button OR holding project card) ──
+    val activeSheetProj = actionSheetProject
+    if (activeSheetProj != null) {
+        ProjectActionsBottomSheet(
+            project = activeSheetProj,
+            onDismiss = { actionSheetProject = null },
+            onOpen = { onOpenProject(activeSheetProj.id) },
+            onRename = {
+                renameTarget = activeSheetProj
+                renameText = activeSheetProj.name
+            },
+            onDuplicate = { viewModel.duplicateProject(activeSheetProj.id) },
+            onArchiveToggle = { viewModel.archiveProject(activeSheetProj.id) },
+            onTrashToggle = { viewModel.moveToTrash(activeSheetProj.id) }
+        )
     }
 
     // ── New Project Slide-Up Sheet (Apply / Cancel) ───────────────────────────
@@ -629,15 +644,11 @@ private fun NewProjectHeroCard(
 private fun HomeProjectCard(
     project: Project,
     onClick: () -> Unit,
-    onRename: () -> Unit,
-    onDuplicate: () -> Unit,
-    onArchive: () -> Unit,
-    onTrash: () -> Unit,
+    onShowActions: () -> Unit,
     colors: AURISColorScheme,
     typography: AURISTypography,
     spacing: AURISSpacing
 ) {
-    var showMenu by remember { mutableStateOf(false) }
     val dateFormat = remember { SimpleDateFormat("dd MMM", Locale.getDefault()) }
     val audioPeaks = remember(project.id, project.tracks) {
         project.tracks.flatMap { it.clips }.firstOrNull { it.waveform.isNotEmpty() }?.waveform ?: emptyList()
@@ -650,7 +661,8 @@ private fun HomeProjectCard(
             .testTag("home_project_card_${project.id}"),
         cornerRadius = 22.dp,
         contentPadding = PaddingValues(13.dp),
-        onClick = onClick
+        onClick = onClick,
+        onLongClick = onShowActions
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -728,36 +740,11 @@ private fun HomeProjectCard(
                 )
             }
 
-            Box {
-                IconButton(onClick = { showMenu = true }) {
-                    Icon(Icons.Filled.MoreHoriz, "Project options", tint = colors.textSecondary)
-                }
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    modifier = Modifier.background(colors.surfaceElevated)
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Rename", color = colors.textPrimary) },
-                        leadingIcon = { Icon(Icons.Outlined.Edit, null, tint = colors.textSecondary) },
-                        onClick = { showMenu = false; onRename() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Duplicate", color = colors.textPrimary) },
-                        leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, tint = colors.textSecondary) },
-                        onClick = { showMenu = false; onDuplicate() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Archive", color = colors.textPrimary) },
-                        leadingIcon = { Icon(Icons.Outlined.Archive, null, tint = colors.textSecondary) },
-                        onClick = { showMenu = false; onArchive() }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Move to Trash", color = colors.error) },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = colors.error) },
-                        onClick = { showMenu = false; onTrash() }
-                    )
-                }
+            IconButton(
+                onClick = onShowActions,
+                modifier = Modifier.testTag("home_project_more_${project.id}")
+            ) {
+                Icon(Icons.Filled.MoreHoriz, "Project options", tint = colors.textSecondary)
             }
         }
     }

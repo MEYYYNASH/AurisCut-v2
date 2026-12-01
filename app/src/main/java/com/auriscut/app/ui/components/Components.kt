@@ -16,9 +16,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -238,6 +240,7 @@ fun PopInItem(
 }
 
 // ── Glass Card Surface ────────────────────────────────────────────────────────
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AurisGlassCard(
     modifier: Modifier = Modifier,
@@ -245,6 +248,7 @@ fun AurisGlassCard(
     borderColor: Color? = null,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val colors = AURIScutTheme.colors
@@ -253,7 +257,7 @@ fun AurisGlassCard(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scaleState = animateFloatAsState(
-        targetValue = if (isPressed && onClick != null && !reducedMotion) 0.985f else 1f,
+        targetValue = if (isPressed && (onClick != null || onLongClick != null) && !reducedMotion) 0.985f else 1f,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessHigh),
         label = "cardScale"
     )
@@ -277,11 +281,12 @@ fun AurisGlassCard(
             .background(cardFill)
             .border(1.dp, edgeHighlight, shape)
             .then(
-                if (onClick != null) {
-                    Modifier.clickable(
+                if (onClick != null || onLongClick != null) {
+                    Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = ripple(color = colors.accent.copy(alpha = 0.2f)),
-                        onClick = onClick
+                        onClick = { onClick?.invoke() },
+                        onLongClick = onLongClick
                     )
                 } else Modifier
             )

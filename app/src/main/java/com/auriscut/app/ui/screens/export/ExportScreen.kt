@@ -70,21 +70,66 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
     private var exportJob: Job? = null
     private var transformJob: Job? = null
 
-    fun loadProjectSummary(projectId: String) {
+    fun loadProjectSummary(projectId: String, initialExportedFilePath: String? = null) {
         viewModelScope.launch {
-            val project = repository.getProject(projectId) ?: return@launch
-            _uiState.update {
-                it.copy(
-                    projectName = project.name,
-                    clipCount = project.tracks.sumOf { t -> t.clips.size },
-                    durationMs = project.duration,
-                    settings = it.settings.copy(
-                        resolution = project.resolution,
-                        frameRate = project.frameRate,
-                        format = ExportFormat.MP4,
-                        fileName = project.name.replace(" ", "_")
-                    )
+            val project = repository.getProject(projectId)
+            val defaultSettings = if (project != null) {
+                _uiState.value.settings.copy(
+                    resolution = project.resolution,
+                    frameRate = project.frameRate,
+                    format = ExportFormat.MP4,
+                    fileName = ExportFileManager.defaultExportFileName("mp4").substringBeforeLast('.')
                 )
+            } else {
+                _uiState.value.settings.copy(
+                    fileName = ExportFileManager.defaultExportFileName("mp4").substringBeforeLast('.')
+                )
+            }
+
+            if (project != null) {
+                _uiState.update {
+                    it.copy(
+                        projectName = project.name,
+                        clipCount = project.tracks.sumOf { t -> t.clips.size },
+                        durationMs = project.duration,
+                        settings = defaultSettings
+                    )
+                }
+            }
+
+            val existingFile = initialExportedFilePath?.let { File(it) }
+            if (existingFile != null && existingFile.exists()) {
+                val info = MediaExportEngine.probeExportedVideo(
+                    context = getApplication(),
+                    file = existingFile,
+                    fallbackSettings = defaultSettings,
+                    fallbackDurationMs = project?.duration ?: 0L
+                )
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        isDone = true,
+                        progress = 1f,
+                        outputPath = existingFile.absolutePath,
+                        exportedInfo = info
+                    )
+                }
+            }
+        }
+    }
+
+    fun copyExportedFile() {
+        val info = _uiState.value.exportedInfo ?: return
+        viewModelScope.launch {
+            val result = ExportFileManager.copyExportedVideo(File(info.filePath))
+            result.onSuccess { copied ->
+                _uiState.update {
+                    it.copy(toastMessage = "Created copy: ${copied.name}")
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(error = err.message ?: "Could not copy exported file.")
+                }
             }
         }
     }
@@ -407,6 +452,7 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
 @Composable
 fun ExportScreen(
     projectId: String,
+    initialExportedFilePath: String? = null,
     onBack: () -> Unit,
     viewModel: ExportViewModel = viewModel()
 ) {
@@ -415,8 +461,8 @@ fun ExportScreen(
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
 
-    LaunchedEffect(projectId) {
-        viewModel.loadProjectSummary(projectId)
+    LaunchedEffect(projectId, initialExportedFilePath) {
+        viewModel.loadProjectSummary(projectId, initialExportedFilePath)
     }
 
     LaunchedEffect(uiState.toastMessage) {
@@ -436,26 +482,28 @@ fun ExportScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("export_back_button")
+            if (!uiState.isDone) {
+                // Top Bar for Settings / Rendering state
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("Export", style = typography.headlineMedium, color = colors.textPrimary)
-                    Text(
-                        "${uiState.projectName} · ${uiState.clipCount} clips",
-                        style = typography.caption,
-                        color = colors.textSecondary
-                    )
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("export_back_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", tint = colors.textPrimary)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Export", style = typography.headlineMedium, color = colors.textPrimary)
+                        Text(
+                            "${uiState.projectName} · ${uiState.clipCount} clips",
+                            style = typography.caption,
+                            color = colors.textSecondary
+                        )
+                    }
                 }
             }
 
@@ -469,8 +517,10 @@ fun ExportScreen(
                 uiState.isDone -> {
                     ExportCompleteScreen(
                         uiState = uiState,
+                        onBackToEditor = onBack,
                         onSaveToDevice = { viewModel.saveToDevice() },
                         onSaveToCustomUri = { viewModel.saveToCustomUri(it) },
+                        onCopyFile = { viewModel.copyExportedFile() },
                         onRenameVideo = { viewModel.renameVideo(it) },
                         onCompressVideo = { viewModel.compressVideo(it) },
                         onConvertFormat = { viewModel.convertFormat(it) },

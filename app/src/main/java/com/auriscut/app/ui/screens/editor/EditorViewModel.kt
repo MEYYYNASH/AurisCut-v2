@@ -67,9 +67,13 @@ data class EditorUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val hasCopiedKeyframes: Boolean = false,
+    val hasCopiedMotionBlur: Boolean = false,
+    val previewQuality: PreviewQuality = PreviewQuality.BALANCED,
+    val showMotionBlurBeforeAfter: Boolean = false,
     val exportProgress: Float? = null,
     val isQuickExporting: Boolean = false,
     val lastExportedFile: File? = null,
+    val completedExportFile: File? = null,
     val captionLanguage: String = "English",
     val savedCaptionPresets: List<CaptionStylePreset> = emptyList(),
     val hapticsEnabled: Boolean = true,
@@ -110,7 +114,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     state.copy(
                         isQuickExporting = status.isExporting,
                         exportProgress = if (status.isExporting) status.progress else null,
-                        lastExportedFile = status.outputFile ?: state.lastExportedFile
+                        lastExportedFile = status.outputFile ?: state.lastExportedFile,
+                        completedExportFile = if (finishedNow && status.outputFile != null && !status.wasCanceled && status.error == null) {
+                            status.outputFile
+                        } else state.completedExportFile
                     )
                 }
                 if (finishedNow) {
@@ -127,6 +134,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private val undoStack = ArrayDeque<Project>()
     private val redoStack = ArrayDeque<Project>()
     private var copiedKeyframes: List<Keyframe> = emptyList()
+    private var copiedMotionBlur: MotionBlurConfig? = null
     private var lastSnapshotTimestamp = 0L
     private var panelOpenSnapshot: Project? = null
     private var autosaveEnabled: Boolean = true
@@ -399,6 +407,34 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val current = _uiState.value.activeToolPanel
+        if (panel == ToolPanel.MOTION_BLUR) {
+            if (current == ToolPanel.MOTION_BLUR) {
+                applyToolPanel()
+                return
+            }
+            // Auto-select the clip under playhead or first video clip if none is selected
+            val currentSel = _uiState.value.selectedClip
+            if (currentSel == null || (currentSel.type != ClipType.VIDEO && currentSel.type != ClipType.IMAGE)) {
+                val playhead = _uiState.value.timelineState.playheadMs
+                val videoClips = _uiState.value.project?.tracks
+                    ?.filter { it.type == TrackType.VIDEO || it.type == TrackType.OVERLAY }
+                    ?.flatMap { it.clips }
+                    .orEmpty()
+                val underPlayhead = videoClips.firstOrNull { playhead in it.startTimeMs..(it.startTimeMs + it.durationMs) }
+                    ?: videoClips.firstOrNull()
+                if (underPlayhead != null) {
+                    selectClip(underPlayhead.id)
+                }
+            }
+            panelOpenSnapshot = _uiState.value.project
+            _uiState.update {
+                it.copy(
+                    activeToolPanel = ToolPanel.MOTION_BLUR,
+                    activeSheet = null
+                )
+            }
+            return
+        }
         if (current == panel && _uiState.value.activeSheet is EditorSheet.Tool) {
             applyToolPanel()
             return
@@ -414,7 +450,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun applyToolPanel() {
         panelOpenSnapshot = null
-        _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE, activeSheet = null) }
+        _uiState.update {
+            it.copy(
+                activeToolPanel = ToolPanel.NONE,
+                activeSheet = null,
+                showMotionBlurBeforeAfter = false,
+                isComparingOriginal = false
+            )
+        }
         autoSave()
     }
 
@@ -432,6 +475,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     selectedClip = sel,
                     activeToolPanel = ToolPanel.NONE,
                     activeSheet = null,
+                    showMotionBlurBeforeAfter = false,
+                    isComparingOriginal = false,
                     timelineState = it.timelineState.copy(
                         durationMs = duration,
                         selectedClipId = sel?.id
@@ -441,7 +486,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             autoSave()
             showBanner("Changes discarded")
         } else {
-            _uiState.update { it.copy(activeToolPanel = ToolPanel.NONE, activeSheet = null) }
+            _uiState.update {
+                it.copy(
+                    activeToolPanel = ToolPanel.NONE,
+                    activeSheet = null,
+                    showMotionBlurBeforeAfter = false,
+                    isComparingOriginal = false
+                )
+            }
         }
     }
 
@@ -449,6 +501,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val panel = _uiState.value.activeToolPanel
         val clip = _uiState.value.selectedClip
         when (panel) {
+            ToolPanel.MOTION_BLUR -> clip?.let {
+                resetMotionBlur(it.id)
+            }
             ToolPanel.TRANSFORM -> clip?.let {
                 updateClipInProject(it.id, recordUndo = true) { c ->
                     c.copy(transform = Transform(), opacity = 1f, blendMode = BlendMode.NORMAL)
@@ -466,6 +521,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 updateClipInProject(it.id, recordUndo = true) { c ->
                     c.copy(
                         effects = emptyList(),
+                        motionBlur = MotionBlurConfig(),
                         motionBlurStrength = 0f,
                         motionBlurShutterAngle = 180f,
                         motionBlurDirectionDeg = 0f,
@@ -1162,6 +1218,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateMotionBlurConfig(
+        clipId: String,
+        config: MotionBlurConfig,
+        recordUndo: Boolean = false
+    ) {
+        val synced = { clip: Clip ->
+            clip.copy(
+                motionBlur = config,
+                motionBlurStrength = if (config.enabled) config.strength.coerceIn(0f, 1f) else 0f,
+                motionBlurShutterAngle = config.shutterAngle.coerceIn(45f, 360f),
+                motionBlurDirectionDeg = config.angleDeg.coerceIn(0f, 360f),
+                motionBlurSamples = config.sampling.samples,
+                motionBlurGenerated = config.generated && config.isActive
+            )
+        }
+        if (recordUndo) {
+            updateClipInProject(clipId, recordUndo = true, synced)
+        } else {
+            updateClipContinuous(clipId, synced)
+        }
+    }
+
     fun updateMotionBlur(
         clipId: String,
         strength: Float,
@@ -1170,15 +1248,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         samples: Int,
         generated: Boolean = false
     ) {
-        updateClipContinuous(clipId) { clip ->
-            clip.copy(
-                motionBlurStrength = strength.coerceIn(0f, 1f),
-                motionBlurShutterAngle = shutterAngle.coerceIn(45f, 360f),
-                motionBlurDirectionDeg = directionDeg.coerceIn(0f, 360f),
-                motionBlurSamples = samples.coerceIn(4, 16),
-                motionBlurGenerated = generated && strength > 0.02f
-            )
+        val current = findClip(clipId)?.effectiveMotionBlur() ?: MotionBlurConfig()
+        val sampling = when {
+            samples <= 4 -> MotionSamplingQuality.LOW
+            samples <= 8 -> MotionSamplingQuality.MEDIUM
+            samples <= 12 -> MotionSamplingQuality.HIGH
+            else -> MotionSamplingQuality.ULTRA
         }
+        updateMotionBlurConfig(
+            clipId = clipId,
+            config = current.copy(
+                enabled = strength > 0.01f || current.zoomBlur > 0.01f,
+                strength = strength.coerceIn(0f, 1f),
+                shutterAngle = shutterAngle.coerceIn(45f, 360f),
+                angleDeg = directionDeg.coerceIn(0f, 360f),
+                sampling = sampling,
+                generated = generated && strength > 0.02f
+            ),
+            recordUndo = false
+        )
     }
 
     fun generateMotionBlur(
@@ -1189,35 +1277,100 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         samples: Int
     ) {
         val clamped = strength.coerceIn(0.05f, 1f)
+        val current = findClip(clipId)?.effectiveMotionBlur() ?: MotionBlurConfig()
+        val sampling = when {
+            samples <= 4 -> MotionSamplingQuality.LOW
+            samples <= 8 -> MotionSamplingQuality.MEDIUM
+            samples <= 12 -> MotionSamplingQuality.HIGH
+            else -> MotionSamplingQuality.ULTRA
+        }
+        val nextCfg = current.copy(
+            enabled = true,
+            strength = clamped,
+            shutterAngle = shutterAngle.coerceIn(45f, 360f),
+            angleDeg = directionDeg.coerceIn(0f, 360f),
+            sampling = sampling,
+            generated = true
+        )
         updateClipInProject(clipId, recordUndo = true) { clip ->
-            val updatedEffects = if (clip.effects.any { it.effectType == EffectType.MOTION_BLUR }) {
-                clip.effects.map {
-                    if (it.effectType == EffectType.MOTION_BLUR) it.copy(intensity = clamped) else it
-                }
-            } else {
-                clip.effects + EffectItem(effectType = EffectType.MOTION_BLUR, intensity = clamped)
-            }
             clip.copy(
-                effects = updatedEffects,
+                motionBlur = nextCfg,
                 motionBlurStrength = clamped,
-                motionBlurShutterAngle = shutterAngle.coerceIn(45f, 360f),
-                motionBlurDirectionDeg = directionDeg.coerceIn(0f, 360f),
-                motionBlurSamples = samples.coerceIn(4, 16),
+                motionBlurShutterAngle = nextCfg.shutterAngle,
+                motionBlurDirectionDeg = nextCfg.angleDeg,
+                motionBlurSamples = nextCfg.sampling.samples,
                 motionBlurGenerated = true
             )
         }
-        showBanner("Motion blur generated (${shutterAngle.toInt()}° · ${samples}x)")
+        showBanner("Motion blur applied (${shutterAngle.toInt()}° · ${sampling.label})")
+    }
+
+    fun resetMotionBlur(clipId: String) {
+        updateClipInProject(clipId, recordUndo = true) { clip ->
+            clip.copy(
+                motionBlur = MotionBlurConfig(enabled = clip.effectiveMotionBlur().enabled),
+                motionBlurStrength = if (clip.effectiveMotionBlur().enabled) 0.50f else 0f,
+                motionBlurShutterAngle = 180f,
+                motionBlurDirectionDeg = 0f,
+                motionBlurSamples = 8,
+                motionBlurGenerated = false,
+                keyframes = clip.keyframes.filterNot { it.property.name.startsWith("MOTION_BLUR_") }
+            )
+        }
+        showBanner("Motion blur reset")
     }
 
     fun clearMotionBlur(clipId: String) {
         updateClipInProject(clipId, recordUndo = true) { clip ->
             clip.copy(
                 effects = clip.effects.filterNot { it.effectType == EffectType.MOTION_BLUR },
+                motionBlur = MotionBlurConfig(enabled = false),
                 motionBlurStrength = 0f,
-                motionBlurGenerated = false
+                motionBlurGenerated = false,
+                keyframes = clip.keyframes.filterNot { it.property.name.startsWith("MOTION_BLUR_") }
             )
         }
-        showBanner("Motion blur cleared")
+        showBanner("Motion blur removed")
+    }
+
+    fun copyMotionBlurFromClip(clipId: String) {
+        val clip = findClip(clipId) ?: return
+        copiedMotionBlur = clip.effectiveMotionBlur().copy(enabled = true)
+        _uiState.update { it.copy(hasCopiedMotionBlur = true) }
+        showBanner("Motion blur settings copied")
+    }
+
+    fun pasteMotionBlurToClip(clipId: String) {
+        val cfg = copiedMotionBlur ?: run {
+            showBanner("Copy motion blur from a clip first")
+            return
+        }
+        updateMotionBlurConfig(clipId, cfg.copy(enabled = true), recordUndo = true)
+        showBanner("Motion blur pasted to clip")
+    }
+
+    fun toggleMotionBlurKeyframe(clipId: String, property: KeyframeProperty, value: Float) {
+        val clip = findClip(clipId) ?: return
+        val localMs = (_uiState.value.timelineState.playheadMs - clip.startTimeMs).coerceIn(0L, clip.durationMs.coerceAtLeast(1L))
+        val existing = clip.keyframes.find { it.property == property && abs(it.timeMs - localMs) <= 80L }
+        if (existing != null) {
+            removeKeyframe(clipId, existing.id)
+        } else {
+            addOrUpdateKeyframe(clipId, property, value, EasingType.EASE_IN_OUT)
+        }
+    }
+
+    fun setPreviewQuality(quality: PreviewQuality) {
+        _uiState.update { it.copy(previewQuality = quality) }
+        showBanner("Preview quality: ${quality.label}")
+    }
+
+    fun toggleMotionBlurBeforeAfter() {
+        _uiState.update { it.copy(showMotionBlurBeforeAfter = !it.showMotionBlurBeforeAfter) }
+    }
+
+    fun consumeCompletedExportFile() {
+        _uiState.update { it.copy(completedExportFile = null) }
     }
 
     fun setClipTransition(clipId: String, transition: TransitionItem?) {

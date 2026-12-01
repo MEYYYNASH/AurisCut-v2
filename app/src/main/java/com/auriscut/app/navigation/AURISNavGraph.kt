@@ -50,10 +50,12 @@ object Routes {
     const val AI_STUDIO = "ai_studio"
     const val SETTINGS = "settings"
     const val UPDATES = "updates"
-    const val EXPORT = "export/{projectId}"
+    const val EXPORT = "export/{projectId}?filePath={filePath}"
 
     fun editor(projectId: String) = "editor/$projectId"
     fun export(projectId: String) = "export/$projectId"
+    fun exportComplete(projectId: String, filePath: String) =
+        "export/$projectId?filePath=${android.net.Uri.encode(filePath)}"
 }
 
 private val TopLevelNavOrder = listOf(
@@ -281,6 +283,9 @@ fun AURISNavGraph() {
                     onNavigateToExport = {
                         navController.navigate(Routes.export(projectId))
                     },
+                    onExportCompleted = { filePath ->
+                        navController.navigate(Routes.exportComplete(projectId, filePath))
+                    },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -326,11 +331,20 @@ fun AURISNavGraph() {
 
             composable(
                 route = Routes.EXPORT,
-                arguments = listOf(navArgument("projectId") { type = NavType.StringType })
+                arguments = listOf(
+                    navArgument("projectId") { type = NavType.StringType },
+                    navArgument("filePath") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
+                )
             ) { backStackEntry ->
                 val projectId = backStackEntry.arguments?.getString("projectId") ?: ""
+                val filePath = backStackEntry.arguments?.getString("filePath")?.let { android.net.Uri.decode(it) }
                 ExportScreen(
                     projectId = projectId,
+                    initialExportedFilePath = filePath,
                     onBack = { navController.popBackStack() }
                 )
             }

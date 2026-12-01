@@ -74,6 +74,7 @@ fun toolPanelTitle(panel: ToolPanel): String = when (panel) {
     ToolPanel.KEYFRAMES   -> "Keyframes"
     ToolPanel.STICKERS    -> "Stickers"
     ToolPanel.AI_STUDIO   -> "Automations"
+    ToolPanel.MOTION_BLUR -> "Motion Blur"
     ToolPanel.NONE        -> ""
 }
 
@@ -121,6 +122,7 @@ fun ToolPanelBody(
         ToolPanel.STICKERS    -> StickersPanel(viewModel, colors, typography)
         ToolPanel.AI_STUDIO   -> AIStudioPanel(viewModel, colors, typography)
         ToolPanel.CAPTIONS,
+        ToolPanel.MOTION_BLUR,
         ToolPanel.NONE        -> Unit
     }
 }
@@ -1340,15 +1342,24 @@ private fun EffectsPanel(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StudioActionButton(
+                    text = "Open Motion Blur Studio",
+                    icon = Icons.Outlined.BlurOn,
+                    variant = StudioButtonVariant.PRIMARY,
+                    enabled = !isGeneratingMb,
+                    onClick = {
+                        haptic(AurisHaptics.CLICK)
+                        viewModel.openToolPanel(ToolPanel.MOTION_BLUR)
+                    },
+                    modifier = Modifier.weight(1f).testTag("effects_open_motion_blur_studio_button")
+                )
+                StudioActionButton(
                     text = if (isGeneratingMb) {
-                        "Generating ${(mbGenProgress * 100).roundToInt()}%…"
-                    } else if (selectedClip.motionBlurGenerated) {
-                        "Regenerate motion blur"
+                        "${(mbGenProgress * 100).roundToInt()}%…"
                     } else {
-                        "Generate motion blur"
+                        "Quick Gen"
                     },
                     icon = Icons.Outlined.MotionPhotosOn,
-                    variant = StudioButtonVariant.PRIMARY,
+                    variant = StudioButtonVariant.SECONDARY,
                     enabled = !isGeneratingMb,
                     onClick = {
                         haptic(AurisHaptics.CLICK)
@@ -1371,9 +1382,9 @@ private fun EffectsPanel(
                             mbGenProgress = 0f
                         }
                     },
-                    modifier = Modifier.weight(1f).testTag("effects_generate_motion_blur_button")
+                    modifier = Modifier.testTag("effects_generate_motion_blur_button")
                 )
-                if (selectedClip.motionBlurGenerated || mbStrength > 0.02f) {
+                if (selectedClip.effectiveMotionBlur().isActive) {
                     StudioActionButton(
                         text = "Clear",
                         variant = StudioButtonVariant.SECONDARY,

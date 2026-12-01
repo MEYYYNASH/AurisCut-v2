@@ -1046,6 +1046,32 @@ private fun TrackRow(
                                     )
                                 }
                             }
+
+                            // Motion Blur effect indicator pill on clip
+                            if (clip.effectiveMotionBlur().isActive) {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 4.dp, end = if (isSelected) 16.dp else 6.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(colors.accent.copy(alpha = 0.90f))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.BlurOn,
+                                        contentDescription = "Motion blur active",
+                                        tint = colors.onAccent,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = "MB",
+                                        style = typography.mono.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                        color = colors.onAccent
+                                    )
+                                }
+                            }
                         }
 
                         isAudioTrack -> {

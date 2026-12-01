@@ -99,6 +99,8 @@ fun VideoPreviewView(
     showSafeZones: Boolean,
     isFullscreen: Boolean,
     isComparing: Boolean,
+    previewQuality: PreviewQuality = PreviewQuality.BALANCED,
+    showBeforeAfterSplit: Boolean = false,
     activeToolPanel: ToolPanel = ToolPanel.NONE,
     selectedClip: Clip? = null,
     canUndo: Boolean = false,
@@ -488,8 +490,21 @@ fun VideoPreviewView(
                     val shakeIntensity = if (isComparing) 0f else {
                         activeVideoClip.effects.firstOrNull { it.effectType == EffectType.SHAKE }?.intensity ?: 0f
                     }
+                    val mbCfg = activeVideoClip.effectiveMotionBlur()
+                    val mbVelocity = remember(activeVideoClip, clipLocalMs) {
+                        if (mbCfg.isActive) KeyframeEngine.estimateMotionVelocity(activeVideoClip, clipLocalMs) else null
+                    }
                     val blurDp = if (isComparing) 0.dp else {
-                        val mb = activeVideoClip.motionBlurStrength * (activeVideoClip.motionBlurShutterAngle / 180f)
+                        val mbEvalStrength = if (mbCfg.enabled) {
+                            val evalS = evaluated?.motionBlurStrength ?: mbCfg.strength
+                            val evalZ = evaluated?.motionBlurZoom ?: mbCfg.zoomBlur
+                            val shutterScale = (mbCfg.shutterAngle / 180f).coerceIn(0.25f, 2.0f)
+                            val velResp = if (mbVelocity != null) {
+                                1f + (mbVelocity.speedMagnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mbCfg.speedSensitivity
+                            } else 1f
+                            val combinedMb = ((evalS * mbCfg.amount) + evalZ * 0.75f) * shutterScale * velResp * mbCfg.blend
+                            combinedMb.coerceIn(0f, 1.8f)
+                        } else 0f
                         val fxBlur = activeVideoClip.effects
                             .filter {
                                 it.effectType == EffectType.BLUR ||
@@ -498,8 +513,8 @@ fun VideoPreviewView(
                                     it.effectType == EffectType.ZOOM_BLUR
                             }
                             .maxOfOrNull { it.intensity } ?: 0f
-                        val combined = maxOf(mb, fxBlur)
-                        if (combined > 0.02f) (combined * 10f).dp else 0.dp
+                        val combined = maxOf(mbEvalStrength, fxBlur) * previewQuality.blurScale
+                        if (combined > 0.02f) (combined * 11f).dp else 0.dp
                     }
 
                     val transformMod = Modifier
@@ -616,12 +631,65 @@ fun VideoPreviewView(
                     }
 
                     // Live Studio VFX & Motion Blur Preview Overlay
-                    if (!isComparing && (activeVideoClip.effects.isNotEmpty() || activeVideoClip.motionBlurStrength > 0.02f)) {
+                    val hasActiveMb = activeVideoClip.effectiveMotionBlur().isActive
+                    if (!isComparing && (activeVideoClip.effects.isNotEmpty() || hasActiveMb)) {
                         LiveVfxEffectsOverlay(
                             clip = activeVideoClip,
                             playheadMs = playheadMs,
+                            evaluated = evaluated,
+                            previewQuality = previewQuality,
+                            splitHalfOnly = showBeforeAfterSplit,
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+
+                    // Before / After visual split indicator when comparing Motion Blur
+                    if (showBeforeAfterSplit || isComparing) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (showBeforeAfterSplit && !isComparing) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .fillMaxHeight()
+                                        .width(1.5.dp)
+                                        .background(Color.White.copy(alpha = 0.85f))
+                                )
+                                Text(
+                                    text = "BEFORE",
+                                    style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                                Text(
+                                    text = "AFTER",
+                                    style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                    color = colors.accent,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            } else if (isComparing) {
+                                Text(
+                                    text = "ORIGINAL",
+                                    style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 10.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 } else {
                     // Calm empty preview: single "Import video" button in upper-center so lower-third caption pill never overlaps
@@ -1521,14 +1589,37 @@ private fun LiveFilterLookOverlay(
 private fun LiveVfxEffectsOverlay(
     clip: Clip,
     playheadMs: Long,
+    evaluated: com.auriscut.app.engine.EvaluatedClipState? = null,
+    previewQuality: PreviewQuality = PreviewQuality.BALANCED,
+    splitHalfOnly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val mb = clip.effectiveMotionBlur()
+    val localMs = (playheadMs - clip.startTimeMs).coerceAtLeast(0L)
+    val velocity = remember(clip, localMs) {
+        if (mb.isActive) KeyframeEngine.estimateMotionVelocity(clip, localMs) else null
+    }
+    val evalStrength = if (mb.enabled) (evaluated?.motionBlurStrength ?: mb.strength) else 0f
+    val evalAngle = evaluated?.motionBlurAngle ?: mb.angleDeg
+    val evalZoom = if (mb.enabled) (evaluated?.motionBlurZoom ?: mb.zoomBlur) else 0f
+
+    val shutterScale = (mb.shutterAngle / 180f).coerceIn(0.25f, 2f)
+    val velResp = if (velocity != null) {
+        1f + (velocity.speedMagnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mb.speedSensitivity
+    } else 1f
+
     val mbStrength = maxOf(
-        clip.motionBlurStrength,
+        (evalStrength * mb.amount * mb.blend * velResp).coerceIn(0f, 1.4f),
         clip.effects.firstOrNull { it.effectType == EffectType.MOTION_BLUR }?.intensity ?: 0f
-    ).coerceIn(0f, 1f)
-    val shutterScale = (clip.motionBlurShutterAngle / 180f).coerceIn(0.25f, 2f)
-    val dirRad = Math.toRadians(clip.motionBlurDirectionDeg.toDouble())
+    )
+    val resolvedAngleDeg = when (mb.direction) {
+        MotionBlurDirection.AUTO -> velocity?.angleDeg ?: evalAngle
+        MotionBlurDirection.HORIZONTAL -> 0f
+        MotionBlurDirection.VERTICAL -> 90f
+        MotionBlurDirection.DIAGONAL -> 45f + evalAngle
+        MotionBlurDirection.RADIAL -> evalAngle
+    }
+    val dirRad = Math.toRadians(resolvedAngleDeg.toDouble())
     val dxDir = kotlin.math.cos(dirRad).toFloat()
     val dyDir = kotlin.math.sin(dirRad).toFloat()
 
@@ -1537,21 +1628,64 @@ private fun LiveVfxEffectsOverlay(
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
+        val minDrawX = if (splitHalfOnly) cx else 0f
 
-        // 1. Directional Motion Blur streaks preview
+        // 1. Live Motion Blur directional / radial streaks preview
         if (mbStrength > 0.02f) {
-            val streakLen = (w * 0.14f * mbStrength * shutterScale).coerceAtLeast(8f)
-            val streakCount = (10 + clip.motionBlurSamples).coerceIn(12, 28)
-            val phaseShift = ((playheadMs % 400L) / 400f) * 0.12f
-            for (i in 0 until streakCount) {
-                val t = (i.toFloat() / streakCount + phaseShift) % 1f
-                val sx = ((i * 73) % 100) / 100f * w
-                val sy = t * h
+            val qualityMult = previewQuality.blurScale
+            if (mb.direction == MotionBlurDirection.RADIAL) {
+                val rays = ((14 + mb.sampling.samples) * qualityMult).toInt().coerceIn(10, 32)
+                val innerR = minOf(w, h) * 0.18f
+                val outerR = maxOf(w, h) * (0.55f + 0.2f * mbStrength)
+                for (i in 0 until rays) {
+                    val angle = (i.toFloat() / rays) * Math.PI * 2.0 + Math.toRadians(evalAngle.toDouble())
+                    val cosA = kotlin.math.cos(angle).toFloat()
+                    val sinA = kotlin.math.sin(angle).toFloat()
+                    val sx = cx + cosA * innerR
+                    val ex = cx + cosA * outerR
+                    if (ex < minDrawX && sx < minDrawX) continue
+                    drawLine(
+                        color = Color.White.copy(alpha = (0.10f * mbStrength * mb.blend).coerceIn(0.02f, 0.22f)),
+                        start = Offset(sx.coerceAtLeast(minDrawX), cy + sinA * innerR),
+                        end = Offset(ex.coerceAtLeast(minDrawX), cy + sinA * outerR),
+                        strokeWidth = (1.5f + mbStrength * 2.5f) * (0.7f + 0.5f * mb.smoothness)
+                    )
+                }
+            } else {
+                val streakLen = (w * 0.14f * mbStrength * shutterScale * qualityMult).coerceAtLeast(8f)
+                val streakCount = ((10 + mb.sampling.samples) * qualityMult).toInt().coerceIn(8, 28)
+                val phaseShift = ((playheadMs % 400L) / 400f) * 0.12f
+                for (i in 0 until streakCount) {
+                    val t = (i.toFloat() / streakCount + phaseShift) % 1f
+                    val sx = ((i * 73) % 100) / 100f * w
+                    if (sx < minDrawX) continue
+                    val sy = t * h
+                    drawLine(
+                        color = Color.White.copy(alpha = (0.10f * mbStrength * mb.blend).coerceIn(0.02f, 0.20f)),
+                        start = Offset((sx - dxDir * streakLen).coerceAtLeast(minDrawX), sy - dyDir * streakLen),
+                        end = Offset((sx + dxDir * streakLen).coerceAtLeast(minDrawX), sy + dyDir * streakLen),
+                        strokeWidth = (1.4f + mbStrength * 2.8f) * (0.7f + 0.5f * mb.smoothness)
+                    )
+                }
+            }
+        }
+
+        // 1b. Optional Zoom Motion Blur streaks
+        if (evalZoom > 0.02f) {
+            val rays = (16 + mb.sampling.samples / 2).coerceIn(14, 28)
+            val innerR = minOf(w, h) * 0.16f
+            val outerR = maxOf(w, h) * 0.72f
+            for (i in 0 until rays) {
+                val angle = (i.toFloat() / rays) * Math.PI * 2.0
+                val cosA = kotlin.math.cos(angle).toFloat()
+                val sinA = kotlin.math.sin(angle).toFloat()
+                val ex = cx + cosA * outerR
+                if (ex < minDrawX) continue
                 drawLine(
-                    color = Color.White.copy(alpha = (0.09f * mbStrength).coerceAtMost(0.16f)),
-                    start = Offset(sx - dxDir * streakLen, sy - dyDir * streakLen),
-                    end = Offset(sx + dxDir * streakLen, sy + dyDir * streakLen),
-                    strokeWidth = (1.5f + mbStrength * 3f)
+                    color = Color.White.copy(alpha = (0.11f * evalZoom * mb.blend).coerceIn(0.02f, 0.22f)),
+                    start = Offset((cx + cosA * innerR).coerceAtLeast(minDrawX), cy + sinA * innerR),
+                    end = Offset(ex.coerceAtLeast(minDrawX), cy + sinA * outerR),
+                    strokeWidth = (1.6f + evalZoom * 2.6f)
                 )
             }
         }

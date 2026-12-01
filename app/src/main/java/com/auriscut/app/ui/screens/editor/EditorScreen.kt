@@ -34,6 +34,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auriscut.app.data.model.*
 import com.auriscut.app.ui.components.*
+import com.auriscut.app.ui.screens.editor.panels.MotionBlurStudioControls
+import com.auriscut.app.ui.screens.editor.panels.MotionBlurTopBar
 import com.auriscut.app.ui.screens.editor.panels.ToolPanelBody
 import com.auriscut.app.ui.screens.editor.panels.toolPanelTitle
 import com.auriscut.app.ui.screens.editor.preview.VideoPreviewView
@@ -57,6 +59,7 @@ private data class StudioToolButton(
 fun EditorScreen(
     projectId: String,
     onNavigateToExport: () -> Unit,
+    onExportCompleted: (filePath: String) -> Unit = {},
     onBack: () -> Unit,
     viewModel: EditorViewModel = viewModel()
 ) {
@@ -73,6 +76,16 @@ fun EditorScreen(
     val accent = colors.accent
 
     LaunchedEffect(projectId) { viewModel.loadProject(projectId) }
+
+    // Automatically open the dedicated Export Completion & Share screen when background rendering finishes
+    LaunchedEffect(uiState.completedExportFile) {
+        val completed = uiState.completedExportFile
+        if (completed != null && completed.exists()) {
+            viewModel.consumeCompletedExportFile()
+            viewModel.closeSheet()
+            onExportCompleted(completed.absolutePath)
+        }
+    }
 
     // Peek mode: dragging an Effects/Filters/Adjust/Transform/Crop/Mask slider fades the sheet
     var isPeekingPreview by remember { mutableStateOf(false) }
@@ -237,29 +250,40 @@ fun EditorScreen(
             .background(bg)
             .statusBarsPadding()
     ) {
+        val isMotionBlurStudio = uiState.activeToolPanel == ToolPanel.MOTION_BLUR
+
         // ── One-Column Editor Layout (Preview NEVER jumps or shrinks when a sheet opens) ──
         Column(modifier = Modifier.fillMaxSize()) {
             if (!uiState.isFullscreenPreview) {
-                EditorTopBar(
-                    resolutionLabel = uiState.project?.resolution?.label ?: "1080p",
-                    exportProgress = uiState.exportProgress,
-                    isQuickExporting = uiState.isQuickExporting,
-                    onBack = { haptic(AurisHaptics.TICK); onBack() },
-                    onResolutionClick = {
-                        haptic(AurisHaptics.TICK)
-                        viewModel.openSheet(EditorSheet.ResolutionPicker)
-                    },
-                    onSettingsClick = {
-                        haptic(AurisHaptics.TICK)
-                        viewModel.openSheet(EditorSheet.ProjectSettings)
-                    },
-                    onExportClick = {
-                        haptic(AurisHaptics.CLICK)
-                        viewModel.openSheet(EditorSheet.Export)
-                    },
-                    colors = colors,
-                    typography = typography
-                )
+                if (isMotionBlurStudio) {
+                    MotionBlurTopBar(
+                        onBack = { viewModel.cancelToolPanel() },
+                        onReset = {
+                            uiState.selectedClip?.let { viewModel.resetMotionBlur(it.id) }
+                        }
+                    )
+                } else {
+                    EditorTopBar(
+                        resolutionLabel = uiState.project?.resolution?.label ?: "1080p",
+                        exportProgress = uiState.exportProgress,
+                        isQuickExporting = uiState.isQuickExporting,
+                        onBack = { haptic(AurisHaptics.TICK); onBack() },
+                        onResolutionClick = {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.openSheet(EditorSheet.ResolutionPicker)
+                        },
+                        onSettingsClick = {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.openSheet(EditorSheet.ProjectSettings)
+                        },
+                        onExportClick = {
+                            haptic(AurisHaptics.CLICK)
+                            viewModel.openSheet(EditorSheet.Export)
+                        },
+                        colors = colors,
+                        typography = typography
+                    )
+                }
             }
 
             if (uiState.isImportingMedia) {
@@ -279,6 +303,8 @@ fun EditorScreen(
                 showSafeZones = uiState.timelineState.showSafeZones,
                 isFullscreen = uiState.isFullscreenPreview,
                 isComparing = uiState.isComparingOriginal,
+                previewQuality = uiState.previewQuality,
+                showBeforeAfterSplit = isMotionBlurStudio && uiState.showMotionBlurBeforeAfter,
                 activeToolPanel = uiState.activeToolPanel,
                 selectedClip = uiState.selectedClip,
                 canUndo = uiState.canUndo,
@@ -310,67 +336,80 @@ fun EditorScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(if (uiState.isFullscreenPreview) 1f else 0.52f)
+                    .weight(if (uiState.isFullscreenPreview) 1f else if (isMotionBlurStudio) 0.48f else 0.52f)
             )
 
             if (!uiState.isFullscreenPreview) {
-                // Timeline (fixed weight — sheets slide OVER the timeline and tool bar)
-                TimelineView(
-                    project = uiState.project,
-                    timelineState = uiState.timelineState,
-                    selectedClipId = uiState.selectedClip?.id,
-                    selectedClipMuted = uiState.selectedClip?.isMuted == true,
-                    canUndo = uiState.canUndo,
-                    canRedo = uiState.canRedo,
-                    onPlayheadMove = { viewModel.seekTo(it) },
-                    onClipSelect = { viewModel.selectClip(it) },
-                    onCaptionClipTap = { clipId ->
-                        viewModel.selectClip(clipId)
-                        viewModel.openSheet(EditorSheet.Captions)
-                    },
-                    onClipMove = { clipId, newTime, commit -> viewModel.moveClipWithSnapping(clipId, newTime, commit) },
-                    onClearSnapGuide = { viewModel.clearSnapGuide() },
-                    onClipTrim = { clipId, start, dur, trimStart, trimEnd, commit ->
-                        viewModel.trimClipEdges(clipId, start, dur, trimStart, trimEnd, commit)
-                    },
-                    onZoomChange = { viewModel.setTimelineZoom(it) },
-                    onToggleSnapping = { viewModel.toggleSnapping() },
-                    onToggleExpanded = { viewModel.toggleTimelineExpanded() },
-                    onAddMarker = { viewModel.addMarkerAtPlayhead() },
-                    onAddClip = { pickVideoLauncher.launch("video/*") },
-                    onAddAudio = { pickAudioLauncher.launch("audio/*") },
-                    onSplitClip = { viewModel.splitClipAtPlayhead() },
-                    onOpenTrim = { viewModel.openToolPanel(ToolPanel.TRIM) },
-                    onDuplicateClip = { viewModel.duplicateSelectedClip() },
-                    onDeleteClip = { viewModel.deleteSelectedClip(ripple = false) },
-                    onToggleClipMute = { uiState.selectedClip?.let { viewModel.toggleClipMute(it.id) } },
-                    onUndo = { viewModel.undo() },
-                    onRedo = { viewModel.redo() },
-                    onTrackMute = { viewModel.toggleTrackMute(it) },
-                    onTrackLock = { viewModel.toggleTrackLock(it) },
-                    onTrackHide = { viewModel.toggleTrackHide(it) },
-                    onAddTrack = { viewModel.addTrack(it) },
-                    onRequestAddTrack = { viewModel.openSheet(EditorSheet.AddTrackPicker) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(0.48f)
-                )
+                if (isMotionBlurStudio) {
+                    MotionBlurStudioControls(
+                        uiState = uiState,
+                        viewModel = viewModel,
+                        onBack = { viewModel.cancelToolPanel() },
+                        onApplyDone = { viewModel.applyToolPanel() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.52f)
+                    )
+                } else {
+                    // Timeline (fixed weight — sheets slide OVER the timeline and tool bar)
+                    TimelineView(
+                        project = uiState.project,
+                        timelineState = uiState.timelineState,
+                        selectedClipId = uiState.selectedClip?.id,
+                        selectedClipMuted = uiState.selectedClip?.isMuted == true,
+                        canUndo = uiState.canUndo,
+                        canRedo = uiState.canRedo,
+                        onPlayheadMove = { viewModel.seekTo(it) },
+                        onClipSelect = { viewModel.selectClip(it) },
+                        onCaptionClipTap = { clipId ->
+                            viewModel.selectClip(clipId)
+                            viewModel.openSheet(EditorSheet.Captions)
+                        },
+                        onClipMove = { clipId, newTime, commit -> viewModel.moveClipWithSnapping(clipId, newTime, commit) },
+                        onClearSnapGuide = { viewModel.clearSnapGuide() },
+                        onClipTrim = { clipId, start, dur, trimStart, trimEnd, commit ->
+                            viewModel.trimClipEdges(clipId, start, dur, trimStart, trimEnd, commit)
+                        },
+                        onZoomChange = { viewModel.setTimelineZoom(it) },
+                        onToggleSnapping = { viewModel.toggleSnapping() },
+                        onToggleExpanded = { viewModel.toggleTimelineExpanded() },
+                        onAddMarker = { viewModel.addMarkerAtPlayhead() },
+                        onAddClip = { pickVideoLauncher.launch("video/*") },
+                        onAddAudio = { pickAudioLauncher.launch("audio/*") },
+                        onSplitClip = { viewModel.splitClipAtPlayhead() },
+                        onOpenTrim = { viewModel.openToolPanel(ToolPanel.TRIM) },
+                        onDuplicateClip = { viewModel.duplicateSelectedClip() },
+                        onDeleteClip = { viewModel.deleteSelectedClip(ripple = false) },
+                        onToggleClipMute = { uiState.selectedClip?.let { viewModel.toggleClipMute(it.id) } },
+                        onUndo = { viewModel.undo() },
+                        onRedo = { viewModel.redo() },
+                        onTrackMute = { viewModel.toggleTrackMute(it) },
+                        onTrackLock = { viewModel.toggleTrackLock(it) },
+                        onTrackHide = { viewModel.toggleTrackHide(it) },
+                        onAddTrack = { viewModel.addTrack(it) },
+                        onRequestAddTrack = { viewModel.openSheet(EditorSheet.AddTrackPicker) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.48f)
+                    )
 
-                // 68dp Sideways-Scrolling Tool Bar with Right-Edge Fade
-                EditorToolBar(
-                    selectedClip = uiState.selectedClip,
-                    activeSheet = uiState.activeSheet,
-                    onOpenTool = { viewModel.openToolPanel(it) },
-                    onOpenCaptions = { viewModel.openSheet(EditorSheet.Captions) },
-                    onOpenRatio = { viewModel.openSheet(EditorSheet.AspectRatioPicker) },
-                    onOpenMore = { viewModel.openSheet(EditorSheet.MoreTools) },
-                    onRemoveClip = { viewModel.deleteSelectedClip(ripple = false) },
-                    colors = colors,
-                    typography = typography,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                )
+                    // 68dp Sideways-Scrolling Tool Bar with Right-Edge Fade
+                    EditorToolBar(
+                        selectedClip = uiState.selectedClip,
+                        activeToolPanel = uiState.activeToolPanel,
+                        activeSheet = uiState.activeSheet,
+                        onOpenTool = { viewModel.openToolPanel(it) },
+                        onOpenCaptions = { viewModel.openSheet(EditorSheet.Captions) },
+                        onOpenRatio = { viewModel.openSheet(EditorSheet.AspectRatioPicker) },
+                        onOpenMore = { viewModel.openSheet(EditorSheet.MoreTools) },
+                        onRemoveClip = { viewModel.deleteSelectedClip(ripple = false) },
+                        colors = colors,
+                        typography = typography,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                    )
+                }
             }
         }
 
@@ -539,6 +578,10 @@ fun EditorScreen(
                         lastExportedFile = uiState.lastExportedFile,
                         onStartExport = { settings -> launchBackgroundExport(settings) },
                         onCancelExport = { viewModel.cancelQuickExport() },
+                        onOpenExportComplete = { file ->
+                            viewModel.closeSheet()
+                            onExportCompleted(file.absolutePath)
+                        },
                         onDone = { viewModel.closeSheet() }
                     )
                 }
@@ -888,6 +931,7 @@ private fun EditorTopBar(
 @Composable
 private fun EditorToolBar(
     selectedClip: Clip?,
+    activeToolPanel: ToolPanel,
     activeSheet: EditorSheet?,
     onOpenTool: (ToolPanel) -> Unit,
     onOpenCaptions: () -> Unit,
@@ -906,12 +950,13 @@ private fun EditorToolBar(
     val accentSoft = colors.accentContainer
     val muted = colors.textSecondary
 
-    val activePanel = (activeSheet as? EditorSheet.Tool)?.panel
+    val activePanel = (activeSheet as? EditorSheet.Tool)?.panel ?: activeToolPanel
 
-    val tools = remember(selectedClip?.id, selectedClip?.type, activeSheet) {
+    val tools = remember(selectedClip?.id, selectedClip?.type, activeSheet, activeToolPanel) {
         if (selectedClip != null) {
-            // Clip tools shown when a clip is selected
+            // Clip tools shown when a clip is selected (including 1-tap Motion Blur button)
             listOf(
+                StudioToolButton("Motion Blur", Icons.Outlined.BlurOn, activePanel == ToolPanel.MOTION_BLUR, tag = "tool_motion_blur") { onOpenTool(ToolPanel.MOTION_BLUR) },
                 StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) },
                 StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() },
                 StudioToolButton("Transform", Icons.Outlined.Transform, activePanel == ToolPanel.TRANSFORM, tag = "tool_transform") { onOpenTool(ToolPanel.TRANSFORM) },
@@ -928,13 +973,14 @@ private fun EditorToolBar(
                 StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() }
             )
         } else {
-            // Default editor tools: Edit, Audio, Text, Overlay, Effects, Ratio, More
+            // Default editor tools: Edit, Audio, Text, Overlay, Effects, Motion Blur, Ratio, More
             listOf(
                 StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) },
                 StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) },
                 StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) },
                 StudioToolButton("Overlay", Icons.Outlined.Layers, activePanel == ToolPanel.OVERLAY, tag = "tool_overlay") { onOpenTool(ToolPanel.OVERLAY) },
                 StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) },
+                StudioToolButton("Motion Blur", Icons.Outlined.BlurOn, activePanel == ToolPanel.MOTION_BLUR, tag = "tool_motion_blur") { onOpenTool(ToolPanel.MOTION_BLUR) },
                 StudioToolButton("Ratio", Icons.Outlined.AspectRatio, activeSheet is EditorSheet.AspectRatioPicker, tag = "tool_ratio") { onOpenRatio() },
                 StudioToolButton("More", Icons.Outlined.MoreHoriz, activeSheet is EditorSheet.MoreTools, tag = "tool_more") { onOpenMore() }
             )

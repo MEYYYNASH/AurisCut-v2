@@ -85,8 +85,73 @@ data class Clip(
     val motionBlurShutterAngle: Float = 180f,
     val motionBlurDirectionDeg: Float = 0f,
     val motionBlurSamples: Int = 8,
-    val motionBlurGenerated: Boolean = false
-)
+    val motionBlurGenerated: Boolean = false,
+    val motionBlur: MotionBlurConfig = MotionBlurConfig()
+) {
+    /**
+     * Resolves active MotionBlurConfig while remaining 100% backwards-compatible
+     * with older projects saved before v2.1.0 that used flat motionBlurStrength fields.
+     */
+    fun effectiveMotionBlur(): MotionBlurConfig {
+        val cfg = motionBlur
+        if (cfg.enabled || cfg.strength > 0f || cfg.zoomBlur > 0f) return cfg
+        if (motionBlurStrength > 0.01f) {
+            return MotionBlurConfig(
+                enabled = true,
+                strength = motionBlurStrength.coerceIn(0f, 1f),
+                shutterAngle = motionBlurShutterAngle.coerceIn(45f, 360f),
+                angleDeg = motionBlurDirectionDeg,
+                sampling = when {
+                    motionBlurSamples <= 4 -> MotionSamplingQuality.LOW
+                    motionBlurSamples <= 8 -> MotionSamplingQuality.MEDIUM
+                    motionBlurSamples <= 12 -> MotionSamplingQuality.HIGH
+                    else -> MotionSamplingQuality.ULTRA
+                },
+                generated = motionBlurGenerated
+            )
+        }
+        return cfg
+    }
+}
+
+enum class MotionBlurDirection(val label: String) {
+    AUTO("Auto"),
+    HORIZONTAL("Horizontal"),
+    VERTICAL("Vertical"),
+    DIAGONAL("Diagonal"),
+    RADIAL("Radial")
+}
+
+enum class MotionSamplingQuality(val label: String, val samples: Int) {
+    LOW("Low", 4),
+    MEDIUM("Medium", 8),
+    HIGH("High", 12),
+    ULTRA("Ultra", 16)
+}
+
+enum class PreviewQuality(val label: String, val blurScale: Float) {
+    FAST("Fast", 0.55f),
+    BALANCED("Balanced", 0.85f),
+    HIGH("High", 1.0f)
+}
+
+data class MotionBlurConfig(
+    val enabled: Boolean = false,
+    val strength: Float = 0.50f,         // 0..1 (UI displays 0..100)
+    val amount: Float = 0.70f,           // 0..1 blur intensity multiplier
+    val direction: MotionBlurDirection = MotionBlurDirection.AUTO,
+    val angleDeg: Float = 0f,            // 0..360 directional blur angle
+    val shutterAngle: Float = 180f,      // 45, 90, 180, 270, 360
+    val sampling: MotionSamplingQuality = MotionSamplingQuality.MEDIUM,
+    val speedSensitivity: Float = 0.65f, // 0..1 response to motion speed
+    val smoothness: Float = 0.60f,       // 0..1 smooth motion falloff
+    val blend: Float = 0.88f,            // 0..1 original vs blurred mix
+    val zoomBlur: Float = 0f,            // 0..1 optional zoom-based motion blur
+    val generated: Boolean = false
+) {
+    val isActive: Boolean
+        get() = enabled && ((strength > 0.01f && amount > 0.01f) || zoomBlur > 0.01f)
+}
 
 enum class MaskShape(val label: String) {
     NONE("None"),
@@ -249,7 +314,10 @@ enum class KeyframeProperty(val label: String, val min: Float, val max: Float, v
     VOLUME("Volume", 0f, 2f, 1f),
     BLUR("Blur", 0f, 1f, 0f),
     BRIGHTNESS("Bright", -1f, 1f, 0f),
-    SATURATION("Sat", -1f, 1f, 0f)
+    SATURATION("Sat", -1f, 1f, 0f),
+    MOTION_BLUR_STRENGTH("MB Strength", 0f, 1f, 0.5f),
+    MOTION_BLUR_ANGLE("MB Angle", 0f, 360f, 0f),
+    MOTION_BLUR_ZOOM("MB Zoom", 0f, 1f, 0f)
 }
 
 enum class EasingType(val label: String) {
@@ -425,7 +493,7 @@ data class TimelineState(
 // ── Tool Panel ─────────────────────────────────────────────────────────────────
 enum class ToolPanel {
     TRIM, SPEED, FILTERS, ADJUST, CROP, ANIMATION, STABILIZE, MASK, OVERLAY,
-    TEXT, AUDIO, CAPTIONS,
+    TEXT, AUDIO, CAPTIONS, MOTION_BLUR,
     MEDIA, STICKERS, EFFECTS, TRANSITIONS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
 }
 

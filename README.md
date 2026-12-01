@@ -14,14 +14,14 @@
 |---|---|
 | Video Editing | Trim edges, Split at playhead, Duplicate, Delete & Ripple Delete, Close Gaps, Freeze Frame, Replace Media, Speed (`0.25x`–`4x`), Reverse flag, Rotate 90°, Flip H/V |
 | Color Grading | 8 Presets (Vivid, Cinema, Golden, Arctic, Vintage, Mono, Moody, Crisp), Auto Color, Reset, Hold-to-Compare, Brightness, Contrast, Saturation, Exposure, Temp, Tint, Highlights, Shadows, Sharpen, Fade, Vignette, Grain |
-| Effects & Motion Blur | Motion Blur Studio (mini animated preview, strength/shutter/angle/samples, one-tap Generate motion blur) + 23 categorized VFX (`Motion`, `Cinema`, `Glitch`, `Retro`), Position/Scale/Rotation/Opacity sliders, Blend modes |
+| Effects & Motion Blur | CapCut-Pro Motion Blur Studio (1-tap toolbar button, Strength/Direction/Shutter/Smoothness/Zoom/Blend tabs, Before/After split & Hold-to-Compare, keyframeable Blur Strength/Angle/Zoom, Speed Sensitivity, Copy/Paste between clips, `MB` timeline badge, OpenGL ES 2.0 `MotionBlurGlEffect` export shader) + 23 categorized VFX (`Motion`, `Cinema`, `Glitch`, `Retro`) |
 | Transitions | 18 transitions (Fade, Dissolve, Crossfade, Zoom, Slide, Spin, Whip Pan, Warp, etc.) with duration control |
 | Keyframes | Timeline keyframe interpolation engine (`KeyframeEngine`) supporting Linear, Ease In, Ease Out, Ease In-Out, and Cubic Bezier curves + Copy/Paste |
 | Text & Captions | 200 font styles + `.ttf`/`.otf` font import, styled captions with active-word highlight & saved presets, SRT/VTT import & export |
 | Audio | High-density vertical waveforms, Song Search & YouTube audio import, Volume & Fade In/Out sliders, Extract Audio to `A1`, Voiceover mic recorder, built-in offline WAV SFX generator |
-| Themes & UI | 5 clean Studio Themes (`Midnight`, `Daylight`, `Ember`, `Forest`, `Nordic`), timeline-capped bottom sheets with Peek Mode |
+| Themes & UI | 5 clean Studio Themes (`Midnight`, `Daylight`, `Ember`, `Forest`, `Nordic`), timeline-capped bottom sheets, and hold-to-open Project Actions Bottom Sheet |
 | Timeline | Multi-track (`VIDEO`, `OVERLAY`, `TEXT`, `SUBTITLE`, `AUDIO`, `SFX`, `VOICEOVER`), pinch-to-zoom, edge/playhead/marker snapping with visual guide lines, track Mute/Lock/Hide |
-| Export | Media3 Transformer MP4/MOV/WebM export (480p–4K, 24–120 fps) + Background Foreground Service export with system-shade progress bar and Cancel action |
+| Export & Share | Media3 Transformer MP4/MOV/WebM export (480p–4K, 24–120 fps), Background Foreground Service notification with progress & Cancel, and CapCut-style Export Completion screen with embedded ExoPlayer preview, Save to Device (`Movies/AURIScut`), Save As, Quick Share, Compress, Convert, and Edit Again |
 
 ## Architecture
 

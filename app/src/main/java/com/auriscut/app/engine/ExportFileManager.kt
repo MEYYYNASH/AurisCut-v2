@@ -351,4 +351,45 @@ object ExportFileManager {
             String.format(Locale.US, "%02d:%02d", mins, secs)
         }
     }
+
+    /**
+     * Generates the standard default filename: Video_YYYY-MM-DD_HH-MM.mp4
+     */
+    fun defaultExportFileName(ext: String = "mp4"): String {
+        val formatter = java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm", Locale.US)
+        val stamp = formatter.format(java.util.Date())
+        val cleanExt = ext.trim().trimStart('.').ifBlank { "mp4" }
+        return "Video_${stamp}.$cleanExt"
+    }
+
+    fun formatExportDate(epochMs: Long): String {
+        val formatter = java.text.SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.US)
+        return formatter.format(java.util.Date(epochMs))
+    }
+
+    /**
+     * Duplicates the exported video file into a clean copy alongside it (for Copy File action).
+     */
+    suspend fun copyExportedVideo(sourceFile: File): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!sourceFile.exists() || sourceFile.length() <= 0L) {
+                throw IllegalStateException("Exported file is unavailable.")
+            }
+            val parent = sourceFile.parentFile ?: throw IllegalStateException("Missing export directory.")
+            val ext = sourceFile.extension.ifBlank { "mp4" }
+            val copyBase = "${sourceFile.nameWithoutExtension}_copy"
+            val dest = uniqueTargetFile(parent, "$copyBase.$ext")
+            FileInputStream(sourceFile).use { input ->
+                FileOutputStream(dest).use { out ->
+                    val buf = ByteArray(BUFFER_SIZE)
+                    var read: Int
+                    while (input.read(buf).also { read = it } != -1) {
+                        out.write(buf, 0, read)
+                    }
+                    out.flush()
+                }
+            }
+            dest
+        }
+    }
 }

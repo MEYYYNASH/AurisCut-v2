@@ -88,7 +88,8 @@ data class ExportedVideoInfo(
     val audioSampleRateHz: Int?,
     val audioChannelCount: Int?,
     val thumbnailPath: String?,
-    val isPlayableVideo: Boolean
+    val isPlayableVideo: Boolean,
+    val exportedAtMs: Long = System.currentTimeMillis()
 )
 
 object MediaExportEngine {
@@ -105,13 +106,25 @@ object MediaExportEngine {
             "AURIScut"
         ).apply { mkdirs() }
 
-        val safeName = settings.fileName
-            .ifBlank { project.name }
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .take(40)
-            .ifBlank { "AURIScut_export" }
-
-        val outFile = File(exportsDir, "${safeName}_${System.currentTimeMillis()}.${settings.format.ext}")
+        val rawRequested = settings.fileName.trim()
+        val isGenericName = rawRequested.isBlank() ||
+            rawRequested.equals("AURIScut_export", ignoreCase = true) ||
+            rawRequested.equals("Untitled_Project", ignoreCase = true)
+        val outFile = if (isGenericName) {
+            val defaultName = ExportFileManager.defaultExportFileName(settings.format.ext)
+            val candidate = File(exportsDir, defaultName)
+            if (!candidate.exists()) candidate
+            else File(exportsDir, "${candidate.nameWithoutExtension}_${System.currentTimeMillis() % 10000}.${settings.format.ext}")
+        } else {
+            val safeName = rawRequested
+                .removeSuffix(".${settings.format.ext}")
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .take(48)
+                .ifBlank { ExportFileManager.defaultExportFileName(settings.format.ext).substringBeforeLast('.') }
+            val candidate = File(exportsDir, "$safeName.${settings.format.ext}")
+            if (!candidate.exists()) candidate
+            else File(exportsDir, "${safeName}_${System.currentTimeMillis() % 10000}.${settings.format.ext}")
+        }
 
         val videoClips = project.tracks
             .filter { !it.isHidden && it.type == TrackType.VIDEO }
@@ -377,7 +390,8 @@ object MediaExportEngine {
             audioSampleRateHz = audioSampleRate,
             audioChannelCount = audioChannels,
             thumbnailPath = thumbnailPath,
-            isPlayableVideo = isPlayableVideo
+            isPlayableVideo = isPlayableVideo,
+            exportedAtMs = file.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis()
         )
     }
 
@@ -666,7 +680,13 @@ object MediaExportEngine {
             }
         }
 
-        // 7. Motion Blur Studio & VFX effect parity
+        // 7. Real GPU Motion Blur Shader (directional, radial, zoom, shutter angle, keyframes, blend) + VFX parity
+        val mb = clip.effectiveMotionBlur()
+        val hasMbKeyframes = clip.keyframes.any { it.property.name.startsWith("MOTION_BLUR_") }
+        if (mb.isActive || hasMbKeyframes) {
+            add(MotionBlurGlEffect(clip))
+        }
+
         val fxBlur = clip.effects
             .filter {
                 it.effectType == EffectType.BLUR ||
@@ -675,10 +695,8 @@ object MediaExportEngine {
                     it.effectType == EffectType.ZOOM_BLUR
             }
             .maxOfOrNull { it.intensity } ?: 0f
-        val studioMotionBlur = clip.motionBlurStrength * (clip.motionBlurShutterAngle / 180f).coerceIn(0.25f, 2f)
-        val combinedBlur = maxOf(fxBlur, studioMotionBlur)
-        if (combinedBlur > 0.02f) {
-            add(GaussianBlur((combinedBlur * 10f).coerceIn(1f, 16f)))
+        if (fxBlur > 0.02f) {
+            add(GaussianBlur((fxBlur * 10f).coerceIn(1f, 16f)))
         }
         val bloomOrHaze = clip.effects.firstOrNull {
             it.effectType == EffectType.BLOOM || it.effectType == EffectType.DREAMY_HAZE || it.effectType == EffectType.HALATION

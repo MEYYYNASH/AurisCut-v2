@@ -36,6 +36,7 @@ import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.AudioSearchRepository
 import com.auriscut.app.data.repository.CustomFontRepository
 import com.auriscut.app.data.repository.OnlineAudioTrack
+import com.auriscut.app.engine.ExportFileManager
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.screens.editor.EditorSheet
 import com.auriscut.app.ui.screens.editor.EditorUiState
@@ -248,6 +249,7 @@ fun ExportSheetBody(
     lastExportedFile: File?,
     onStartExport: (ExportSettings) -> Unit,
     onCancelExport: () -> Unit,
+    onOpenExportComplete: (File) -> Unit = {},
     onDone: () -> Unit
 ) {
     val context = LocalContext.current
@@ -268,8 +270,8 @@ fun ExportSheetBody(
     }
     var format by remember { mutableStateOf(ExportFormat.MP4) }
     var quality by remember { mutableStateOf(ExportQuality.HIGH) }
-    var fileName by remember(project?.name) {
-        mutableStateOf((project?.name ?: "AURIScut_export").replace(Regex("[^a-zA-Z0-9_-]"), "_"))
+    var fileName by remember(project?.id) {
+        mutableStateOf(ExportFileManager.defaultExportFileName("mp4").substringBeforeLast('.'))
     }
 
     val hasClips = project?.tracks?.any { it.clips.isNotEmpty() } == true
@@ -278,7 +280,7 @@ fun ExportSheetBody(
         value = fileName,
         onValueChange = { fileName = it },
         label = "File name",
-        placeholder = "AURIScut_video",
+        placeholder = "Video_YYYY-MM-DD_HH-MM",
         modifier = Modifier.testTag("export_filename_input")
     )
 
@@ -379,15 +381,22 @@ fun ExportSheetBody(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Saved: ${lastExportedFile.name}", style = typography.bodySmall, color = textCol)
+            Text("Ready: ${lastExportedFile.name}", style = typography.bodySmall, color = textCol)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 StudioActionButton(
-                    text = "Share video",
-                    icon = Icons.Outlined.Share,
+                    text = "Save & Share",
+                    icon = Icons.Outlined.CheckCircle,
                     variant = StudioButtonVariant.PRIMARY,
+                    onClick = { onOpenExportComplete(lastExportedFile) },
+                    modifier = Modifier.weight(1f).testTag("export_sheet_open_complete_button")
+                )
+                StudioActionButton(
+                    text = "Quick Share",
+                    icon = Icons.Outlined.Share,
+                    variant = StudioButtonVariant.SECONDARY,
                     onClick = {
                         runCatching {
                             val uri = FileProvider.getUriForFile(
@@ -404,12 +413,6 @@ fun ExportSheetBody(
                         }
                     },
                     modifier = Modifier.weight(1f).testTag("export_sheet_share_button")
-                )
-                StudioActionButton(
-                    text = "Done",
-                    variant = StudioButtonVariant.SECONDARY,
-                    onClick = onDone,
-                    modifier = Modifier.weight(1f)
                 )
             }
         }
@@ -615,6 +618,7 @@ fun MoreToolsSheetBody(
 
     Text("Studio tools", style = typography.labelMedium, color = muted)
     val tools = listOf(
+        Triple("Motion Blur", Icons.Outlined.BlurOn) { onSelectPanel(ToolPanel.MOTION_BLUR) },
         Triple("Song search", Icons.Outlined.Search) { onOpenAudioSearch() },
         Triple("Captions", Icons.Outlined.ClosedCaption) { onOpenCaptions() },
         Triple("Filters", Icons.Outlined.AutoAwesome) { onSelectPanel(ToolPanel.FILTERS) },

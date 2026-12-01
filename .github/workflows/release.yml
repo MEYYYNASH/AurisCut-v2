@@ -230,15 +230,12 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **Foreground Service Background Export Notification**: Monitor live export progress with a progress bar in the Android notification shade and cancel exports directly from the notification
-            - **Timeline-Capped Bottom Sheets**: Bottom sheets now stay strictly within the timeline and toolbar area so the 9:16 video preview is always fully visible while editing
-            - **Motion Blur Studio & Expanded VFX**: Dedicated Motion Blur Studio with live animated mini preview strip, Blur Strength, Shutter Angle, Motion Angle, Samples (`4x` / `8x` / `16x`), one-tap **Generate motion blur** workflow, Peek Mode, and 23 categorized effects (`Motion`, `Cinema`, `Glitch`, `Retro`) with live preview & Media3 export parity
-            - **Crisp Vertical Music Waveforms**: Redesigned audio timeline clips with high-density vertical waveform bars and sleek song/duration pill badges
-            - **5 Clean Studio Themes**: Switch between `Midnight`, `Daylight`, `Ember`, `Forest`, and `Nordic` right inside Editor Project Settings or App Settings
-            - **Song Search & YouTube Audio Import**: Search tracks online with instant in-sheet preview and one-tap `.m4a` download straight to the timeline, plus direct YouTube search and local audio import
+            - **CapCut-Pro Motion Blur Studio & 1-Tap Toolbar Button**: Dedicated **Motion Blur** toolbar button opening a full mobile Motion Blur workspace with live video preview, Before/After split & Hold-to-Compare Original, Preview Quality (`Fast` / `Balanced` / `High`), 6 horizontal tool tabs (`Strength`, `Direction`, `Shutter`, `Smoothness`, `Zoom`, `Blend`), Keyframe interpolation (`MOTION_BLUR_STRENGTH`, `MOTION_BLUR_ANGLE`, `MOTION_BLUR_ZOOM`), Speed Sensitivity, Copy/Paste between clips, `MB` timeline clip indicator, and full-resolution OpenGL ES 2.0 `MotionBlurGlEffect` Media3 export shader
+            - **Export Completion & Share System**: Dedicated post-render screen with embedded ExoPlayer video preview (Play/Pause, Mute/Unmute, Fullscreen, timecode scrub bar), `Video_YYYY-MM-DD_HH-MM.mp4` default naming, prominent **Save to Device** (`Movies/AURIScut`) & **Share** actions, Quick Share shortcuts, **Save As** folder picker, **Open Video**, **Copy File**, **More** sheet (Rename, Compress, Convert, Details, Delete Export), and **Edit Again** / **Export Again**
+            - **Project Actions Bottom Sheet & Hold-to-Open Gesture**: Long-press (hold) any project card on Home or Projects — or tap `•••` — to open a sleek Project Actions Bottom Sheet with project preview header, Rename, Duplicate, Archive/Unarchive, and Move to Trash
 
             ### Improvements
-            - `versionCode = 12`, `versionName = 2.0.1`
+            - `versionCode = 13`, `versionName = 2.1.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 
