@@ -2933,10 +2933,13 @@ private fun AIStudioPanel(
                                 )
                             }
                         }
+                        val budget = uiState.tokenBudget
+                        val remStr = com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.remainingTokens)
+                        val limStr = com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.tokenLimit)
                         Text(
-                            text = "${activeModel.badge} · ${tokenState.sessionTotalTokens} tok used · ${if (uiState.autoSwitchGeminiModel) "Auto-Switch ON" else "Manual"}",
+                            text = "${activeModel.badge} · Left: $remStr/$limStr · ${if (uiState.autoSwitchGeminiModel) "Auto-Switch ON" else "Manual"}",
                             style = typography.caption,
-                            color = muted
+                            color = if (budget.isLimitReached) colors.error else muted
                         )
                     }
                 }
@@ -2967,12 +2970,52 @@ private fun AIStudioPanel(
                 }
             }
 
+            // Token Limit Reached Guard Banner (prevents outgoing API calls when balance == 0)
+            if (uiState.tokenBudget.isLimitReached) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colors.error.copy(alpha = 0.14f))
+                        .border(1.dp, colors.error.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .testTag("ai_studio_token_limit_blocked_banner"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "Token Limit Reached · AI Calls Paused",
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = colors.error
+                        )
+                        Text(
+                            text = "0 tokens left of ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(uiState.tokenBudget.tokenLimit)}. Reset usage to resume.",
+                            style = typography.caption.copy(fontSize = 10.sp),
+                            color = textCol
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Reset",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.onAccent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.error)
+                            .clickable { viewModel.resetGeminiTokenUsage() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("ai_studio_reset_token_usage_btn")
+                    )
+                }
+            }
+
             // Read-Only Auto-Detected Tier & Auto-Switch toggle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Read-Only Auto-Detected Tier & Live Token Status (Not manually toggleable)
+                // Read-Only Auto-Detected Tier & Persistent DataStore Token Balance
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -2987,7 +3030,7 @@ private fun AIStudioPanel(
                     Icon(
                         imageVector = if (uiState.geminiProPlanEnabled) Icons.Outlined.WorkspacePremium else Icons.Outlined.Verified,
                         contentDescription = null,
-                        tint = if (uiState.geminiProPlanEnabled) accent else colors.success,
+                        tint = if (uiState.tokenBudget.isLimitReached) colors.error else if (uiState.geminiProPlanEnabled) accent else colors.success,
                         modifier = Modifier.size(15.dp)
                     )
                     Column {
@@ -2997,9 +3040,9 @@ private fun AIStudioPanel(
                             color = textCol
                         )
                         Text(
-                            text = "Tokens: ${tokenState.sessionTotalTokens} · ${tokenState.totalRequests} req",
+                            text = "${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(uiState.tokenBudget.remainingTokens)} left (${uiState.tokenBudget.remainingPercent}%)",
                             style = typography.caption.copy(fontSize = 10.sp),
-                            color = muted,
+                            color = if (uiState.tokenBudget.isLimitReached) colors.error else muted,
                             maxLines = 1
                         )
                     }

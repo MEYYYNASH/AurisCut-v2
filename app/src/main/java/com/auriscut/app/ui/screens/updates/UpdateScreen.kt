@@ -951,10 +951,10 @@ private fun InstalledBuildNotesCard(installed: InstalledAppInfo) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val notes = listOf(
-        "New Audio Fade-In & Fade-Out Studio: apply smooth fade envelopes to the beginning and end of audio clips with quick presets, precision sliders, timeline curves, and hardware Media3 export baking",
-        "New Interactive Audio Segment Trimmer: drag IN/OUT waveform handles, nudge ±0.5s, or scrub start/end sliders to cut exact segments from imported music files",
-        "Exact YouTube & TikTok Link Audio Importer + Popular-First YouTube Song Search with pre-import Trim & Fade controls",
-        "Interactive Before / After Split-Screen Comparison & Hold-to-Compare Original across the main preview and Motion Blur Studio"
+        "New Gemini Token Balance & Limit Guard (DataStore): persists token usage and remaining balance across restarts, auto-resets daily (UTC), lets you choose budget presets (50K–2M), and blocks outgoing API calls automatically when the token limit is reached",
+        "Live Paginated Gemini Model Sync & AI Studio: dynamically discovers active models from your verified API key, supports AI Timed Video Captions (អក្សររត់តាមវីដេអូ), AI Caption Translator, and automatic 429 model fallback",
+        "Pro Creator Video Suite: Velocity Speed Curve Editor, GPU Chroma Key (Green/Blue Screen), 8-Channel HSL Selective Color & .cube 3D LUT Color Grading, and On-Device Auto-Cut Silences",
+        "Audio Fade Studio & Segment Trimmer: smooth fade-in/fade-out envelopes, waveform trim handles, and exact YouTube/TikTok audio importing"
     )
 
     AurisGlassCard(

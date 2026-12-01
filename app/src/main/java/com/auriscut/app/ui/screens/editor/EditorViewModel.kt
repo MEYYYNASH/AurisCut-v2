@@ -87,6 +87,8 @@ data class EditorUiState(
     val geminiProPlanEnabled: Boolean = false,
     val selectedGeminiModelId: String = "gemini-2.5-flash",
     val autoSwitchGeminiModel: Boolean = true,
+    val tokenBudget: com.auriscut.app.data.repository.GeminiTokenBudgetSnapshot =
+        com.auriscut.app.data.repository.GeminiTokenBudgetSnapshot(),
     val activeBackgroundTask: com.auriscut.app.ui.components.StudioBackgroundTask? = null
 )
 
@@ -95,6 +97,7 @@ enum class SaveStatus { SAVED, SAVING, UNSAVED }
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ProjectRepository(application)
     private val settingsRepo = SettingsRepository(application)
+    private val tokenBudgetStore = com.auriscut.app.engine.GeminiAiEngine.attachTokenBudgetStore(application)
 
     private val _uiState = MutableStateFlow(EditorUiState())
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
@@ -126,6 +129,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         activeSheet = if (clearAiPanel) null else state.activeSheet
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            tokenBudgetStore.budgetFlow.collect { budget ->
+                _uiState.update { it.copy(tokenBudget = budget) }
             }
         }
         viewModelScope.launch {
@@ -1958,6 +1966,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setGeminiTokenLimit(limit: Long) {
+        viewModelScope.launch {
+            tokenBudgetStore.setTokenLimit(limit)
+            showBanner("Gemini token limit set to ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(limit)}")
+        }
+    }
+
+    fun setGeminiTokenLimitGuard(enabled: Boolean) {
+        viewModelScope.launch {
+            tokenBudgetStore.setEnforceLimitGuard(enabled)
+            showBanner(if (enabled) "Token limit guard ON (blocks calls at 0)" else "Token limit guard OFF")
+        }
+    }
+
+    fun resetGeminiTokenUsage() {
+        viewModelScope.launch {
+            tokenBudgetStore.resetUsage()
+            com.auriscut.app.engine.GeminiAiEngine.clearQuotaCooldowns()
+            showBanner("Gemini token usage reset · Full balance restored")
+        }
+    }
+
     fun cancelActiveBackgroundTask() {
         val currentTask = _uiState.value.activeBackgroundTask
         if (currentTask?.isExportTask == true) {
@@ -1990,6 +2020,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val project = state.project ?: return
         if (!state.hasGeminiApiKey) {
             showBanner("Enter your Gemini API Key in Settings first")
+            return
+        }
+        if (state.tokenBudget.isLimitReached) {
+            showBanner("Token limit reached (0 remaining). Reset usage or raise your limit in Settings.")
             return
         }
 
@@ -2122,6 +2156,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         if (!state.hasGeminiApiKey) {
             showBanner("Enter your Gemini API Key in Settings first")
+            return
+        }
+        if (state.tokenBudget.isLimitReached) {
+            showBanner("Token limit reached (0 remaining). Reset usage or raise your limit in Settings.")
             return
         }
         val targetClip = (clipId?.let { findClip(it) } ?: state.selectedClip)
@@ -2622,6 +2660,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val project = state.project ?: return
         if (!state.hasGeminiApiKey) {
             showBanner("Verify your Gemini API Key in Settings first")
+            return
+        }
+        if (state.tokenBudget.isLimitReached) {
+            showBanner("Token limit reached (0 remaining). Reset usage or raise your limit in Settings.")
             return
         }
         val subTrackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }

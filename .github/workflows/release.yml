@@ -230,12 +230,13 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **CapCut-Pro Motion Blur Studio & 1-Tap Toolbar Button**: Dedicated **Motion Blur** toolbar button opening a full mobile Motion Blur workspace with live video preview, Before/After split & Hold-to-Compare Original, Preview Quality (`Fast` / `Balanced` / `High`), 6 horizontal tool tabs (`Strength`, `Direction`, `Shutter`, `Smoothness`, `Zoom`, `Blend`), Keyframe interpolation (`MOTION_BLUR_STRENGTH`, `MOTION_BLUR_ANGLE`, `MOTION_BLUR_ZOOM`), Speed Sensitivity, Copy/Paste between clips, `MB` timeline clip indicator, and full-resolution OpenGL ES 2.0 `MotionBlurGlEffect` Media3 export shader
-            - **Export Completion & Share System**: Dedicated post-render screen with embedded ExoPlayer video preview (Play/Pause, Mute/Unmute, Fullscreen, timecode scrub bar), `Video_YYYY-MM-DD_HH-MM.mp4` default naming, prominent **Save to Device** (`Movies/AURIScut`) & **Share** actions, Quick Share shortcuts, **Save As** folder picker, **Open Video**, **Copy File**, **More** sheet (Rename, Compress, Convert, Details, Delete Export), and **Edit Again** / **Export Again**
-            - **Project Actions Bottom Sheet & Hold-to-Open Gesture**: Long-press (hold) any project card on Home or Projects — or tap `•••` — to open a sleek Project Actions Bottom Sheet with project preview header, Rename, Duplicate, Archive/Unarchive, and Move to Trash
+            - **Gemini Token Balance & Limit Guard (DataStore)**: Persistent `GeminiTokenBudgetStore` tracking remaining token balance, input/output consumption, configurable limit presets (`50K`, `250K`, `1M`, `2M`), automatic UTC daily reset, and pre-call API call blocking when your token limit is reached
+            - **Live Gemini AI Studio & Model Discovery**: Full paginated model sync from your verified Gemini API key, automatic Pro vs. Free tier detection, AI Timed Video Captions (អក្សររត់តាមវីដេអូ), AI Caption Translator, Mini Task Overlay, and automatic 429 model fallback
+            - **Pro Creator Editing Suite**: Interactive Velocity Speed Curve Editor, GPU Chroma Key (Green/Blue Screen), 8-Channel HSL Selective Color & Adobe `.cube` 3D LUT Color Grading, and On-Device Auto-Cut Silences
+            - **Audio Fade Studio & Segment Trimmer**: Fade-In / Fade-Out envelopes, interactive waveform segment trimming, and exact YouTube & TikTok audio importing
 
             ### Improvements
-            - `versionCode = 13`, `versionName = 2.1.0`
+            - `versionCode = 15`, `versionName = 2.3.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

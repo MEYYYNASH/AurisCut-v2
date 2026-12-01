@@ -707,42 +707,103 @@ fun ProjectSettingsSheetBody(
 
             HorizontalDivider(color = line)
 
-            // Read-Only Auto-Detected Tier & Live API Token Tracker (No manual Pro Plan switch)
-            Row(
+            val budget = uiState.tokenBudget
+            val budgetColor = when {
+                budget.isLimitReached -> colors.error
+                budget.isLowBalance -> colors.warning
+                else -> colors.success
+            }
+            // Read-Only Auto-Detected Tier & Persistent DataStore Token Balance Tracker
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(colors.surface)
-                    .border(1.dp, line, RoundedCornerShape(10.dp))
+                    .border(1.dp, if (budget.isLimitReached) colors.error.copy(alpha = 0.55f) else line, RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = if (uiState.geminiProPlanEnabled) "Pro Plan (Auto-Detected)" else "Free Tier (Auto-Detected)",
-                        style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = textCol
-                    )
-                    Text(
-                        text = "Tokens used: ${tokenState.sessionTotalTokens} · Last: ${tokenState.lastPromptTokens} in / ${tokenState.lastOutputTokens} out",
-                        style = typography.caption,
-                        color = muted
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (uiState.geminiProPlanEnabled) "Pro Plan (Auto-Detected)" else "Free Tier (Auto-Detected)",
+                            style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = textCol
+                        )
+                        Text(
+                            text = "Remaining: ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.remainingTokens)} / ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.tokenLimit)} tok · Used: ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.usedTokens)}",
+                            style = typography.caption,
+                            color = muted
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(budgetColor.copy(alpha = 0.16f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                budget.isLimitReached -> "Limit Reached"
+                                exhaustedCount > 0 -> "$exhaustedCount 429"
+                                else -> "${budget.remainingPercent}% Left"
+                            },
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = budgetColor
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (exhaustedCount > 0) colors.warning.copy(alpha = 0.16f) else colors.success.copy(alpha = 0.16f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .background(colors.surfaceElevated)
                 ) {
-                    Text(
-                        text = if (exhaustedCount > 0) "$exhaustedCount អស់ Token" else "Tokens Ready",
-                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (exhaustedCount > 0) colors.warning else colors.success
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(budget.usageFraction.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(budgetColor)
                     )
                 }
+                if (budget.usedTokens > 0L) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (budget.isLimitReached) "AI calls blocked to protect token limit" else "${budget.requestCount} requests saved in DataStore",
+                            style = typography.caption,
+                            color = if (budget.isLimitReached) colors.error else muted
+                        )
+                        Text(
+                            text = "Reset Usage",
+                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.accentContainer)
+                                .clickable { viewModel.resetGeminiTokenUsage() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("editor_sheet_reset_token_usage_btn")
+                        )
+                    }
+                }
             }
+
+            StudioSwitchRow(
+                title = "Block Calls at Token Limit",
+                subtitle = "Prevent Gemini API requests when remaining balance reaches 0",
+                checked = budget.enforceLimitGuard,
+                onCheckedChange = { viewModel.setGeminiTokenLimitGuard(it) }
+            )
 
             StudioSwitchRow(
                 title = "Auto-Switch Model (អស់ Token)",

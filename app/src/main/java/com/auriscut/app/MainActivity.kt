@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.auriscut.app.engine.GeminiAiEngine.attachTokenBudgetStore(applicationContext)
         enableEdgeToEdge()
         setContent {
             val settingsRepo = remember { SettingsRepository(applicationContext) }

@@ -53,11 +53,18 @@ import kotlinx.coroutines.withContext
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = SettingsRepository(application)
+    private val tokenBudgetStore = com.auriscut.app.engine.GeminiAiEngine.attachTokenBudgetStore(application)
 
     val settings = repo.settings.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         AppSettings()
+    )
+
+    val tokenBudget = tokenBudgetStore.budgetFlow.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        com.auriscut.app.data.repository.GeminiTokenBudgetSnapshot()
     )
 
     private val _cacheMb = MutableStateFlow(0f)
@@ -140,7 +147,40 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             repo.setGeminiApiKey("")
             com.auriscut.app.engine.GeminiAiEngine.resetTokenTracker()
+            tokenBudgetStore.resetAll()
             _geminiVerifyStatus.value = "AI Feature Key cleared · AI tools hidden"
+        }
+    }
+
+    fun setGeminiTokenLimit(limit: Long) {
+        viewModelScope.launch {
+            tokenBudgetStore.setTokenLimit(limit)
+            _geminiVerifyStatus.value = "Token limit updated to ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(limit)} tokens"
+        }
+    }
+
+    fun setGeminiTokenLimitGuard(enabled: Boolean) {
+        viewModelScope.launch {
+            tokenBudgetStore.setEnforceLimitGuard(enabled)
+            _geminiVerifyStatus.value = if (enabled) {
+                "Token Limit Guard ON: AI calls will stop automatically when balance hits 0"
+            } else {
+                "Token Limit Guard OFF: AI usage is tracked without blocking calls"
+            }
+        }
+    }
+
+    fun setGeminiAutoDailyReset(enabled: Boolean) {
+        viewModelScope.launch {
+            tokenBudgetStore.setAutoDailyReset(enabled)
+        }
+    }
+
+    fun resetGeminiTokenUsage() {
+        viewModelScope.launch {
+            tokenBudgetStore.resetUsage()
+            com.auriscut.app.engine.GeminiAiEngine.clearQuotaCooldowns()
+            _geminiVerifyStatus.value = "Token usage reset · Full balance restored"
         }
     }
 
@@ -239,6 +279,7 @@ fun SettingsScreen(
 
     val geminiVerifyStatus by viewModel.geminiVerifyStatus.collectAsState()
     val isVerifyingGeminiKey by viewModel.isVerifyingGeminiKey.collectAsState()
+    val tokenBudget by viewModel.tokenBudget.collectAsState()
 
     var showAboutUsSheet by remember { mutableStateOf(false) }
     var fontStatusMessage by remember { mutableStateOf<String?>(null) }
@@ -569,38 +610,171 @@ fun SettingsScreen(
 
                                 HorizontalDivider(color = colors.borderSubtle.copy(alpha = 0.6f))
 
-                                // Live API Token Usage Telemetry Row
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                // Persistent DataStore Remaining Token Balance & Usage Bar
+                                val balanceColor = when {
+                                    tokenBudget.isLimitReached -> colors.error
+                                    tokenBudget.isLowBalance -> colors.warning
+                                    else -> colors.success
+                                }
+                                val animatedUsedFraction by animateFloatAsState(
+                                    targetValue = tokenBudget.usageFraction,
+                                    animationSpec = tween(350),
+                                    label = "token_budget_progress"
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_token_balance_panel"),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Column {
-                                        Text("Session Tokens", style = typography.caption, color = colors.textTertiary)
-                                        Text(
-                                            text = "${tokenState.sessionTotalTokens} tok",
-                                            style = typography.mono.copy(fontWeight = FontWeight.Bold),
-                                            color = colors.accentLight
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Remaining Token Balance (Saved)",
+                                                style = typography.caption,
+                                                color = colors.textTertiary
+                                            )
+                                            Text(
+                                                text = "${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(tokenBudget.remainingTokens)} / ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(tokenBudget.tokenLimit)} tok",
+                                                style = typography.mono.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                                                color = balanceColor
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(balanceColor.copy(alpha = 0.16f))
+                                                .border(1.dp, balanceColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                        ) {
+                                            Text(
+                                                text = if (tokenBudget.isLimitReached) {
+                                                    "LIMIT REACHED · BLOCKED"
+                                                } else {
+                                                    "${tokenBudget.remainingPercent}% LEFT"
+                                                },
+                                                style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                color = balanceColor
+                                            )
+                                        }
+                                    }
+
+                                    // Progress Track
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(colors.surface.copy(alpha = 0.9f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(animatedUsedFraction.coerceIn(0f, 1f))
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(balanceColor)
                                         )
                                     }
-                                    Column {
-                                        Text("Last Request", style = typography.caption, color = colors.textTertiary)
-                                        Text(
-                                            text = "${tokenState.lastPromptTokens} in / ${tokenState.lastOutputTokens} out",
-                                            style = typography.mono.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colors.textPrimary
-                                        )
+
+                                    // Used / Last Request / Quota Health Telemetry Row
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column {
+                                            Text("Used Total", style = typography.caption, color = colors.textTertiary)
+                                            Text(
+                                                text = "${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(tokenBudget.usedTokens)} (${tokenBudget.requestCount} req)",
+                                                style = typography.mono.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.accentLight
+                                            )
+                                        }
+                                        Column {
+                                            Text("Last Call", style = typography.caption, color = colors.textTertiary)
+                                            Text(
+                                                text = "${tokenState.lastPromptTokens} in / ${tokenState.lastOutputTokens} out",
+                                                style = typography.mono.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colors.textPrimary
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("Quota Health", style = typography.caption, color = colors.textTertiary)
+                                            Text(
+                                                text = when {
+                                                    tokenBudget.isLimitReached -> "Calls Paused"
+                                                    exhaustedCount > 0 -> "$readyCount Ready · $exhaustedCount 429"
+                                                    unavailableCount > 0 -> "$readyCount Ready · $unavailableCount N/A"
+                                                    else -> "$readyCount/${availableModels.size} Ready"
+                                                },
+                                                style = typography.mono.copy(fontWeight = FontWeight.Bold),
+                                                color = when {
+                                                    tokenBudget.isLimitReached -> colors.error
+                                                    exhaustedCount > 0 -> colors.warning
+                                                    else -> colors.success
+                                                }
+                                            )
+                                        }
                                     }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text("Quota Health", style = typography.caption, color = colors.textTertiary)
-                                        Text(
-                                            text = when {
-                                                exhaustedCount > 0 -> "$readyCount Ready · $exhaustedCount 429"
-                                                unavailableCount > 0 -> "$readyCount Ready · $unavailableCount N/A"
-                                                else -> "$readyCount/${availableModels.size} Ready"
-                                            },
-                                            style = typography.mono.copy(fontWeight = FontWeight.Bold),
-                                            color = if (exhaustedCount > 0) colors.warning else colors.success
-                                        )
+
+                                    // Quick Limit Presets + Reset Usage Button
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        com.auriscut.app.data.repository.GeminiTokenBudgetStore.BUDGET_PRESETS.forEach { (label, presetLimit) ->
+                                            val isCurrentLimit = tokenBudget.tokenLimit == presetLimit
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(
+                                                        if (isCurrentLimit) colors.accent.copy(alpha = 0.22f)
+                                                        else colors.surface.copy(alpha = 0.75f)
+                                                    )
+                                                    .border(
+                                                        1.dp,
+                                                        if (isCurrentLimit) colors.accent else colors.borderSubtle,
+                                                        RoundedCornerShape(8.dp)
+                                                    )
+                                                    .clickable {
+                                                        haptic(AurisHaptics.TICK)
+                                                        viewModel.setGeminiTokenLimit(presetLimit)
+                                                    }
+                                                    .padding(vertical = 7.dp)
+                                                    .testTag("settings_token_limit_preset_$label"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                    color = if (isCurrentLimit) colors.accentLight else colors.textSecondary
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(colors.tealContainer)
+                                                .border(1.dp, colors.teal.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                                .clickable {
+                                                    haptic(AurisHaptics.CLICK)
+                                                    viewModel.resetGeminiTokenUsage()
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                                .testTag("settings_reset_token_usage_button"),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Reset",
+                                                style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = colors.teal
+                                            )
+                                        }
                                     }
                                 }
 
@@ -620,7 +794,7 @@ fun SettingsScreen(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            text = "Reset",
+                                            text = "Clear",
                                             style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = colors.accentLight,
                                             modifier = Modifier
@@ -638,7 +812,39 @@ fun SettingsScreen(
 
                             Spacer(Modifier.height(10.dp))
 
-                            // 2. Auto-Switch Gemini Model when Out of Tokens ("have button auto switch Gemini model when អស់ token")
+                            // 2a. Pre-Call Token Limit Guard toggle
+                            SettingToggleRow(
+                                title = "Block AI Calls When Token Limit Reached",
+                                subtitle = if (tokenBudget.enforceLimitGuard) {
+                                    "Prevents Gemini requests when remaining balance reaches 0"
+                                } else {
+                                    "Warning only — usage is tracked without blocking requests"
+                                },
+                                checked = tokenBudget.enforceLimitGuard,
+                                onCheckedChange = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setGeminiTokenLimitGuard(it)
+                                },
+                                tag = "toggle_gemini_token_limit_guard"
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // 2b. Daily Auto-Reset toggle
+                            SettingToggleRow(
+                                title = "Auto-Reset Token Usage Daily (UTC)",
+                                subtitle = "Automatically restores your daily balance at 00:00 UTC",
+                                checked = tokenBudget.autoDailyResetEnabled,
+                                onCheckedChange = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setGeminiAutoDailyReset(it)
+                                },
+                                tag = "toggle_gemini_daily_reset"
+                            )
+
+                            Spacer(Modifier.height(8.dp))
+
+                            // 2c. Auto-Switch Gemini Model when Out of Tokens ("have button auto switch Gemini model when អស់ token")
                             SettingToggleRow(
                                 title = "Auto-Switch Model When Out of Tokens (អស់ Token)",
                                 subtitle = "Automatically fall back to the next ready model on HTTP 429 quota limit",

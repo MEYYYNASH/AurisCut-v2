@@ -16,6 +16,7 @@ import com.auriscut.app.data.model.EasingType
 import com.auriscut.app.data.model.Keyframe
 import com.auriscut.app.data.model.KeyframeProperty
 import com.auriscut.app.data.model.Project
+import com.auriscut.app.data.repository.GeminiTokenBudgetStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,8 +99,27 @@ data class AiEnhancementResult(
 
 object GeminiAiEngine {
 
+    @Volatile
+    private var budgetStore: GeminiTokenBudgetStore? = null
+
     private val _tokenUsageState = MutableStateFlow(GeminiTokenUsageState())
     val tokenUsageState: StateFlow<GeminiTokenUsageState> = _tokenUsageState.asStateFlow()
+
+    /**
+     * Attaches the application-wide DataStore-backed [GeminiTokenBudgetStore] so every Gemini API
+     * call enforces remaining token balance and persists token consumption across app restarts.
+     */
+    fun attachTokenBudgetStore(context: Context): GeminiTokenBudgetStore {
+        val store = GeminiTokenBudgetStore.getInstance(context)
+        budgetStore = store
+        return store
+    }
+
+    /** Returns true when remaining token balance permits sending a Gemini API request. */
+    suspend fun canMakeApiCall(estimatedMinTokens: Long = 64L): Boolean {
+        val store = budgetStore ?: return true
+        return store.canMakeApiCall(estimatedMinTokens)
+    }
 
     fun resetTokenTracker() {
         _tokenUsageState.value = GeminiTokenUsageState()
@@ -624,6 +644,7 @@ object GeminiAiEngine {
             }
 
             val deltaTokens = (_tokenUsageState.value.sessionTotalTokens - initialTokens).toInt().coerceAtLeast(0)
+            budgetStore?.applyTierDefaultLimitIfUnset(detectedProTier)
 
             val tierLabel = if (detectedProTier) {
                 "PRO PLAN Detected (${allowedForTier.size} live models ready)"
@@ -673,6 +694,7 @@ object GeminiAiEngine {
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): Result<AiCaptionGenerationResult> = withContext(Dispatchers.IO) {
         runCatching {
+            attachTokenBudgetStore(context)
             val cleanKey = apiKey.trim()
             require(cleanKey.isNotBlank()) { "Enter your Gemini API Key in Settings first." }
 
@@ -918,6 +940,7 @@ object GeminiAiEngine {
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): Result<AiEnhancementResult> = withContext(Dispatchers.IO) {
         runCatching {
+            attachTokenBudgetStore(context)
             val cleanKey = apiKey.trim()
             require(cleanKey.isNotBlank()) { "Enter your Gemini API Key in Settings first." }
 
@@ -1116,6 +1139,9 @@ object GeminiAiEngine {
         jsonResponse: Boolean,
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): GeminiCallOutcome {
+        // Pre-call DataStore token budget guard: prevent outgoing API calls once the token limit is reached
+        budgetStore?.requireBudgetAvailable(estimatedMinTokens = 64L)
+
         // Ensure live server models are synced (0 tokens) so retired/saved IDs upgrade seamlessly
         syncLiveModelsIfNeeded(apiKey)
 
@@ -1126,6 +1152,8 @@ object GeminiAiEngine {
 
         while (true) {
             coroutineContext.ensureActive()
+            // Re-verify budget before every fallback retry
+            budgetStore?.requireBudgetAvailable(estimatedMinTokens = 64L)
             attempted.add(currentModel.id)
             try {
                 val text = callGeminiGenerateContent(
@@ -1166,7 +1194,7 @@ object GeminiAiEngine {
         }
     }
 
-    private fun callGeminiGenerateContent(
+    private suspend fun callGeminiGenerateContent(
         apiKey: String,
         modelId: String,
         parts: JSONArray,
@@ -1292,6 +1320,16 @@ object GeminiAiEngine {
                     lastUsedModelId = modelId,
                     exhaustedUntilMs = state.exhaustedUntilMs - modelId,
                     unavailableModelIds = state.unavailableModelIds - modelId
+                )
+            }
+
+            // Persist real token usage into DataStore so balance survives app restarts
+            runCatching {
+                budgetStore?.recordUsage(
+                    promptTokens = promptTokens,
+                    outputTokens = candidateTokens,
+                    totalTokens = totalTokens,
+                    modelId = modelId
                 )
             }
 
