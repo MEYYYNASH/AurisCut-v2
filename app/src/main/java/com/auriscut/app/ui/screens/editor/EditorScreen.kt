@@ -436,7 +436,7 @@ fun EditorScreen(
                 EditorSheet.AspectRatioPicker -> Triple("Aspect ratio", StudioSheetType.PICKER, StudioSheetHeight.HALF)
                 EditorSheet.LanguagePicker -> Triple("Caption language", StudioSheetType.PICKER, StudioSheetHeight.HALF)
                 EditorSheet.AddTrackPicker -> Triple("Add track", StudioSheetType.PICKER, StudioSheetHeight.HALF)
-                EditorSheet.YouTubeAudioSearch -> Triple("Search songs", StudioSheetType.TOOL, StudioSheetHeight.FULL)
+                EditorSheet.YouTubeAudioSearch -> Triple("YouTube Search & Link Music", StudioSheetType.TOOL, StudioSheetHeight.FULL)
                 EditorSheet.ThemePicker -> Triple("Studio theme", StudioSheetType.PICKER, StudioSheetHeight.FULL)
                 is EditorSheet.Confirm -> Triple(sheet.title, StudioSheetType.CONFIRM, StudioSheetHeight.COMPACT)
                 null -> Triple("", StudioSheetType.TOOL, StudioSheetHeight.HALF)
@@ -725,6 +725,15 @@ fun EditorScreen(
                         projectId = projectId,
                         onImportAudioUri = { uri ->
                             viewModel.importMediaToTimeline(uri, isImage = false, isAudio = true, asOverlay = false)
+                        },
+                        onImportNamedAudioUri = { uri, label ->
+                            viewModel.importMediaToTimeline(
+                                uri = uri,
+                                isImage = false,
+                                isAudio = true,
+                                asOverlay = false,
+                                customLabel = label
+                            )
                         },
                         onPickLocalAudioFile = {
                             viewModel.closeSheet()

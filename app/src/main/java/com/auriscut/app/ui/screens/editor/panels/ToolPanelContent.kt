@@ -1033,14 +1033,15 @@ private fun AudioPanel(
             }
         }
 
-        // Audio Library, YouTube Song Search & Voiceover actions
+        // Audio Library, YouTube Popular Song Search, TikTok/YT Link Import & Voiceover actions
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SmallActionPill("Search songs", Icons.Outlined.Search, colors, typography, highlighted = true, onClick = onOpenAudioSearch)
+            SmallActionPill("YouTube Search", Icons.Outlined.Whatshot, colors, typography, highlighted = true, onClick = onOpenAudioSearch)
+            SmallActionPill("TikTok / YT Link", Icons.Outlined.Link, colors, typography, highlighted = true, onClick = onOpenAudioSearch)
             SmallActionPill("Import file", Icons.Outlined.LibraryMusic, colors, typography, onClick = onPickAudio)
             SmallActionPill(
                 label = if (isRecordingVoiceover) "Stop recording" else "Voiceover",

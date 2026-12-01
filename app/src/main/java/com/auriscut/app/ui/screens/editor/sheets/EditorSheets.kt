@@ -1,5 +1,7 @@
 package com.auriscut.app.ui.screens.editor.sheets
 
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
@@ -21,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +38,9 @@ import com.auriscut.app.BuildConfig
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.AudioSearchRepository
 import com.auriscut.app.data.repository.CustomFontRepository
+import com.auriscut.app.data.repository.MusicSourcePlatform
 import com.auriscut.app.data.repository.OnlineAudioTrack
+import com.auriscut.app.data.repository.ResolvedMusicLinkResult
 import com.auriscut.app.engine.ExportFileManager
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.screens.editor.EditorSheet
@@ -44,6 +49,7 @@ import com.auriscut.app.ui.screens.editor.EditorViewModel
 import com.auriscut.app.ui.theme.AURIScutTheme
 import com.auriscut.app.ui.theme.StudioTokens
 import com.auriscut.app.ui.theme.VideoFontCatalog
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.roundToInt
@@ -663,11 +669,17 @@ fun MoreToolsSheetBody(
     }
 }
 
-// ── 5. YouTube & Online Song Search Sheet Body ────────────────────────────────
+// ── 5. YouTube Popular Song Search & TikTok / YouTube Link Music Importer ─────
+private enum class AudioSheetTab(val label: String) {
+    POPULAR_SEARCH("YouTube Popular"),
+    LINK_IMPORT("TikTok / YT Link")
+}
+
 @Composable
 fun YouTubeAudioSearchSheetBody(
     projectId: String,
     onImportAudioUri: (Uri) -> Unit,
+    onImportNamedAudioUri: ((Uri, String) -> Unit)? = null,
     onPickLocalAudioFile: () -> Unit,
     onDone: () -> Unit
 ) {
@@ -677,12 +689,27 @@ fun YouTubeAudioSearchSheetBody(
     val typography = AURIScutTheme.typography
     val haptic = rememberAurisHaptics()
 
+    var activeTab by remember { mutableStateOf(AudioSheetTab.POPULAR_SEARCH) }
     var query by remember { mutableStateOf("") }
+    var popularFirst by remember { mutableStateOf(true) }
+    var selectedCategory by remember { mutableStateOf("Popular Hits") }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<OnlineAudioTrack>>(emptyList()) }
+
+    // TikTok / YouTube Link Import state
+    var linkInput by remember { mutableStateOf("") }
+    var isResolvingLink by remember { mutableStateOf(false) }
+    var linkError by remember { mutableStateOf<String?>(null) }
+    var resolvedLink by remember { mutableStateOf<ResolvedMusicLinkResult?>(null) }
+
+    // Audio Preview & Add state
     var playingTrackId by remember { mutableStateOf<String?>(null) }
+    var previewProgress by remember { mutableFloatStateOf(0f) }
+    var previewElapsedSec by remember { mutableIntStateOf(0) }
+    var previewTotalSec by remember { mutableIntStateOf(30) }
     var downloadingTrackId by remember { mutableStateOf<String?>(null) }
+    var addedTrackIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val mediaPlayerRef = remember { mutableStateOf<MediaPlayer?>(null) }
@@ -694,6 +721,8 @@ fun YouTubeAudioSearchSheetBody(
         }
         mediaPlayerRef.value = null
         playingTrackId = null
+        previewProgress = 0f
+        previewElapsedSec = 0
     }
 
     fun togglePreview(track: OnlineAudioTrack) {
@@ -703,28 +732,58 @@ fun YouTubeAudioSearchSheetBody(
         }
         stopPreview()
         playingTrackId = track.id
-        runCatching {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                setDataSource(track.previewAudioUrl)
-                setOnPreparedListener { it.start() }
-                setOnCompletionListener {
-                    playingTrackId = null
+        scope.launch {
+            val playableSource = AudioSearchRepository.ensurePlayablePreviewUrl(context, track)
+            runCatching {
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    setDataSource(playableSource)
+                    setOnPreparedListener { player ->
+                        val durSec = (player.duration / 1000).coerceIn(5, 180)
+                        previewTotalSec = durSec
+                        player.start()
+                    }
+                    setOnCompletionListener {
+                        playingTrackId = null
+                        previewProgress = 0f
+                        previewElapsedSec = 0
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        playingTrackId = null
+                        previewProgress = 0f
+                        true
+                    }
+                    prepareAsync()
                 }
-                setOnErrorListener { _, _, _ ->
-                    playingTrackId = null
-                    true
-                }
-                prepareAsync()
+                mediaPlayerRef.value = mp
+            }.onFailure {
+                playingTrackId = null
             }
-            mediaPlayerRef.value = mp
-        }.onFailure {
-            playingTrackId = null
+        }
+    }
+
+    // Poll live preview progress while playing
+    LaunchedEffect(playingTrackId) {
+        val currentId = playingTrackId ?: return@LaunchedEffect
+        while (playingTrackId == currentId) {
+            val mp = mediaPlayerRef.value
+            if (mp != null) {
+                runCatching {
+                    if (mp.isPlaying) {
+                        val posMs = mp.currentPosition.coerceAtLeast(0)
+                        val durMs = mp.duration.takeIf { it > 0 } ?: 30_000
+                        previewElapsedSec = (posMs / 1000).coerceAtLeast(0)
+                        previewTotalSec = (durMs / 1000).coerceAtLeast(1)
+                        previewProgress = (posMs.toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                    }
+                }
+            }
+            delay(150L)
         }
     }
 
@@ -732,15 +791,76 @@ fun YouTubeAudioSearchSheetBody(
         onDispose { stopPreview() }
     }
 
-    fun runSearch(term: String) {
+    fun addTrackToProject(track: OnlineAudioTrack, closeAfterAdd: Boolean = false) {
+        haptic(AurisHaptics.CLICK)
+        stopPreview()
+        scope.launch {
+            downloadingTrackId = track.id
+            statusMessage = "Adding \"${track.title.take(24)}\" to project…"
+            searchError = null
+            linkError = null
+            AudioSearchRepository.downloadPreviewToProject(context, projectId, track)
+                .onSuccess { uri ->
+                    val cleanLabel = "${track.title} · ${track.artist}"
+                    if (onImportNamedAudioUri != null) {
+                        onImportNamedAudioUri(uri, cleanLabel)
+                    } else {
+                        onImportAudioUri(uri)
+                    }
+                    addedTrackIds = addedTrackIds + track.id
+                    statusMessage = "Added \"${track.title.take(22)}\" to audio track"
+                    if (closeAfterAdd) {
+                        onDone()
+                    }
+                }
+                .onFailure { err ->
+                    statusMessage = null
+                    val msg = err.message ?: "Could not add song"
+                    if (activeTab == AudioSheetTab.LINK_IMPORT) linkError = msg else searchError = msg
+                }
+            downloadingTrackId = null
+        }
+    }
+
+    fun resolveLinkInput(rawLink: String) {
+        val trimmed = rawLink.trim()
+        if (trimmed.isEmpty()) {
+            linkError = "Paste a TikTok or YouTube music link first"
+            return
+        }
+        stopPreview()
+        scope.launch {
+            isResolvingLink = true
+            linkError = null
+            statusMessage = null
+            AudioSearchRepository.resolveMusicFromLink(trimmed)
+                .onSuccess { resolved ->
+                    resolvedLink = resolved
+                    statusMessage = "Resolved ${resolved.platform.label} music — tap Preview or Add"
+                }
+                .onFailure { err ->
+                    linkError = err.message ?: "Could not resolve music link"
+                }
+            isResolvingLink = false
+        }
+    }
+
+    fun runSearch(term: String, sortPopularFirst: Boolean = popularFirst) {
         val trimmed = term.trim()
         if (trimmed.isEmpty()) return
+        // If user pasted a TikTok or YouTube link into the search box, auto-resolve it!
+        if (AudioSearchRepository.detectPlatformFromInput(trimmed) != null) {
+            linkInput = trimmed
+            activeTab = AudioSheetTab.LINK_IMPORT
+            resolveLinkInput(trimmed)
+            return
+        }
         stopPreview()
         scope.launch {
             isSearching = true
             searchError = null
             statusMessage = null
-            AudioSearchRepository.searchSongs(trimmed)
+            AudioSearchRepository.searchSongs(trimmed, popularFirst = sortPopularFirst)
                 .onSuccess { list ->
                     results = list
                     if (list.isEmpty()) searchError = "No songs found for \"$trimmed\""
@@ -752,90 +872,366 @@ fun YouTubeAudioSearchSheetBody(
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        StudioTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = "Search song, artist, or YouTube audio…",
-            modifier = Modifier.weight(1f).testTag("youtube_audio_search_input")
-        )
-        StudioActionButton(
-            text = "Search",
-            icon = Icons.Outlined.Search,
-            variant = StudioButtonVariant.PRIMARY,
-            enabled = query.isNotBlank() && !isSearching,
-            onClick = {
-                haptic(AurisHaptics.CLICK)
-                runSearch(query)
-            },
-            modifier = Modifier.testTag("youtube_audio_search_submit")
-        )
+    // Automatically load popular songs on initial open so popular results are shown immediately
+    LaunchedEffect(Unit) {
+        if (results.isEmpty() && !isSearching) {
+            runSearch("Popular hits 2025", sortPopularFirst = true)
+        }
     }
 
-    // Quick search tags
+    // ── Top Mode Switcher: YouTube Popular Search vs TikTok / YouTube Link Import ──
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceElevated)
+            .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+            .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        listOf("Phonk slowed", "Lo-fi chill", "Cinematic", "Vlog upbeat", "Khmer remix").forEach { tag ->
-            Box(
+        AudioSheetTab.entries.forEach { tab ->
+            val selected = activeTab == tab
+            val tabIcon = if (tab == AudioSheetTab.POPULAR_SEARCH) Icons.Outlined.Whatshot else Icons.Outlined.Link
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(StudioTokens.ChipRadius))
-                    .background(colors.surfaceElevated)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(StudioTokens.ChipRadius))
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (selected) colors.accent else Color.Transparent)
                     .clickable {
                         haptic(AurisHaptics.TICK)
-                        query = tag
-                        runSearch(tag)
+                        activeTab = tab
                     }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .padding(vertical = 10.dp, horizontal = 10.dp)
+                    .testTag(if (tab == AudioSheetTab.POPULAR_SEARCH) "tab_youtube_popular_search" else "tab_link_music_import"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
-                Text(tag, style = typography.labelSmall, color = colors.textSecondary)
+                Icon(
+                    imageVector = tabIcon,
+                    contentDescription = null,
+                    tint = if (selected) colors.onAccent else colors.textSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = tab.label,
+                    style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = if (selected) colors.onAccent else colors.textPrimary,
+                    maxLines = 1
+                )
             }
         }
     }
 
-    // YouTube + Device Audio quick actions
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        StudioActionButton(
-            text = "Open YouTube",
-            icon = Icons.Outlined.PlayCircleOutline,
-            variant = StudioButtonVariant.SECONDARY,
-            onClick = {
-                haptic(AurisHaptics.TICK)
-                AudioSearchRepository.openYouTubeSearch(context, query)
-            },
-            modifier = Modifier.weight(1f).testTag("open_youtube_search_button")
-        )
-        StudioActionButton(
-            text = "Import file",
-            icon = Icons.Outlined.LibraryMusic,
-            variant = StudioButtonVariant.SECONDARY,
-            onClick = {
-                stopPreview()
-                onPickLocalAudioFile()
-            },
-            modifier = Modifier.weight(1f).testTag("import_downloaded_audio_button")
-        )
+    if (activeTab == AudioSheetTab.POPULAR_SEARCH) {
+        // ── TAB 1: YouTube Song Search (Popular Results First) ────────────────
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = "Search song, artist, or paste YT/TikTok link…",
+                modifier = Modifier.weight(1f).testTag("youtube_audio_search_input")
+            )
+            StudioActionButton(
+                text = "Search",
+                icon = Icons.Outlined.Search,
+                variant = StudioButtonVariant.PRIMARY,
+                enabled = query.isNotBlank() && !isSearching,
+                onClick = {
+                    haptic(AurisHaptics.CLICK)
+                    runSearch(query, popularFirst)
+                },
+                modifier = Modifier.testTag("youtube_audio_search_submit")
+            )
+        }
+
+        // Popular First filter pill + Category tags
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Popular Results First Toggle Pill
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                    .background(if (popularFirst) colors.accentContainer else colors.surfaceElevated)
+                    .border(
+                        1.dp,
+                        if (popularFirst) colors.accent else colors.borderSubtle,
+                        RoundedCornerShape(StudioTokens.ChipRadius)
+                    )
+                    .clickable {
+                        haptic(AurisHaptics.TICK)
+                        popularFirst = !popularFirst
+                        val term = query.ifBlank { selectedCategory }
+                        runSearch(term, sortPopularFirst = popularFirst)
+                    }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .testTag("popular_results_first_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Whatshot,
+                    contentDescription = null,
+                    tint = if (popularFirst) colors.accent else colors.textSecondary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (popularFirst) "Popular First ✓" else "Popular First",
+                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (popularFirst) colors.accent else colors.textSecondary
+                )
+            }
+
+            val categories = listOf(
+                "Popular Hits" to "Popular hits 2025",
+                "TikTok Viral" to "TikTok viral hits",
+                "Phonk Slowed" to "Phonk slowed",
+                "Lo-Fi Chill" to "Lo-fi chill beats",
+                "Cinematic" to "Cinematic soundtrack",
+                "Vlog Upbeat" to "Vlog upbeat music",
+                "Khmer Popular" to "Khmer popular song"
+            )
+            categories.forEach { (label, searchTerm) ->
+                val isSelectedCat = selectedCategory == label && query.isBlank()
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                        .background(if (isSelectedCat) colors.accentContainer else colors.surfaceElevated)
+                        .border(
+                            1.dp,
+                            if (isSelectedCat) colors.accent else colors.borderSubtle,
+                            RoundedCornerShape(StudioTokens.ChipRadius)
+                        )
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            selectedCategory = label
+                            query = label
+                            runSearch(searchTerm, popularFirst)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = typography.labelSmall,
+                        color = if (isSelectedCat) colors.accent else colors.textSecondary
+                    )
+                }
+            }
+        }
+
+        // Quick action row: Paste Link from TikTok/YouTube, Open YouTube, or Import Local Audio File
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioActionButton(
+                text = "Import Link",
+                icon = Icons.Outlined.Link,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = {
+                    haptic(AurisHaptics.TICK)
+                    activeTab = AudioSheetTab.LINK_IMPORT
+                },
+                modifier = Modifier.weight(1f).testTag("switch_to_link_import_button")
+            )
+            StudioActionButton(
+                text = "Open YouTube",
+                icon = Icons.Outlined.PlayCircleOutline,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = {
+                    haptic(AurisHaptics.TICK)
+                    AudioSearchRepository.openYouTubeSearch(context, query)
+                },
+                modifier = Modifier.weight(1f).testTag("open_youtube_search_button")
+            )
+            StudioActionButton(
+                text = "Local File",
+                icon = Icons.Outlined.LibraryMusic,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = {
+                    stopPreview()
+                    onPickLocalAudioFile()
+                },
+                modifier = Modifier.weight(1f).testTag("import_downloaded_audio_button")
+            )
+        }
+    } else {
+        // ── TAB 2: Import Link Music from TikTok or YouTube ───────────────────
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Link,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Import Music Link (TikTok or YouTube)",
+                        style = typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.textPrimary
+                    )
+                }
+
+                // Paste from Clipboard pill
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.accentContainer)
+                        .border(1.dp, colors.accent, RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptic(AurisHaptics.CLICK)
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clipText = clipboard?.primaryClip
+                                ?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                                ?.trim()
+                                .orEmpty()
+                            if (clipText.isNotBlank()) {
+                                linkInput = clipText
+                                resolveLinkInput(clipText)
+                            } else {
+                                linkError = "Clipboard is empty — paste or tap a sample link below"
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("paste_music_link_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentPaste,
+                        contentDescription = "Paste link",
+                        tint = colors.accent,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Paste Link",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.accent
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudioTextField(
+                    value = linkInput,
+                    onValueChange = { linkInput = it },
+                    placeholder = "https://www.tiktok.com/… or https://youtu.be/…",
+                    modifier = Modifier.weight(1f).testTag("music_link_input_field")
+                )
+                StudioActionButton(
+                    text = if (isResolvingLink) "…" else "Fetch",
+                    icon = Icons.Outlined.Download,
+                    variant = StudioButtonVariant.PRIMARY,
+                    enabled = linkInput.isNotBlank() && !isResolvingLink,
+                    onClick = {
+                        haptic(AurisHaptics.CLICK)
+                        resolveLinkInput(linkInput)
+                    },
+                    modifier = Modifier.testTag("resolve_music_link_button")
+                )
+            }
+
+            // Quick try links & Open TikTok / Open YouTube launchers
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val sampleLinks = listOf(
+                    "TikTok Viral Sound" to "https://www.tiktok.com/music/Phonk-Slowed-Viral-7341928371",
+                    "YouTube Music Hit" to "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "TikTok Lo-Fi Beat" to "https://www.tiktok.com/music/Aesthetic-Lofi-Chill-7298123456"
+                )
+                sampleLinks.forEach { (label, sampleUrl) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                            .background(colors.surface)
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(StudioTokens.ChipRadius))
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                linkInput = sampleUrl
+                                resolveLinkInput(sampleUrl)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(label, style = typography.labelSmall, color = colors.textSecondary)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioActionButton(
+                    text = "Open TikTok",
+                    icon = Icons.Outlined.MusicNote,
+                    variant = StudioButtonVariant.SECONDARY,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        AudioSearchRepository.openTikTokSearch(context, query)
+                    },
+                    modifier = Modifier.weight(1f).testTag("open_tiktok_app_button")
+                )
+                StudioActionButton(
+                    text = "Open YouTube",
+                    icon = Icons.Outlined.PlayCircleOutline,
+                    variant = StudioButtonVariant.SECONDARY,
+                    onClick = {
+                        haptic(AurisHaptics.TICK)
+                        AudioSearchRepository.openYouTubeSearch(context, query)
+                    },
+                    modifier = Modifier.weight(1f).testTag("open_youtube_from_link_tab")
+                )
+            }
+        }
     }
 
     if (statusMessage != null) {
-        Text(statusMessage!!, style = typography.caption, color = colors.accent)
+        Text(statusMessage!!, style = typography.caption.copy(fontWeight = FontWeight.SemiBold), color = colors.accent)
     }
-    if (searchError != null) {
+    if (searchError != null && activeTab == AudioSheetTab.POPULAR_SEARCH) {
         Text(searchError!!, style = typography.caption, color = StudioTokens.DangerText)
     }
+    if (linkError != null && activeTab == AudioSheetTab.LINK_IMPORT) {
+        Text(linkError!!, style = typography.caption, color = StudioTokens.DangerText)
+    }
 
-    if (isSearching) {
+    if (isSearching || isResolvingLink) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -843,113 +1239,313 @@ fun YouTubeAudioSearchSheetBody(
             contentAlignment = Alignment.Center
         ) {
             com.auriscut.app.ui.components.PlayCutLoader(
-                text = "Searching YouTube",
+                text = if (isResolvingLink) "Importing Music Link" else "Searching YouTube",
                 surfaceBackgroundColor = colors.surface
             )
         }
     }
 
-    if (results.isNotEmpty()) {
-        results.forEach { track ->
-            val isPlayingThis = playingTrackId == track.id
-            val isDownloadingThis = downloadingTrackId == track.id
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(StudioTokens.CardRadius))
-                    .background(colors.surfaceElevated)
-                    .border(
-                        1.dp,
-                        if (isPlayingThis) colors.accent else colors.borderSubtle,
-                        RoundedCornerShape(StudioTokens.CardRadius)
-                    )
-                    .padding(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surface)
-                        .clickable { togglePreview(track) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (track.artworkUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = track.artworkUrl,
-                            contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(colors.background.copy(alpha = 0.78f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isPlayingThis) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
-                            contentDescription = if (isPlayingThis) "Stop preview" else "Play preview",
-                            tint = colors.accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
+    if (activeTab == AudioSheetTab.LINK_IMPORT) {
+        val currentResolved = resolvedLink
+        if (currentResolved != null && !isResolvingLink) {
+            Text(
+                text = "Imported from ${currentResolved.platform.label} · Ready to Preview & Add",
+                style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = colors.accent
+            )
+            OnlineAudioTrackCard(
+                track = currentResolved.primaryTrack,
+                isPlaying = playingTrackId == currentResolved.primaryTrack.id,
+                previewProgress = if (playingTrackId == currentResolved.primaryTrack.id) previewProgress else 0f,
+                previewElapsedSec = if (playingTrackId == currentResolved.primaryTrack.id) previewElapsedSec else 0,
+                previewTotalSec = if (playingTrackId == currentResolved.primaryTrack.id) previewTotalSec else 30,
+                isDownloading = downloadingTrackId == currentResolved.primaryTrack.id,
+                isAdded = currentResolved.primaryTrack.id in addedTrackIds,
+                isBusy = downloadingTrackId != null,
+                highlighted = true,
+                onTogglePreview = { togglePreview(currentResolved.primaryTrack) },
+                onAddTrack = { addTrackToProject(currentResolved.primaryTrack, closeAfterAdd = false) },
+                onOpenYouTube = {
+                    AudioSearchRepository.openYouTubeSearch(context, currentResolved.primaryTrack.youtubeSearchQuery)
                 }
+            )
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = track.title,
-                        style = typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${track.artist} · Preview 0:30",
-                        style = typography.caption.copy(fontSize = 11.sp),
-                        color = colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                IconButton(
-                    onClick = { AudioSearchRepository.openYouTubeSearch(context, track.youtubeSearchQuery) },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(Icons.Outlined.OpenInNew, "Find on YouTube", tint = colors.textSecondary, modifier = Modifier.size(16.dp))
-                }
-
-                StudioActionButton(
-                    text = if (isDownloadingThis) "…" else "Import",
-                    variant = StudioButtonVariant.PRIMARY,
-                    enabled = downloadingTrackId == null,
-                    onClick = {
-                        haptic(AurisHaptics.CLICK)
-                        stopPreview()
-                        scope.launch {
-                            downloadingTrackId = track.id
-                            statusMessage = "Downloading ${track.title.take(24)}…"
-                            AudioSearchRepository.downloadPreviewToProject(context, projectId, track)
-                                .onSuccess { uri ->
-                                    onImportAudioUri(uri)
-                                    onDone()
-                                }
-                                .onFailure { err ->
-                                    statusMessage = null
-                                    searchError = err.message ?: "Download failed"
-                                }
-                            downloadingTrackId = null
+            if (currentResolved.relatedTracks.isNotEmpty()) {
+                Text(
+                    text = "Popular matching versions",
+                    style = typography.labelMedium,
+                    color = colors.textSecondary
+                )
+                currentResolved.relatedTracks.forEach { relTrack ->
+                    OnlineAudioTrackCard(
+                        track = relTrack,
+                        isPlaying = playingTrackId == relTrack.id,
+                        previewProgress = if (playingTrackId == relTrack.id) previewProgress else 0f,
+                        previewElapsedSec = if (playingTrackId == relTrack.id) previewElapsedSec else 0,
+                        previewTotalSec = if (playingTrackId == relTrack.id) previewTotalSec else 30,
+                        isDownloading = downloadingTrackId == relTrack.id,
+                        isAdded = relTrack.id in addedTrackIds,
+                        isBusy = downloadingTrackId != null,
+                        highlighted = false,
+                        onTogglePreview = { togglePreview(relTrack) },
+                        onAddTrack = { addTrackToProject(relTrack, closeAfterAdd = false) },
+                        onOpenYouTube = {
+                            AudioSearchRepository.openYouTubeSearch(context, relTrack.youtubeSearchQuery)
                         }
-                    }
+                    )
+                }
+            }
+        } else if (!isResolvingLink) {
+            StudioHintLine("Copy any video or music link from TikTok or YouTube, tap Paste Link (or Fetch), preview the song right here, and tap + Add to place it on your project timeline.")
+        }
+    } else {
+        // ── Popular Search Results List ───────────────────────────────────────
+        if (results.isNotEmpty() && !isSearching) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (popularFirst) "Popular results first (${results.size})" else "Search results (${results.size})",
+                    style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textSecondary
+                )
+                Text(
+                    text = "Tap Preview or + Add",
+                    style = typography.caption,
+                    color = colors.accent
                 )
             }
+
+            results.forEachIndexed { index, track ->
+                val isPlayingThis = playingTrackId == track.id
+                OnlineAudioTrackCard(
+                    track = track,
+                    isPlaying = isPlayingThis,
+                    previewProgress = if (isPlayingThis) previewProgress else 0f,
+                    previewElapsedSec = if (isPlayingThis) previewElapsedSec else 0,
+                    previewTotalSec = if (isPlayingThis) previewTotalSec else 30,
+                    isDownloading = downloadingTrackId == track.id,
+                    isAdded = track.id in addedTrackIds,
+                    isBusy = downloadingTrackId != null,
+                    highlighted = index == 0 && popularFirst,
+                    onTogglePreview = { togglePreview(track) },
+                    onAddTrack = { addTrackToProject(track, closeAfterAdd = false) },
+                    onOpenYouTube = { AudioSearchRepository.openYouTubeSearch(context, track.youtubeSearchQuery) }
+                )
+            }
+        } else if (!isSearching && searchError == null) {
+            StudioHintLine("Search any song or artist to see the most popular results first, or switch to TikTok / YT Link to import music directly from a link.")
         }
-    } else if (!isSearching && searchError == null) {
-        StudioHintLine("Search any song to preview and import straight onto your audio track, or open YouTube to find tracks and import saved audio files.")
+    }
+}
+
+@Composable
+private fun OnlineAudioTrackCard(
+    track: OnlineAudioTrack,
+    isPlaying: Boolean,
+    previewProgress: Float,
+    previewElapsedSec: Int,
+    previewTotalSec: Int,
+    isDownloading: Boolean,
+    isAdded: Boolean,
+    isBusy: Boolean,
+    highlighted: Boolean,
+    onTogglePreview: () -> Unit,
+    onAddTrack: () -> Unit,
+    onOpenYouTube: () -> Unit
+) {
+    val colors = AURIScutTheme.colors
+    val typography = AURIScutTheme.typography
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(StudioTokens.CardRadius))
+            .background(colors.surfaceElevated)
+            .border(
+                width = if (isPlaying || highlighted) 1.5.dp else 1.dp,
+                color = when {
+                    isPlaying -> colors.accent
+                    highlighted -> colors.accent.copy(alpha = 0.65f)
+                    else -> colors.borderSubtle
+                },
+                shape = RoundedCornerShape(StudioTokens.CardRadius)
+            )
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Album / Video Artwork with Play/Stop button
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.surface)
+                    .clickable { onTogglePreview() }
+                    .testTag("track_artwork_preview_${track.id}"),
+                contentAlignment = Alignment.Center
+            ) {
+                if (track.artworkUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = track.artworkUrl,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(colors.background.copy(alpha = 0.82f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                        contentDescription = if (isPlaying) "Stop preview" else "Play preview",
+                        tint = colors.accent,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            // Title, Popularity Badge, Artist & View Count
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(
+                                if (track.sourcePlatform == MusicSourcePlatform.TIKTOK) {
+                                    colors.accent.copy(alpha = 0.18f)
+                                } else {
+                                    colors.accentContainer
+                                }
+                            )
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = track.popularityBadge,
+                            style = typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                            color = colors.accent
+                        )
+                    }
+                    if (track.viewsLabel.isNotBlank()) {
+                        Text(
+                            text = track.viewsLabel,
+                            style = typography.caption.copy(fontSize = 10.sp),
+                            color = colors.textSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Text(
+                    text = track.title,
+                    style = typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Text(
+                    text = if (isPlaying) {
+                        "${track.artist} · Playing 0:${previewElapsedSec.toString().padStart(2, '0')} / 0:${previewTotalSec.toString().padStart(2, '0')}"
+                    } else {
+                        "${track.artist} · ${(track.durationMs / 1000).coerceAtLeast(15)}s"
+                    },
+                    style = typography.caption.copy(fontSize = 11.sp),
+                    color = if (isPlaying) colors.accent else colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Explicit Preview button
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 36.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (isPlaying) colors.accentContainer else colors.surface)
+                    .border(
+                        1.dp,
+                        if (isPlaying) colors.accent else colors.borderSubtle,
+                        RoundedCornerShape(9.dp)
+                    )
+                    .clickable { onTogglePreview() }
+                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                    .testTag("track_preview_button_${track.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.Headphones,
+                    contentDescription = if (isPlaying) "Stop preview" else "Preview song",
+                    tint = if (isPlaying) colors.accent else colors.textPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = if (isPlaying) "Stop" else "Preview",
+                    style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isPlaying) colors.accent else colors.textPrimary
+                )
+            }
+
+            // Explicit + Add to Project button
+            StudioActionButton(
+                text = when {
+                    isDownloading -> "…"
+                    isAdded -> "Added ✓"
+                    else -> "+ Add"
+                },
+                variant = StudioButtonVariant.PRIMARY,
+                enabled = !isBusy,
+                onClick = onAddTrack,
+                modifier = Modifier.testTag("track_add_button_${track.id}")
+            )
+        }
+
+        // Live audio preview progress bar when playing
+        if (isPlaying) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                LinearProgressIndicator(
+                    progress = { previewProgress.coerceIn(0f, 1f) },
+                    color = colors.accent,
+                    trackColor = colors.borderSubtle,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+                IconButton(
+                    onClick = onOpenYouTube,
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInNew,
+                        contentDescription = "Open in YouTube",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
     }
 }
 

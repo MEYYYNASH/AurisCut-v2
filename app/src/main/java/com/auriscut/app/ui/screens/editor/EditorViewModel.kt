@@ -596,7 +596,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         uri: Uri,
         isImage: Boolean,
         isAudio: Boolean,
-        asOverlay: Boolean = false
+        asOverlay: Boolean = false,
+        customLabel: String? = null
     ) {
         val project = _uiState.value.project ?: return
         viewModelScope.launch {
@@ -614,19 +615,33 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     asOverlay -> TrackType.OVERLAY
                     else -> TrackType.VIDEO
                 }
-                val trackIndex = project.tracks.indexOfFirst { it.type == targetTrackType }
-                if (trackIndex < 0) return@launch
-                val track = project.tracks[trackIndex]
+                val mutableTracks = project.tracks.toMutableList()
+                var trackIndex = mutableTracks.indexOfFirst { it.type == targetTrackType }
+                if (trackIndex < 0) {
+                    val createdTrack = Track(
+                        id = UUID.randomUUID().toString(),
+                        name = when (targetTrackType) {
+                            TrackType.AUDIO -> "Audio 1"
+                            TrackType.OVERLAY -> "Overlay 1"
+                            else -> "Video 1"
+                        },
+                        type = targetTrackType
+                    )
+                    mutableTracks.add(createdTrack)
+                    trackIndex = mutableTracks.lastIndex
+                }
+                val track = mutableTracks[trackIndex]
                 val insertAtMs = if (asOverlay || isAudio) {
                     _uiState.value.timelineState.playheadMs
                 } else {
                     track.clips.maxOfOrNull { it.startTimeMs + it.durationMs } ?: 0L
                 }
 
+                val displayLabel = customLabel?.takeIf { it.isNotBlank() } ?: probed.displayName
                 val newClip = Clip(
                     id = UUID.randomUUID().toString(),
                     mediaUri = probed.localUri,
-                    label = probed.displayName,
+                    label = displayLabel,
                     type = when {
                         isImage -> ClipType.IMAGE
                         isAudio -> ClipType.AUDIO
@@ -638,14 +653,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     waveform = probed.waveform
                 )
 
-                val updatedTracks = project.tracks.toMutableList()
-                updatedTracks[trackIndex] = track.copy(clips = (track.clips + newClip).sortedBy { it.startTimeMs })
+                mutableTracks[trackIndex] = track.copy(clips = (track.clips + newClip).sortedBy { it.startTimeMs })
                 val updatedProject = project.copy(
-                    tracks = updatedTracks,
+                    tracks = mutableTracks,
                     thumbnailPath = project.thumbnailPath ?: probed.thumbnailPath
                 )
                 commitProjectChange(updatedProject, selectedClipId = newClip.id)
-                showBanner("Added ${probed.displayName.take(18)}")
+                showBanner("Added ${displayLabel.take(24)}")
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = "Import failed: ${e.message}") }
             } finally {
