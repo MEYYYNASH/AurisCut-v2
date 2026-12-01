@@ -230,15 +230,15 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **Calm Bottom Sheet Studio Redesign**: Every tool, setting, picker, export workflow, and confirmation now opens in one unified bottom sheet with grab-handle snap heights (Compact / Half / Full 92%) — the 9:16 preview never jumps or shrinks
-            - **Peek Mode**: Dragging sliders in Effects, Filters, Adjust, Transform, Crop, or Mask gently fades the sheet so the preview shows straight through
-            - **Captions Form Sheet & Saved Presets**: Clean white caption pills with active-word soft-blue highlight, `Clean` / `Bold` / `Outline` style chips, reusable **Save style** presets persisted across projects, and tap-to-edit caption clips on the timeline
-            - **Keyframes Mini Timeline**: Interactive mini timeline strip inside the Keyframes sheet with one-tap diamond placement at the playhead
-            - **Undo Toast & Accessible Polish**: Removing a clip shows `"Clip removed · Undo"` instead of a blocking alert; Figtree typography with tabular timecodes, 44dp+ touch targets, track icons, and right-edge scroll fade on the tool bar
-            - **All Existing Studio Features Preserved**: 200 font styles + `.ttf`/`.otf` font import, multi-track ExoPlayer audio mixing, Media3 Transformer export & Share, and Telegram `@MeyyS2A` feedback
+            - **Foreground Service Background Export Notification**: Monitor live export progress with a progress bar in the Android notification shade and cancel exports directly from the notification
+            - **Timeline-Capped Bottom Sheets**: Bottom sheets now stay strictly within the timeline and toolbar area so the 9:16 video preview is always fully visible while editing
+            - **Motion Blur Studio & Expanded VFX**: Dedicated Motion Blur Studio with live animated mini preview strip, Blur Strength, Shutter Angle, Motion Angle, Samples (`4x` / `8x` / `16x`), one-tap **Generate motion blur** workflow, Peek Mode, and 23 categorized effects (`Motion`, `Cinema`, `Glitch`, `Retro`) with live preview & Media3 export parity
+            - **Crisp Vertical Music Waveforms**: Redesigned audio timeline clips with high-density vertical waveform bars and sleek song/duration pill badges
+            - **5 Clean Studio Themes**: Switch between `Midnight`, `Daylight`, `Ember`, `Forest`, and `Nordic` right inside Editor Project Settings or App Settings
+            - **Song Search & YouTube Audio Import**: Search tracks online with instant in-sheet preview and one-tap `.m4a` download straight to the timeline, plus direct YouTube search and local audio import
 
             ### Improvements
-            - `versionCode = 11`, `versionName = 2.0.0`
+            - `versionCode = 12`, `versionName = 2.0.1`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

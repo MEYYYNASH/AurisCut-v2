@@ -14,14 +14,14 @@
 |---|---|
 | Video Editing | Trim edges, Split at playhead, Duplicate, Delete & Ripple Delete, Close Gaps, Freeze Frame, Replace Media, Speed (`0.25x`–`4x`), Reverse flag, Rotate 90°, Flip H/V |
 | Color Grading | 8 Presets (Vivid, Cinema, Golden, Arctic, Vintage, Mono, Moody, Crisp), Auto Color, Reset, Hold-to-Compare, Brightness, Contrast, Saturation, Exposure, Temp, Tint, Highlights, Shadows, Sharpen, Fade, Vignette, Grain |
-| Effects & Transform | 16 VFX effects with intensity controls, Position/Scale/Rotation/Opacity sliders, Blend modes |
+| Effects & Motion Blur | Motion Blur Studio (mini animated preview, strength/shutter/angle/samples, one-tap Generate motion blur) + 23 categorized VFX (`Motion`, `Cinema`, `Glitch`, `Retro`), Position/Scale/Rotation/Opacity sliders, Blend modes |
 | Transitions | 18 transitions (Fade, Dissolve, Crossfade, Zoom, Slide, Spin, Whip Pan, Warp, etc.) with duration control |
 | Keyframes | Timeline keyframe interpolation engine (`KeyframeEngine`) supporting Linear, Ease In, Ease Out, Ease In-Out, and Cubic Bezier curves + Copy/Paste |
-| Text & Captions | Styled text overlays, color swatches, text animations, SRT/VTT subtitle import & SRT export |
-| Audio | Waveform extraction (`MediaCodec`), Volume & Fade In/Out sliders, Extract Audio to `A1`, Voiceover mic recorder, built-in offline WAV SFX generator (`Pop`, `Whoosh`, `Chime`, `Riser`, `Click`) |
+| Text & Captions | 200 font styles + `.ttf`/`.otf` font import, styled captions with active-word highlight & saved presets, SRT/VTT import & export |
+| Audio | High-density vertical waveforms, Song Search & YouTube audio import, Volume & Fade In/Out sliders, Extract Audio to `A1`, Voiceover mic recorder, built-in offline WAV SFX generator |
+| Themes & UI | 5 clean Studio Themes (`Midnight`, `Daylight`, `Ember`, `Forest`, `Nordic`), timeline-capped bottom sheets with Peek Mode |
 | Timeline | Multi-track (`VIDEO`, `OVERLAY`, `TEXT`, `SUBTITLE`, `AUDIO`, `SFX`, `VOICEOVER`), pinch-to-zoom, edge/playhead/marker snapping with visual guide lines, track Mute/Lock/Hide |
-| AI Studio | Planned roadmap tools marked **Coming Soon** (no cloud/model backend connected yet) |
-| Export UI | MP4/MOV/WebM, H.264/H.265/AV1, 480p–4K, 24–120 fps settings + social presets (uses simulated export progress; full Media3 Transformer composition on roadmap) |
+| Export | Media3 Transformer MP4/MOV/WebM export (480p–4K, 24–120 fps) + Background Foreground Service export with system-shade progress bar and Cancel action |
 
 ## Architecture
 
@@ -29,15 +29,19 @@
 app/src/main/java/com/auriscut/app/
 ├── data/
 │   ├── model/         Models.kt (Project, Track, Clip, ColorGrade, Keyframe, ExportSettings…)
-│   └── repository/    ProjectRepository.kt (JSON), SettingsRepository.kt (DataStore)
+│   └── repository/    ProjectRepository.kt (JSON), SettingsRepository.kt (DataStore), AudioSearchRepository.kt
 ├── engine/
 │   ├── KeyframeEngine.kt   Keyframe timeline interpolation & easing curves
+│   ├── MediaExportEngine.kt Media3 Transformer video/audio/VFX/motion-blur export
 │   ├── MediaManager.kt     Media import, MediaMetadataRetriever probe, freeze frames, MediaCodec waveforms, WAV SFX synthesis
 │   └── SubtitleParser.kt   SRT & WebVTT subtitle parser/serializer
+├── service/
+│   └── BackgroundExportService.kt Foreground service with live progress notification & cancel action
 ├── navigation/
 │   └── AURISNavGraph.kt    Compose Navigation routes
 └── ui/
-    ├── theme/              AURIScutTheme.kt
+    ├── theme/              AURIScutTheme.kt (5 studio themes)
+    ├── components/         StudioBottomSheet.kt (timeline-capped bottom sheet system)
     └── screens/
         ├── home/           HomeScreen + HomeViewModel
         ├── projects/       ProjectsScreen (All / Drafts / Archived / Trash)
@@ -48,9 +52,10 @@ app/src/main/java/com/auriscut/app/
         ├── export/         ExportScreen
         └── editor/
             ├── EditorScreen.kt + EditorViewModel.kt (40-step undo/redo, autosave)
-            ├── preview/    VideoPreviewView.kt (ExoPlayer + live overlays + safe zones)
-            ├── timeline/   TimelineView.kt (multi-track Canvas timeline)
-            └── panels/     ToolPanelContent.kt (Color, Effects, Text, Audio, Transform, Keyframes…)
+            ├── preview/    VideoPreviewView.kt (ExoPlayer + live VFX/motion blur + safe zones)
+            ├── timeline/   TimelineView.kt (multi-track Canvas timeline & crisp audio waveforms)
+            ├── sheets/     EditorSheets.kt (Export, Project Settings, Captions, Song Search, Pickers)
+            └── panels/     ToolPanelContent.kt (Motion Blur Studio, Effects, Color, Text, Audio, Transform, Keyframes…)
 ```
 
 ## Build & Release
@@ -66,6 +71,6 @@ app/src/main/java/com/auriscut/app/
 Pushing commits to `main` or pushing a `v*` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml) to build both APKs and publish a GitHub Release on `v*` tags:
 
 ```bash
-git tag v2.0.0
-git push origin v2.0.0
+git tag v2.0.1
+git push origin v2.0.1
 ```

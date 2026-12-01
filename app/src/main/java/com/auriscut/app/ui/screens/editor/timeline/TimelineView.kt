@@ -95,11 +95,6 @@ private const val RULER_HEIGHT_DP = 40
 private const val TRACK_LABEL_WIDTH_DP = 52
 private const val DEFAULT_PX_PER_SEC = 84f
 
-private val PlayheadBlue = StudioTokens.Accent
-private val TimelineMatteDark = StudioTokens.Bg
-private val ActionCardDark = StudioTokens.Raised
-private val AudioWaveBlue = StudioTokens.Accent
-
 @Composable
 fun TimelineView(
     project: Project?,
@@ -141,8 +136,9 @@ fun TimelineView(
     val pxPerMs = DEFAULT_PX_PER_SEC * timelineState.zoom / 1000f
     val currentZoom by rememberUpdatedState(timelineState.zoom)
 
-    val canvasBg = if (colors.isLight) colors.surface else TimelineMatteDark
-    val cardBg = if (colors.isLight) colors.surfaceElevated else ActionCardDark
+    val canvasBg = colors.background
+    val cardBg = colors.surfaceElevated
+    val accent = colors.accent
 
     var timelineWidthPx by remember { mutableStateOf(0) }
     var showAllTracks by remember { mutableStateOf(false) }
@@ -335,7 +331,7 @@ fun TimelineView(
                     }
                 }
 
-                // Snap guide vertical dashed line (single soft blue accent)
+                // Snap guide vertical dashed line (active theme accent)
                 timelineState.snapGuideMs?.let { snapMs ->
                     val snapX = snapMs * pxPerMs
                     val snapXDp = with(density) { snapX.toDp() }
@@ -346,7 +342,7 @@ fun TimelineView(
                             .height(totalHeightDp)
                     ) {
                         drawLine(
-                            color = PlayheadBlue,
+                            color = accent,
                             start = Offset(0f, 0f),
                             end = Offset(0f, size.height),
                             strokeWidth = 2.5f,
@@ -355,7 +351,7 @@ fun TimelineView(
                     }
                 }
 
-                // Clean Soft-Blue Playhead (no glow)
+                // Clean Theme-Accent Playhead (zero glow)
                 val playheadX = timelineState.playheadMs * pxPerMs
                 val playheadXDp = with(density) { playheadX.toDp() }
                 val latestPlayhead by rememberUpdatedState(timelineState.playheadMs)
@@ -367,7 +363,7 @@ fun TimelineView(
                         .offset(x = playheadXDp, y = 26.dp)
                         .width(2.dp)
                         .height((totalHeightDp - 26.dp).coerceAtLeast(40.dp))
-                        .background(PlayheadBlue)
+                        .background(accent)
                 )
 
                 // Draggable Playhead Cap
@@ -393,7 +389,7 @@ fun TimelineView(
                         modifier = Modifier
                             .size(width = 24.dp, height = 14.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(PlayheadBlue)
+                            .background(accent)
                     )
                     Canvas(modifier = Modifier.size(width = 8.dp, height = 5.dp)) {
                         val tri = Path().apply {
@@ -402,7 +398,7 @@ fun TimelineView(
                             lineTo(size.width / 2f, size.height)
                             close()
                         }
-                        drawPath(tri, PlayheadBlue)
+                        drawPath(tri, accent)
                     }
                 }
             }
@@ -487,10 +483,10 @@ private fun TrackIconRailCell(
             .fillMaxWidth()
             .height(heightDp.dp)
             .clip(RoundedCornerShape(StudioTokens.ClipRadius))
-            .background(if (showControls || hasStatus) cardBg else StudioTokens.Surface)
+            .background(if (showControls || hasStatus) cardBg else colors.surface)
             .border(
                 1.dp,
-                if (showControls) PlayheadBlue else StudioTokens.Line,
+                if (showControls) colors.accent else colors.borderSubtle,
                 RoundedCornerShape(StudioTokens.ClipRadius)
             )
             .clickable(onClick = onToggleControls)
@@ -501,7 +497,7 @@ private fun TrackIconRailCell(
         Icon(
             imageVector = trackIcon,
             contentDescription = trackDescription,
-            tint = if (showControls) PlayheadBlue else colors.textSecondary,
+            tint = if (showControls) colors.accent else colors.textSecondary,
             modifier = Modifier.size(17.dp)
         )
         if (showControls || hasStatus) {
@@ -516,7 +512,7 @@ private fun TrackIconRailCell(
                 Icon(
                     if (track.isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
                     contentDescription = "Lock track",
-                    tint = if (track.isLocked) PlayheadBlue else colors.textTertiary,
+                    tint = if (track.isLocked) colors.accent else colors.textTertiary,
                     modifier = Modifier.size(12.dp).clickable(onClick = onLock)
                 )
                 Icon(
@@ -570,8 +566,8 @@ private fun TimelineControls(
                 label = if (selectedClipMuted) "Unmute" else "Mute",
                 icon = if (selectedClipMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                 enabled = true,
-                tint = if (selectedClipMuted) PlayheadBlue else colors.textPrimary,
-                bg = if (selectedClipMuted) StudioTokens.AccentSoft else cardBg,
+                tint = if (selectedClipMuted) colors.accent else colors.textPrimary,
+                bg = if (selectedClipMuted) colors.accentContainer else cardBg,
                 onClick = onToggleClipMute,
                 tag = "timeline_mute_clip"
             )
@@ -582,10 +578,10 @@ private fun TimelineControls(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(StudioTokens.ChipRadius))
-                .background(if (isSnapping) StudioTokens.AccentSoft else cardBg)
+                .background(if (isSnapping) colors.accentContainer else cardBg)
                 .border(
                     1.dp,
-                    if (isSnapping) PlayheadBlue else StudioTokens.Line,
+                    if (isSnapping) colors.accent else colors.borderSubtle,
                     RoundedCornerShape(StudioTokens.ChipRadius)
                 )
                 .clickable(onClick = onToggleSnapping)
@@ -596,13 +592,13 @@ private fun TimelineControls(
                 Icon(
                     Icons.Outlined.GridOn,
                     contentDescription = "Snap",
-                    tint = if (isSnapping) PlayheadBlue else colors.textSecondary,
+                    tint = if (isSnapping) colors.accent else colors.textSecondary,
                     modifier = Modifier.size(13.dp)
                 )
                 Text(
                     "Snap",
                     style = typography.labelSmall,
-                    color = if (isSnapping) PlayheadBlue else colors.textSecondary
+                    color = if (isSnapping) colors.accent else colors.textSecondary
                 )
             }
         }
@@ -611,15 +607,15 @@ private fun TimelineControls(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(StudioTokens.ChipRadius))
-                    .background(if (showAllTracks) StudioTokens.AccentSoft else cardBg)
-                    .border(1.dp, if (showAllTracks) PlayheadBlue else StudioTokens.Line, RoundedCornerShape(StudioTokens.ChipRadius))
+                    .background(if (showAllTracks) colors.accentContainer else cardBg)
+                    .border(1.dp, if (showAllTracks) colors.accent else colors.borderSubtle, RoundedCornerShape(StudioTokens.ChipRadius))
                     .clickable(onClick = onToggleAllTracks)
                     .padding(horizontal = 9.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = if (showAllTracks) "Focus" else "+$hiddenTrackCount tracks",
                     style = typography.labelSmall,
-                    color = if (showAllTracks) PlayheadBlue else colors.textSecondary
+                    color = if (showAllTracks) colors.accent else colors.textSecondary
                 )
             }
         }
@@ -770,7 +766,7 @@ private fun TimelineRuler(
             }
             drawPath(
                 path = path,
-                color = if (marker.isBeatMarker) colors.warning else PlayheadBlue
+                color = if (marker.isBeatMarker) colors.warning else colors.accent
             )
         }
     }
@@ -798,7 +794,7 @@ private fun TrackRow(
     val isTextTrack = track.type == TrackType.TEXT || track.type == TrackType.SUBTITLE
     val isOverlayTrack = track.type == TrackType.OVERLAY
 
-    val clipSurface = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
+    val clipSurface = colors.surfaceElevated
 
     Box(
         modifier = modifier
@@ -818,19 +814,20 @@ private fun TrackRow(
 
                 val borderColor by animateColorAsState(
                     targetValue = when {
-                        isSelected -> PlayheadBlue
-                        else -> StudioTokens.Line2
+                        isSelected -> colors.accent
+                        isAudioTrack -> colors.accent.copy(alpha = 0.34f)
+                        else -> colors.border
                     },
                     animationSpec = tween(160),
                     label = "clipBorder"
                 )
 
                 val clipBgColor = when {
-                    isSelected -> StudioTokens.AccentSoft
+                    isAudioTrack -> if (isSelected) colors.accent.copy(alpha = 0.22f) else colors.accent.copy(alpha = 0.12f)
+                    isSelected -> colors.accentContainer
                     isVideoTrack -> clipSurface
-                    isAudioTrack -> StudioTokens.Surface
-                    isTextTrack -> StudioTokens.Raised
-                    else -> StudioTokens.Surface
+                    isTextTrack -> colors.surfaceElevated
+                    else -> colors.surface
                 }
 
                 Box(
@@ -920,32 +917,61 @@ private fun TrackRow(
                         }
                     }
 
-                    // ── AUDIO / SFX / VOICEOVER: Bottom-anchored Emerald-Teal Waveform ──
+                    // ── AUDIO / SFX / VOICEOVER: Crisp High-Density Vertical Studio Waveform ──
                     if (isAudioTrack && showWaveforms) {
-                        val peaks = remember(clip.id, clip.waveform) {
-                            if (clip.waveform.isNotEmpty()) clip.waveform
-                            else List(48) { i ->
-                                val progress = i / 47f
-                                val base = 0.18f + 0.65f * progress
-                                (base * (0.45f + 0.55f * kotlin.math.abs(kotlin.math.sin((i + clip.id.hashCode()) * 0.72)).toFloat())).coerceIn(0.10f, 0.95f)
+                        val rawPeaks = remember(clip.id, clip.waveform) {
+                            if (clip.waveform.size >= 8) clip.waveform
+                            else List(96) { i ->
+                                val seed = kotlin.math.abs(clip.id.hashCode()) % 31
+                                val phrase = 0.42f + 0.36f * kotlin.math.sin((i + seed) * 0.22).toFloat()
+                                val beat = 0.28f + 0.72f * kotlin.math.abs(kotlin.math.sin((i + seed * 3) * 0.78)).toFloat()
+                                val transient = if (i % 7 == 0) 0.22f else 0f
+                                (phrase * beat + transient).coerceIn(0.14f, 0.96f)
                             }
                         }
+                        val waveColor = if (clip.isMuted || track.isMuted) {
+                            colors.textTertiary.copy(alpha = 0.35f)
+                        } else {
+                            colors.accent.copy(alpha = if (isSelected) 0.84f else 0.62f)
+                        }
+                        val baselineColor = colors.accent.copy(alpha = 0.20f)
+
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .padding(horizontal = if (isSelected) 16.dp else 6.dp, vertical = 4.dp)
                         ) {
-                            val barSlot = (size.width / peaks.size.coerceAtLeast(1)).coerceAtLeast(3f)
-                            val barW = (barSlot * 0.56f).coerceAtLeast(1.8f)
-                            val maxBarHeight = size.height * 0.68f
-                            peaks.forEachIndexed { idx, amp ->
-                                val barH = (amp.coerceIn(0.08f, 1f) * maxBarHeight)
-                                val x = idx * barSlot
-                                val top = size.height - barH
+                            val barW = 2.dp.toPx()
+                            val gap = 2.dp.toPx()
+                            val step = barW + gap
+                            val barCount = (size.width / step).toInt().coerceIn(8, 320)
+                            val centerY = size.height * 0.64f
+                            val maxHalfH = (size.height * 0.34f).coerceAtLeast(3.dp.toPx())
+
+                            // Subtle center horizon hairline
+                            drawLine(
+                                color = baselineColor,
+                                start = Offset(0f, centerY),
+                                end = Offset(size.width, centerY),
+                                strokeWidth = 1f
+                            )
+
+                            val srcSize = rawPeaks.size.coerceAtLeast(1)
+                            for (i in 0 until barCount) {
+                                val srcPos = (i.toFloat() / barCount.toFloat()) * (srcSize - 1).coerceAtLeast(1)
+                                val lo = srcPos.toInt().coerceIn(0, srcSize - 1)
+                                val hi = (lo + 1).coerceIn(0, srcSize - 1)
+                                val frac = srcPos - lo
+                                val baseAmp = rawPeaks[lo] * (1f - frac) + rawPeaks[hi] * frac
+                                // Add subtle micro-variation so stretched songs stay razor-sharp & lively
+                                val micro = 0.82f + 0.18f * kotlin.math.abs(kotlin.math.sin(i * 1.37)).toFloat()
+                                val amp = (baseAmp * micro).coerceIn(0.12f, 1f)
+                                val halfH = (amp * maxHalfH).coerceAtLeast(1.8.dp.toPx())
+                                val x = i * step
                                 drawRoundRect(
-                                    color = AudioWaveBlue.copy(alpha = 0.45f),
-                                    topLeft = Offset(x, top),
-                                    size = Size(barW, barH),
+                                    color = waveColor,
+                                    topLeft = Offset(x, centerY - halfH),
+                                    size = Size(barW, halfH * 2f),
                                     cornerRadius = CornerRadius(barW / 2f, barW / 2f)
                                 )
                             }
@@ -1008,14 +1034,14 @@ private fun TrackRow(
                                     Text(
                                         text = "${String.format("%.1f", clip.speed)}x",
                                         style = typography.mono.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                                        color = PlayheadBlue
+                                        color = colors.accent
                                     )
                                 }
                                 if (clip.transition != null) {
                                     Icon(
                                         Icons.Outlined.AutoAwesomeMotion,
                                         contentDescription = null,
-                                        tint = PlayheadBlue,
+                                        tint = colors.accent,
                                         modifier = Modifier.size(10.dp)
                                     )
                                 }
@@ -1023,58 +1049,50 @@ private fun TrackRow(
                         }
 
                         isAudioTrack -> {
-                            // Emerald-teal audio pill: ♪ Background Music + muted badge
+                            // Sleek top-left translucent song pill floating cleanly above the waveform bars
                             Row(
                                 modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .fillMaxWidth()
-                                    .padding(horizontal = if (isSelected) 16.dp else 10.dp),
+                                    .align(Alignment.TopStart)
+                                    .padding(start = if (isSelected) 16.dp else 6.dp, top = 4.dp, end = 6.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(colors.background.copy(alpha = 0.72f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.weight(1f, fill = false)
-                                ) {
-                                    Icon(
-                                        imageVector = when (track.type) {
-                                            TrackType.VOICEOVER -> Icons.Outlined.Mic
-                                            TrackType.SFX -> Icons.Outlined.GraphicEq
-                                            else -> Icons.Outlined.MusicNote
-                                        },
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = clipLabel,
-                                        style = typography.labelSmall.copy(
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(
+                                    imageVector = when (track.type) {
+                                        TrackType.VOICEOVER -> Icons.Outlined.Mic
+                                        TrackType.SFX -> Icons.Outlined.GraphicEq
+                                        else -> Icons.Outlined.MusicNote
+                                    },
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = clipLabel,
+                                    style = typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 150.dp)
+                                )
                                 if (clipWidthDp >= 120.dp) {
-                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = if (clip.isMuted || track.isMuted) "Muted" else formatShortDuration(clip.durationMs),
-                                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.SemiBold),
-                                        color = Color(0xFF071B19),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color.White.copy(alpha = 0.90f))
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                                        color = if (clip.isMuted || track.isMuted) StudioTokens.DangerText else colors.textSecondary
                                     )
                                 }
                             }
                         }
 
                         isTextTrack -> {
-                            // Violet-indigo Text pill: T Text Here
+                            // Clean neutral text/caption pill
                             Row(
                                 modifier = Modifier
                                     .align(Alignment.CenterStart)
@@ -1086,7 +1104,7 @@ private fun TrackRow(
                                 Icon(
                                     if (track.type == TrackType.SUBTITLE) Icons.Outlined.ClosedCaption else Icons.Outlined.Title,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = colors.accent,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
@@ -1095,7 +1113,7 @@ private fun TrackRow(
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = Color.White,
+                                    color = colors.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )

@@ -30,6 +30,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import android.os.Build
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
@@ -374,7 +376,7 @@ fun VideoPreviewView(
         ) {
             // Aspect-ratio matched preview card with mode-aware hand gestures
             val stageShape = RoundedCornerShape(StudioTokens.CardRadius)
-            val stageLine = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
+            val stageLine = colors.borderSubtle
             var stageSize by remember { mutableStateOf(IntSize(1, 1)) }
             val latestSelectedClip by rememberUpdatedState(selectedClip)
             val latestActiveVideoClip by rememberUpdatedState(activeVideoClip)
@@ -387,7 +389,7 @@ fun VideoPreviewView(
                     .aspectRatio(ratioFloat, matchHeightConstraintsFirst = true)
                     .onSizeChanged { stageSize = it }
                     .clip(stageShape)
-                    .background(StudioTokens.Surface)
+                    .background(colors.surface)
                     .border(
                         width = 1.dp,
                         color = stageLine,
@@ -483,9 +485,31 @@ fun VideoPreviewView(
                         else -> RectangleShape
                     }
 
+                    val shakeIntensity = if (isComparing) 0f else {
+                        activeVideoClip.effects.firstOrNull { it.effectType == EffectType.SHAKE }?.intensity ?: 0f
+                    }
+                    val blurDp = if (isComparing) 0.dp else {
+                        val mb = activeVideoClip.motionBlurStrength * (activeVideoClip.motionBlurShutterAngle / 180f)
+                        val fxBlur = activeVideoClip.effects
+                            .filter {
+                                it.effectType == EffectType.BLUR ||
+                                    it.effectType == EffectType.MOTION_BLUR ||
+                                    it.effectType == EffectType.RADIAL_BLUR ||
+                                    it.effectType == EffectType.ZOOM_BLUR
+                            }
+                            .maxOfOrNull { it.intensity } ?: 0f
+                        val combined = maxOf(mb, fxBlur)
+                        if (combined > 0.02f) (combined * 10f).dp else 0.dp
+                    }
+
                     val transformMod = Modifier
                         .fillMaxSize()
                         .clip(maskClipShape)
+                        .then(
+                            if (blurDp > 0.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                Modifier.blur(blurDp)
+                            } else Modifier
+                        )
                         .graphicsLayer {
                             var sX = previewZoom
                             var sY = previewZoom
@@ -518,6 +542,12 @@ fun VideoPreviewView(
                                     ClipAnimation.SLIDE_UP -> tY += (1f - animEase) * 140f * animAmp
                                     ClipAnimation.SLIDE_LEFT -> tX += (1f - animEase) * 140f * animAmp
                                     ClipAnimation.SWING -> rot += kotlin.math.sin(animEase * Math.PI).toFloat() * 8f * animAmp
+                                }
+                                if (shakeIntensity > 0.02f) {
+                                    val phase = playheadMs * 0.045
+                                    tX += (kotlin.math.sin(phase * 1.7) * 14f * shakeIntensity).toFloat()
+                                    tY += (kotlin.math.cos(phase * 2.3) * 11f * shakeIntensity).toFloat()
+                                    rot += (kotlin.math.sin(phase * 1.1) * 2.5f * shakeIntensity).toFloat()
                                 }
                             }
                             translationX = tX
@@ -584,6 +614,15 @@ fun VideoPreviewView(
                             modifier = Modifier.fillMaxSize()
                         )
                     }
+
+                    // Live Studio VFX & Motion Blur Preview Overlay
+                    if (!isComparing && (activeVideoClip.effects.isNotEmpty() || activeVideoClip.motionBlurStrength > 0.02f)) {
+                        LiveVfxEffectsOverlay(
+                            clip = activeVideoClip,
+                            playheadMs = playheadMs,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else {
                     // Calm empty preview: single "Import video" button in upper-center so lower-third caption pill never overlaps
                     Box(
@@ -601,7 +640,7 @@ fun VideoPreviewView(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
                                     .clip(RoundedCornerShape(StudioTokens.PillRadius))
-                                    .background(if (colors.isLight) colors.accent else StudioTokens.Accent)
+                                    .background(colors.accent)
                                     .then(if (onImportTap != null) Modifier.clickable { onImportTap() } else Modifier)
                                     .padding(horizontal = 18.dp, vertical = 10.dp)
                                     .testTag("preview_import_video_button"),
@@ -611,19 +650,19 @@ fun VideoPreviewView(
                                 Icon(
                                     Icons.Outlined.VideoLibrary,
                                     contentDescription = null,
-                                    tint = if (colors.isLight) Color.White else StudioTokens.Ink,
+                                    tint = colors.onAccent,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "Import video",
                                     style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = if (colors.isLight) Color.White else StudioTokens.Ink
+                                    color = colors.onAccent
                                 )
                             }
                             Text(
                                 text = "${aspect.label} · ${project?.resolution?.label ?: "1080p"}",
                                 style = typography.mono.copy(fontSize = 11.sp),
-                                color = StudioTokens.Muted
+                                color = colors.textSecondary
                             )
                         }
                     }
@@ -1474,6 +1513,174 @@ private fun LiveFilterLookOverlay(
                         )
                     )
             )
+        }
+    }
+}
+
+@Composable
+private fun LiveVfxEffectsOverlay(
+    clip: Clip,
+    playheadMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val mbStrength = maxOf(
+        clip.motionBlurStrength,
+        clip.effects.firstOrNull { it.effectType == EffectType.MOTION_BLUR }?.intensity ?: 0f
+    ).coerceIn(0f, 1f)
+    val shutterScale = (clip.motionBlurShutterAngle / 180f).coerceIn(0.25f, 2f)
+    val dirRad = Math.toRadians(clip.motionBlurDirectionDeg.toDouble())
+    val dxDir = kotlin.math.cos(dirRad).toFloat()
+    val dyDir = kotlin.math.sin(dirRad).toFloat()
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        // 1. Directional Motion Blur streaks preview
+        if (mbStrength > 0.02f) {
+            val streakLen = (w * 0.14f * mbStrength * shutterScale).coerceAtLeast(8f)
+            val streakCount = (10 + clip.motionBlurSamples).coerceIn(12, 28)
+            val phaseShift = ((playheadMs % 400L) / 400f) * 0.12f
+            for (i in 0 until streakCount) {
+                val t = (i.toFloat() / streakCount + phaseShift) % 1f
+                val sx = ((i * 73) % 100) / 100f * w
+                val sy = t * h
+                drawLine(
+                    color = Color.White.copy(alpha = (0.09f * mbStrength).coerceAtMost(0.16f)),
+                    start = Offset(sx - dxDir * streakLen, sy - dyDir * streakLen),
+                    end = Offset(sx + dxDir * streakLen, sy + dyDir * streakLen),
+                    strokeWidth = (1.5f + mbStrength * 3f)
+                )
+            }
+        }
+
+        clip.effects.forEach { fx ->
+            val k = fx.intensity.coerceIn(0f, 1f)
+            if (k <= 0.02f) return@forEach
+            when (fx.effectType) {
+                EffectType.RADIAL_BLUR, EffectType.ZOOM_BLUR -> {
+                    val rays = 24
+                    val innerR = minOf(w, h) * 0.22f
+                    val outerR = maxOf(w, h) * 0.72f
+                    for (i in 0 until rays) {
+                        val angle = (i.toFloat() / rays) * Math.PI * 2.0
+                        val cosA = kotlin.math.cos(angle).toFloat()
+                        val sinA = kotlin.math.sin(angle).toFloat()
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.08f * k),
+                            start = Offset(cx + cosA * innerR, cy + sinA * innerR),
+                            end = Offset(cx + cosA * outerR, cy + sinA * outerR),
+                            strokeWidth = 2.5f * k + 1f
+                        )
+                    }
+                }
+
+                EffectType.BLOOM, EffectType.GLOW, EffectType.DREAMY_HAZE -> {
+                    val tint = when (fx.effectType) {
+                        EffectType.DREAMY_HAZE -> Color(0xFFDCEBFF)
+                        else -> Color(0xFFFFF6E5)
+                    }
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(tint.copy(alpha = 0.24f * k), Color.Transparent),
+                            center = Offset(cx, cy * 0.85f),
+                            radius = maxOf(w, h) * 0.75f
+                        )
+                    )
+                }
+
+                EffectType.HALATION -> {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color.Transparent, Color(0xFFFF4D2E).copy(alpha = 0.22f * k)),
+                            center = Offset(cx, cy),
+                            radius = maxOf(w, h) * 0.68f
+                        )
+                    )
+                }
+
+                EffectType.LENS_FLARE, EffectType.LIGHT_LEAK -> {
+                    val leakColor = if (fx.effectType == EffectType.LIGHT_LEAK) Color(0xFFFF7A2F) else Color(0xFFAAD4FF)
+                    drawRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(leakColor.copy(alpha = 0.34f * k), Color.Transparent),
+                            start = Offset(0f, 0f),
+                            end = Offset(w * 0.75f, h * 0.65f)
+                        )
+                    )
+                    if (fx.effectType == EffectType.LENS_FLARE) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.22f * k),
+                            radius = minOf(w, h) * 0.14f,
+                            center = Offset(w * 0.32f, h * 0.28f),
+                            style = Stroke(width = 2.dp.toPx())
+                        )
+                    }
+                }
+
+                EffectType.CHROMATIC_ABERRATION, EffectType.RGB_SPLIT -> {
+                    val edgeW = (6.dp.toPx() * k).coerceAtLeast(2f)
+                    drawRect(Color(0xFF00E5FF).copy(alpha = 0.26f * k), Offset.Zero, Size(edgeW, h))
+                    drawRect(Color(0xFFFF2E63).copy(alpha = 0.26f * k), Offset(w - edgeW, 0f), Size(edgeW, h))
+                }
+
+                EffectType.GLITCH, EffectType.DISTORTION -> {
+                    val step = (playheadMs / 110L).toInt()
+                    for (b in 0 until 4) {
+                        val y = (((step * 37 + b * 89) % 100) / 100f) * h
+                        val bh = (4.dp.toPx() + (b * 2).dp.toPx()) * k
+                        drawRect(
+                            color = if (b % 2 == 0) Color(0xFF00E5FF).copy(alpha = 0.22f * k) else Color(0xFFFF3366).copy(alpha = 0.18f * k),
+                            topLeft = Offset(0f, y),
+                            size = Size(w, bh)
+                        )
+                    }
+                }
+
+                EffectType.FLASH -> {
+                    val pulse = kotlin.math.abs(kotlin.math.sin(playheadMs * 0.012)).toFloat()
+                    drawRect(Color.White.copy(alpha = (pulse * pulse * 0.42f * k).coerceIn(0f, 0.45f)))
+                }
+
+                EffectType.VHS, EffectType.CRT_SCANLINE -> {
+                    val lineGap = 4.dp.toPx()
+                    var y = 0f
+                    val alpha = (0.20f * k).coerceIn(0.04f, 0.28f)
+                    while (y < h) {
+                        drawLine(Color.Black.copy(alpha = alpha), Offset(0f, y), Offset(w, y), strokeWidth = 1.2f)
+                        y += lineGap
+                    }
+                    if (fx.effectType == EffectType.VHS) {
+                        val trackY = ((playheadMs % 2400L) / 2400f) * h
+                        drawRect(Color.White.copy(alpha = 0.14f * k), Offset(0f, trackY), Size(w, 4.dp.toPx()))
+                    }
+                }
+
+                EffectType.FILM_GRAIN, EffectType.NOISE -> {
+                    val seed = (playheadMs / 60L).toInt()
+                    val count = (45 * k).toInt().coerceIn(10, 60)
+                    for (i in 0 until count) {
+                        val gx = (((i * 97 + seed * 31) % 997) / 997f) * w
+                        val gy = (((i * 53 + seed * 67) % 991) / 991f) * h
+                        drawCircle(
+                            color = if (i % 2 == 0) Color.White.copy(alpha = 0.22f * k) else Color.Black.copy(alpha = 0.22f * k),
+                            radius = 1.2f,
+                            center = Offset(gx, gy)
+                        )
+                    }
+                }
+
+                EffectType.EDGE_GLOW -> {
+                    drawRect(
+                        color = Color(0xFF6BA6FF).copy(alpha = 0.45f * k),
+                        style = Stroke(width = (3.dp.toPx() * k).coerceAtLeast(1.5f))
+                    )
+                }
+
+                else -> Unit
+            }
         }
     }
 }

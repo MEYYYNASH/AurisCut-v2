@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -68,8 +69,8 @@ fun EditorScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    val bg = if (colors.isLight) colors.background else StudioTokens.Bg
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val bg = colors.background
+    val accent = colors.accent
 
     LaunchedEffect(projectId) { viewModel.loadProject(projectId) }
 
@@ -179,6 +180,27 @@ fun EditorScreen(
         if (granted) toggleVoiceover()
     }
 
+    // Android 13+ notification permission for Background Export Foreground Service progress bar
+    var pendingExportSettings by remember { mutableStateOf<ExportSettings?>(null) }
+    val notifPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+        val settings = pendingExportSettings
+        pendingExportSettings = null
+        if (settings != null) {
+            viewModel.startQuickExport(settings)
+        }
+    }
+
+    fun launchBackgroundExport(settings: ExportSettings) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingExportSettings = settings
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.startQuickExport(settings)
+        }
+    }
+
     fun handleVoiceoverClick() {
         if (isRecordingVoiceover) {
             toggleVoiceover()
@@ -244,7 +266,7 @@ fun EditorScreen(
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth().height(2.dp),
                     color = accent,
-                    trackColor = StudioTokens.Surface
+                    trackColor = colors.surface
                 )
             }
 
@@ -352,14 +374,16 @@ fun EditorScreen(
             }
         }
 
-        // ── Unified Bottom Sheet System (One Sheet at a Time, Slides Over Timeline & Tool Bar) ──
+        // ── Unified Bottom Sheet System (Capped strictly at Timeline height — never covers preview) ──
         val sheet = uiState.activeSheet
         val sheetMeta = remember(sheet) {
             when (sheet) {
                 is EditorSheet.Tool -> Triple(
                     toolPanelTitle(sheet.panel),
                     StudioSheetType.TOOL,
-                    if (sheet.panel == ToolPanel.TEXT || sheet.panel == ToolPanel.KEYFRAMES) StudioSheetHeight.FULL else StudioSheetHeight.HALF
+                    if (sheet.panel == ToolPanel.TEXT || sheet.panel == ToolPanel.KEYFRAMES || sheet.panel == ToolPanel.EFFECTS) {
+                        StudioSheetHeight.FULL
+                    } else StudioSheetHeight.HALF
                 )
                 EditorSheet.Captions -> Triple("Captions", StudioSheetType.FORM, StudioSheetHeight.FULL)
                 EditorSheet.Export -> Triple("Export", StudioSheetType.TOOL, StudioSheetHeight.FULL)
@@ -371,17 +395,19 @@ fun EditorScreen(
                 EditorSheet.AspectRatioPicker -> Triple("Aspect ratio", StudioSheetType.PICKER, StudioSheetHeight.HALF)
                 EditorSheet.LanguagePicker -> Triple("Caption language", StudioSheetType.PICKER, StudioSheetHeight.HALF)
                 EditorSheet.AddTrackPicker -> Triple("Add track", StudioSheetType.PICKER, StudioSheetHeight.HALF)
+                EditorSheet.YouTubeAudioSearch -> Triple("Search songs", StudioSheetType.TOOL, StudioSheetHeight.FULL)
+                EditorSheet.ThemePicker -> Triple("Studio theme", StudioSheetType.PICKER, StudioSheetHeight.FULL)
                 is EditorSheet.Confirm -> Triple(sheet.title, StudioSheetType.CONFIRM, StudioSheetHeight.COMPACT)
                 null -> Triple("", StudioSheetType.TOOL, StudioSheetHeight.HALF)
             }
         }
 
         val leftLabelOverride = when (sheet) {
-            EditorSheet.Export, EditorSheet.ProjectSettings -> "Close"
+            EditorSheet.Export, EditorSheet.ProjectSettings, EditorSheet.YouTubeAudioSearch -> "Close"
             else -> null
         }
         val rightLabelOverride = when (sheet) {
-            EditorSheet.Export -> "" // Export sheet has its own primary Export button in body
+            EditorSheet.Export, EditorSheet.YouTubeAudioSearch -> ""
             else -> null
         }
 
@@ -453,6 +479,7 @@ fun EditorScreen(
                         onPickOverlayVideo = { pickOverlayLauncher.launch("video/*") },
                         onPickPhoto = { pickPhotoLauncher.launch("image/*") },
                         onPickAudio = { pickAudioLauncher.launch("audio/*") },
+                        onOpenAudioSearch = { viewModel.openSheet(EditorSheet.YouTubeAudioSearch) },
                         onToggleVoiceoverRecord = { handleVoiceoverClick() },
                         viewModel = viewModel,
                         colors = colors,
@@ -510,7 +537,7 @@ fun EditorScreen(
                         isExporting = uiState.isQuickExporting,
                         exportProgress = uiState.exportProgress,
                         lastExportedFile = uiState.lastExportedFile,
-                        onStartExport = { settings -> viewModel.startQuickExport(settings) },
+                        onStartExport = { settings -> launchBackgroundExport(settings) },
                         onCancelExport = { viewModel.cancelQuickExport() },
                         onDone = { viewModel.closeSheet() }
                     )
@@ -539,6 +566,7 @@ fun EditorScreen(
                         hasSelection = uiState.selectedClip != null,
                         onSelectPanel = { viewModel.openToolPanel(it) },
                         onOpenCaptions = { viewModel.openSheet(EditorSheet.Captions) },
+                        onOpenAudioSearch = { viewModel.openSheet(EditorSheet.YouTubeAudioSearch) },
                         onOpenProjectSettings = { viewModel.openSheet(EditorSheet.ProjectSettings) },
                         onPickVideo = {
                             viewModel.closeSheet()
@@ -647,6 +675,35 @@ fun EditorScreen(
                     }
                 }
 
+                EditorSheet.YouTubeAudioSearch -> {
+                    YouTubeAudioSearchSheetBody(
+                        projectId = projectId,
+                        onImportAudioUri = { uri ->
+                            viewModel.importMediaToTimeline(uri, isImage = false, isAudio = true, asOverlay = false)
+                        },
+                        onPickLocalAudioFile = {
+                            viewModel.closeSheet()
+                            pickAudioLauncher.launch("audio/*")
+                        },
+                        onDone = { viewModel.closeSheet() }
+                    )
+                }
+
+                EditorSheet.ThemePicker -> {
+                    AppTheme.entries.forEach { theme ->
+                        StudioPickerOptionRow(
+                            title = theme.label,
+                            subtitle = theme.subtitle,
+                            selected = theme == uiState.appTheme,
+                            icon = Icons.Outlined.Palette,
+                            onClick = {
+                                viewModel.setAppTheme(theme)
+                                viewModel.closeSheet()
+                            }
+                        )
+                    }
+                }
+
                 is EditorSheet.Confirm -> {
                     ConfirmSheetBody(
                         title = sheet.title,
@@ -703,13 +760,13 @@ private fun EditorTopBar(
     colors: AURISColorScheme,
     typography: AURISTypography
 ) {
-    val bg = if (colors.isLight) colors.background else StudioTokens.Bg
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val ink = if (colors.isLight) Color.White else StudioTokens.Ink
+    val bg = colors.background
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
+    val accent = colors.accent
+    val ink = colors.onAccent
 
     Row(
         modifier = Modifier
@@ -769,31 +826,58 @@ private fun EditorTopBar(
 
         Spacer(Modifier.width(6.dp))
 
-        // Solid soft blue primary Export pill (ink text, no gradients/glow)
+        // Solid soft blue primary Export pill — fixed width so background progress never stretches it
+        val reducedMotion = AURIScutTheme.reducedMotion
+        val animatedProgress by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = (exportProgress ?: 0f).coerceIn(0f, 1f),
+            animationSpec = tween(if (reducedMotion) 0 else 200),
+            label = "topBarExportProgress"
+        )
+        val pillShape = RoundedCornerShape(StudioTokens.PillRadius)
         Box(
             modifier = Modifier
-                .defaultMinSize(minWidth = 88.dp, minHeight = StudioTokens.MinTouchTarget)
-                .clip(RoundedCornerShape(StudioTokens.PillRadius))
-                .background(accent)
+                .width(96.dp)
+                .height(StudioTokens.MinTouchTarget)
+                .clip(pillShape)
+                .background(if (isQuickExporting) raised else accent)
+                .then(
+                    if (isQuickExporting) {
+                        Modifier
+                            .border(1.dp, line, pillShape)
+                            .drawBehind {
+                                val fillWidth = size.width * animatedProgress.coerceAtLeast(0.06f)
+                                drawRect(
+                                    color = accent,
+                                    size = androidx.compose.ui.geometry.Size(fillWidth, size.height)
+                                )
+                            }
+                    } else {
+                        Modifier
+                    }
+                )
                 .clickable(onClick = onExportClick)
-                .padding(horizontal = 16.dp)
                 .testTag("editor_export_button"),
             contentAlignment = Alignment.Center
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.padding(horizontal = 10.dp)
             ) {
                 Icon(
-                    Icons.Outlined.ArrowUpward,
-                    contentDescription = "Export",
-                    tint = ink,
+                    imageVector = if (isQuickExporting) Icons.Outlined.StopCircle else Icons.Outlined.ArrowUpward,
+                    contentDescription = if (isQuickExporting) "Exporting" else "Export",
+                    tint = if (isQuickExporting) textCol else ink,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
-                    text = if (isQuickExporting) "${((exportProgress ?: 0f) * 100f).roundToInt()}%" else "Export",
-                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = ink
+                    text = if (isQuickExporting) "${(animatedProgress * 100f).roundToInt()}%" else "Export",
+                    style = (if (isQuickExporting) typography.mono else typography.labelLarge).copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = if (isQuickExporting) textCol else ink,
+                    maxLines = 1
                 )
             }
         }
@@ -816,11 +900,11 @@ private fun EditorToolBar(
 ) {
     val haptic = rememberAurisHaptics()
     val reducedMotion = AURIScutTheme.reducedMotion
-    val bg = if (colors.isLight) colors.surface else StudioTokens.Bg
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val bg = colors.background
+    val line = colors.borderSubtle
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val muted = colors.textSecondary
 
     val activePanel = (activeSheet as? EditorSheet.Tool)?.panel
 

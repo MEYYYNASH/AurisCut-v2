@@ -202,51 +202,77 @@ fun SettingsScreen(
                     .padding(top = 6.dp, bottom = 116.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // ── 1. Themes (Aurora, Daylight, Ember) ───────────────────────
+                // ── 1. Themes (5 Clean Studio Themes) ─────────────────────────
                 PopInItem(key = "settings_theme", index = 0) {
                     AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
-                        SectionHeading("Appearance", "Cross-fades smoothly across the studio")
+                        SectionHeading("Appearance", "5 clean studio themes · cross-fades live")
                         Spacer(Modifier.height(14.dp))
 
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             ThemeSwatchCard(
                                 theme = AppTheme.AURORA,
                                 bgColor = AURISColors.AuroraBg,
                                 primaryColor = AURISColors.AuroraAccent,
-                                secondaryColor = AURISColors.AuroraTeal,
+                                secondaryColor = AURISColors.AuroraSurface,
                                 selected = settings.appTheme == AppTheme.AURORA,
                                 onClick = {
                                     haptic(AurisHaptics.CLICK)
                                     viewModel.setAppTheme(AppTheme.AURORA)
                                 },
-                                modifier = Modifier.weight(1f).testTag("theme_aurora")
+                                modifier = Modifier.width(100.dp).testTag("theme_aurora")
                             )
                             ThemeSwatchCard(
                                 theme = AppTheme.DAYLIGHT,
                                 bgColor = AURISColors.DaylightBg,
                                 primaryColor = AURISColors.DaylightAccent,
-                                secondaryColor = AURISColors.DaylightSecondary,
+                                secondaryColor = AURISColors.DaylightSurface,
                                 selected = settings.appTheme == AppTheme.DAYLIGHT,
                                 onClick = {
                                     haptic(AurisHaptics.CLICK)
                                     viewModel.setAppTheme(AppTheme.DAYLIGHT)
                                 },
-                                modifier = Modifier.weight(1f).testTag("theme_daylight")
+                                modifier = Modifier.width(100.dp).testTag("theme_daylight")
                             )
                             ThemeSwatchCard(
                                 theme = AppTheme.EMBER,
                                 bgColor = AURISColors.EmberBg,
                                 primaryColor = AURISColors.EmberAccent,
-                                secondaryColor = AURISColors.EmberSecondary,
+                                secondaryColor = AURISColors.EmberSurface,
                                 selected = settings.appTheme == AppTheme.EMBER,
                                 onClick = {
                                     haptic(AurisHaptics.CLICK)
                                     viewModel.setAppTheme(AppTheme.EMBER)
                                 },
-                                modifier = Modifier.weight(1f).testTag("theme_ember")
+                                modifier = Modifier.width(100.dp).testTag("theme_ember")
+                            )
+                            ThemeSwatchCard(
+                                theme = AppTheme.FOREST,
+                                bgColor = AURISColors.ForestBg,
+                                primaryColor = AURISColors.ForestAccent,
+                                secondaryColor = AURISColors.ForestSurface,
+                                selected = settings.appTheme == AppTheme.FOREST,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.FOREST)
+                                },
+                                modifier = Modifier.width(100.dp).testTag("theme_forest")
+                            )
+                            ThemeSwatchCard(
+                                theme = AppTheme.SLATE_VIOLET,
+                                bgColor = AURISColors.NordicBg,
+                                primaryColor = AURISColors.NordicAccent,
+                                secondaryColor = AURISColors.NordicSurface,
+                                selected = settings.appTheme == AppTheme.SLATE_VIOLET,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.SLATE_VIOLET)
+                                },
+                                modifier = Modifier.width(100.dp).testTag("theme_nordic")
                             )
                         }
 

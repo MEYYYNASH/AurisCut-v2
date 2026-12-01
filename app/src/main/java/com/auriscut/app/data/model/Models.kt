@@ -80,7 +80,12 @@ data class Clip(
     val clipAnimation: ClipAnimation = ClipAnimation.NONE,
     val clipAnimationDurationMs: Long = 600L,
     val clipAnimationIntensity: Float = 1f,
-    val pitchSemitones: Float = 0f
+    val pitchSemitones: Float = 0f,
+    val motionBlurStrength: Float = 0f,
+    val motionBlurShutterAngle: Float = 180f,
+    val motionBlurDirectionDeg: Float = 0f,
+    val motionBlurSamples: Int = 8,
+    val motionBlurGenerated: Boolean = false
 )
 
 enum class MaskShape(val label: String) {
@@ -166,23 +171,38 @@ data class EffectItem(
     val params: Map<String, Float> = emptyMap()
 )
 
-enum class EffectType(val label: String) {
-    BLUR("Blur"),
-    MOTION_BLUR("Motion Blur"),
+enum class EffectCategory(val label: String) {
+    ALL("All"),
+    MOTION("Motion"),
+    CINEMA("Cinema"),
     GLITCH("Glitch"),
-    GLOW("Glow"),
-    VHS("VHS"),
-    RGB_SPLIT("RGB Split"),
-    SHAKE("Shake"),
-    FLASH("Flash"),
-    LENS_FLARE("Lens Flare"),
-    FILM_GRAIN("Film Grain"),
-    DISTORTION("Distortion"),
-    MOSAIC("Mosaic"),
-    LIGHT_LEAK("Light Leak"),
-    HALFTONE("Halftone"),
-    EDGE_GLOW("Edge Glow"),
-    NOISE("Noise")
+    RETRO("Retro")
+}
+
+enum class EffectType(val label: String, val category: EffectCategory = EffectCategory.CINEMA) {
+    MOTION_BLUR("Motion Blur", EffectCategory.MOTION),
+    RADIAL_BLUR("Radial Blur", EffectCategory.MOTION),
+    ZOOM_BLUR("Zoom Blur", EffectCategory.MOTION),
+    SHAKE("Camera Shake", EffectCategory.MOTION),
+    BLUR("Gaussian Blur", EffectCategory.CINEMA),
+    BLOOM("Soft Bloom", EffectCategory.CINEMA),
+    HALATION("Film Halation", EffectCategory.CINEMA),
+    DREAMY_HAZE("Dreamy Haze", EffectCategory.CINEMA),
+    GLOW("Studio Glow", EffectCategory.CINEMA),
+    LENS_FLARE("Lens Flare", EffectCategory.CINEMA),
+    LIGHT_LEAK("Light Leak", EffectCategory.CINEMA),
+    CHROMATIC_ABERRATION("Chromatic", EffectCategory.GLITCH),
+    RGB_SPLIT("RGB Split", EffectCategory.GLITCH),
+    GLITCH("Digital Glitch", EffectCategory.GLITCH),
+    FLASH("Beat Flash", EffectCategory.GLITCH),
+    DISTORTION("Wave Warp", EffectCategory.GLITCH),
+    EDGE_GLOW("Edge Neon", EffectCategory.GLITCH),
+    VHS("VHS Tape", EffectCategory.RETRO),
+    CRT_SCANLINE("CRT Scanline", EffectCategory.RETRO),
+    FILM_GRAIN("35mm Grain", EffectCategory.RETRO),
+    HALFTONE("Halftone", EffectCategory.RETRO),
+    MOSAIC("Pixel Mosaic", EffectCategory.RETRO),
+    NOISE("Analog Noise", EffectCategory.RETRO)
 }
 
 data class TransitionItem(
@@ -411,9 +431,11 @@ enum class ToolPanel {
 
 // ── App Theme ──────────────────────────────────────────────────────────────────
 enum class AppTheme(val label: String, val subtitle: String, val isLight: Boolean) {
-    AURORA("Aurora", "Near-black · Violet & Teal", false),
-    DAYLIGHT("Daylight", "Light · White, Violet & Pink", true),
-    EMBER("Ember", "Warm Dark · Orange & Pink", false)
+    AURORA("Midnight", "Dark neutral · Soft blue", false),
+    DAYLIGHT("Daylight", "Clean light · Cobalt blue", true),
+    EMBER("Ember", "Warm charcoal · Terracotta", false),
+    FOREST("Forest", "Deep pine · Calm emerald", false),
+    SLATE_VIOLET("Nordic", "Cool slate · Soft violet", false)
 }
 
 // ── Templates ──────────────────────────────────────────────────────────────────

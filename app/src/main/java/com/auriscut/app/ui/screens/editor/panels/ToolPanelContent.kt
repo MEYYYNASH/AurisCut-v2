@@ -46,10 +46,13 @@ import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.screens.editor.EditorViewModel
 import com.auriscut.app.ui.screens.editor.preview.formatTimecode
 import com.auriscut.app.ui.theme.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 fun toolPanelTitle(panel: ToolPanel): String = when (panel) {
     ToolPanel.TRIM        -> "Edit"
@@ -91,6 +94,7 @@ fun ToolPanelBody(
     onPickOverlayVideo: () -> Unit,
     onPickPhoto: () -> Unit,
     onPickAudio: () -> Unit,
+    onOpenAudioSearch: () -> Unit,
     onToggleVoiceoverRecord: () -> Unit,
     viewModel: EditorViewModel,
     colors: AURISColorScheme,
@@ -108,7 +112,7 @@ fun ToolPanelBody(
         ToolPanel.MASK        -> MaskPanel(selectedClip, onPeekChange, viewModel, colors, typography, spacing)
         ToolPanel.OVERLAY     -> OverlayPanel(selectedClip, onPeekChange, onPickOverlayVideo, onPickPhoto, viewModel, colors, typography, spacing)
         ToolPanel.TEXT        -> TextPanel(selectedClip, onPeekChange, viewModel, colors, typography)
-        ToolPanel.AUDIO       -> AudioPanel(selectedClip, isRecordingVoiceover, onPickAudio, onToggleVoiceoverRecord, viewModel, colors, typography)
+        ToolPanel.AUDIO       -> AudioPanel(selectedClip, isRecordingVoiceover, onPickAudio, onOpenAudioSearch, onToggleVoiceoverRecord, viewModel, colors, typography)
         ToolPanel.MEDIA       -> MediaPanel(onPickVideo, onPickOverlayVideo, onPickPhoto, onPickAudio, colors, typography)
         ToolPanel.EFFECTS     -> EffectsPanel(selectedClip, onPeekChange, viewModel, colors, typography)
         ToolPanel.TRANSITIONS -> TransitionsPanel(selectedClip, viewModel, colors, typography)
@@ -969,18 +973,19 @@ private fun AudioPanel(
     selectedClip: Clip?,
     isRecordingVoiceover: Boolean,
     onPickAudio: () -> Unit,
+    onOpenAudioSearch: () -> Unit,
     onToggleVoiceoverRecord: () -> Unit,
     viewModel: EditorViewModel,
     colors: AURISColorScheme,
     typography: AURISTypography
 ) {
     val haptic = rememberAurisHaptics()
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
 
     var selectedBpm by remember { mutableStateOf(120) }
     var showExtras by remember { mutableStateOf(false) }
@@ -1012,14 +1017,15 @@ private fun AudioPanel(
             }
         }
 
-        // Audio Library & Voiceover actions
+        // Audio Library, YouTube Song Search & Voiceover actions
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SmallActionPill("Import music", Icons.Outlined.LibraryMusic, colors, typography, highlighted = true, onClick = onPickAudio)
+            SmallActionPill("Search songs", Icons.Outlined.Search, colors, typography, highlighted = true, onClick = onOpenAudioSearch)
+            SmallActionPill("Import file", Icons.Outlined.LibraryMusic, colors, typography, onClick = onPickAudio)
             SmallActionPill(
                 label = if (isRecordingVoiceover) "Stop recording" else "Voiceover",
                 icon = if (isRecordingVoiceover) Icons.Outlined.Stop else Icons.Outlined.Mic,
@@ -1162,7 +1168,7 @@ private fun MediaPanel(
     }
 }
 
-// ── 7. Effects Panel (Peek Mode enabled) ──────────────────────────────────────
+// ── 7. Effects & Motion Blur Studio Panel (Peek Mode + Mini Motion Blur Generator) ──
 @Composable
 private fun EffectsPanel(
     selectedClip: Clip?,
@@ -1172,23 +1178,244 @@ private fun EffectsPanel(
     typography: AURISTypography
 ) {
     if (selectedClip == null) {
-        EmptySelectionMessage("Select a clip on the timeline to apply visual effects.", colors, typography)
+        EmptySelectionMessage("Select a clip on the timeline to apply visual effects or motion blur.", colors, typography)
         return
     }
     val haptic = rememberAurisHaptics()
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val scope = rememberCoroutineScope()
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
+
+    var selectedCategory by remember { mutableStateOf(EffectCategory.ALL) }
+    var mbStrength by remember(selectedClip.id, selectedClip.motionBlurStrength) {
+        mutableStateOf(selectedClip.motionBlurStrength.coerceIn(0f, 1f))
+    }
+    var mbShutter by remember(selectedClip.id, selectedClip.motionBlurShutterAngle) {
+        mutableStateOf(selectedClip.motionBlurShutterAngle.coerceIn(45f, 360f))
+    }
+    var mbDirection by remember(selectedClip.id, selectedClip.motionBlurDirectionDeg) {
+        mutableStateOf(selectedClip.motionBlurDirectionDeg.coerceIn(0f, 360f))
+    }
+    var mbSamples by remember(selectedClip.id, selectedClip.motionBlurSamples) {
+        mutableStateOf(selectedClip.motionBlurSamples.coerceIn(4, 16))
+    }
+    var isGeneratingMb by remember(selectedClip.id) { mutableStateOf(false) }
+    var mbGenProgress by remember(selectedClip.id) { mutableStateOf(0f) }
+
+    val filteredEffects = remember(selectedCategory) {
+        if (selectedCategory == EffectCategory.ALL) EffectType.entries
+        else EffectType.entries.filter { it.category == selectedCategory }
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        StudioHintLine("Tap an effect to toggle it. Drag any intensity slider to peek at the preview.")
+        // ── Motion Blur Studio Card with Mini Live Preview + Generate Action ──
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .background(raised)
+                .border(1.dp, if (selectedClip.motionBlurGenerated) accent else line, RoundedCornerShape(StudioTokens.CardRadius))
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.BlurOn, null, tint = accent, modifier = Modifier.size(17.dp))
+                    Text(
+                        "Motion blur studio",
+                        style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = textCol
+                    )
+                }
+                Text(
+                    text = if (selectedClip.motionBlurGenerated) {
+                        "Generated · ${mbShutter.roundToInt()}° · ${mbSamples}x"
+                    } else {
+                        "${(mbStrength * 100).roundToInt()}% · ${mbShutter.roundToInt()}°"
+                    },
+                    style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                    color = if (selectedClip.motionBlurGenerated) accent else muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selectedClip.motionBlurGenerated) accentSoft else colors.surface)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+
+            // Mini Live Motion Blur Preview Strip
+            MiniMotionBlurPreviewStrip(
+                strength = if (mbStrength > 0.02f) mbStrength else 0.45f,
+                shutterAngle = mbShutter,
+                directionDeg = mbDirection,
+                samples = mbSamples,
+                isActive = mbStrength > 0.02f || selectedClip.motionBlurGenerated,
+                accentColor = accent,
+                surfaceBg = colors.background,
+                borderColor = line
+            )
+
+            CompactSlider(
+                label = "Blur strength",
+                value = mbStrength,
+                range = 0f..1f,
+                valueText = "${(mbStrength * 100).roundToInt()}%",
+                onPeekChange = onPeekChange
+            ) {
+                mbStrength = it
+                viewModel.updateMotionBlur(selectedClip.id, it, mbShutter, mbDirection, mbSamples, selectedClip.motionBlurGenerated)
+            }
+
+            CompactSlider(
+                label = "Shutter angle",
+                value = mbShutter,
+                range = 45f..360f,
+                valueText = "${mbShutter.roundToInt()}°",
+                onPeekChange = onPeekChange
+            ) {
+                mbShutter = it
+                viewModel.updateMotionBlur(selectedClip.id, mbStrength, it, mbDirection, mbSamples, selectedClip.motionBlurGenerated)
+            }
+
+            CompactSlider(
+                label = "Motion angle",
+                value = mbDirection,
+                range = 0f..360f,
+                valueText = "${mbDirection.roundToInt()}°",
+                onPeekChange = onPeekChange
+            ) {
+                mbDirection = it
+                viewModel.updateMotionBlur(selectedClip.id, mbStrength, mbShutter, it, mbSamples, selectedClip.motionBlurGenerated)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Quality samples", style = typography.labelMedium, color = muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(4, 8, 16).forEach { s ->
+                        val active = mbSamples == s
+                        Text(
+                            text = "${s}x",
+                            style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (active) accent else muted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) accentSoft else colors.surface)
+                                .border(1.dp, if (active) accent else line, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptic(AurisHaptics.TICK)
+                                    mbSamples = s
+                                    viewModel.updateMotionBlur(selectedClip.id, mbStrength, mbShutter, mbDirection, s, selectedClip.motionBlurGenerated)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isGeneratingMb) {
+                LinearProgressIndicator(
+                    progress = { mbGenProgress },
+                    color = accent,
+                    trackColor = line,
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StudioActionButton(
+                    text = if (isGeneratingMb) {
+                        "Generating ${(mbGenProgress * 100).roundToInt()}%…"
+                    } else if (selectedClip.motionBlurGenerated) {
+                        "Regenerate motion blur"
+                    } else {
+                        "Generate motion blur"
+                    },
+                    icon = Icons.Outlined.MotionPhotosOn,
+                    variant = StudioButtonVariant.PRIMARY,
+                    enabled = !isGeneratingMb,
+                    onClick = {
+                        haptic(AurisHaptics.CLICK)
+                        val targetStrength = if (mbStrength < 0.1f) 0.55f else mbStrength
+                        mbStrength = targetStrength
+                        scope.launch {
+                            isGeneratingMb = true
+                            for (step in 1..14) {
+                                mbGenProgress = step / 14f
+                                delay(45L)
+                            }
+                            viewModel.generateMotionBlur(
+                                clipId = selectedClip.id,
+                                strength = targetStrength,
+                                shutterAngle = mbShutter,
+                                directionDeg = mbDirection,
+                                samples = mbSamples
+                            )
+                            isGeneratingMb = false
+                            mbGenProgress = 0f
+                        }
+                    },
+                    modifier = Modifier.weight(1f).testTag("effects_generate_motion_blur_button")
+                )
+                if (selectedClip.motionBlurGenerated || mbStrength > 0.02f) {
+                    StudioActionButton(
+                        text = "Clear",
+                        variant = StudioButtonVariant.SECONDARY,
+                        enabled = !isGeneratingMb,
+                        onClick = {
+                            mbStrength = 0f
+                            viewModel.clearMotionBlur(selectedClip.id)
+                        }
+                    )
+                }
+            }
+        }
+
+        // ── Categorized Studio Effects Library ──
+        Text("Studio effects", style = typography.labelMedium, color = muted)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(EffectCategory.entries) { category ->
+                val active = selectedCategory == category
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                        .background(if (active) accentSoft else raised)
+                        .border(1.dp, if (active) accent else line, RoundedCornerShape(StudioTokens.ChipRadius))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            selectedCategory = category
+                        }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        category.label,
+                        style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (active) accent else muted
+                    )
+                }
+            }
+        }
+
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(EffectType.entries) { effect ->
+            items(filteredEffects) { effect ->
                 val isActive = selectedClip.effects.any { it.effectType == effect }
                 Box(
                     modifier = Modifier
@@ -1222,6 +1449,88 @@ private fun EffectsPanel(
             ) { newVal ->
                 viewModel.updateEffectIntensity(selectedClip.id, effectItem.id, newVal)
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniMotionBlurPreviewStrip(
+    strength: Float,
+    shutterAngle: Float,
+    directionDeg: Float,
+    samples: Int,
+    isActive: Boolean,
+    accentColor: Color,
+    surfaceBg: Color,
+    borderColor: Color
+) {
+    val reducedMotion = AURIScutTheme.reducedMotion
+    var phase by remember { mutableStateOf(0.5f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            phase = 0.5f
+            return@LaunchedEffect
+        }
+        var t = 0f
+        while (true) {
+            t = (t + 0.045f) % (Math.PI * 2.0).toFloat()
+            phase = 0.5f + 0.34f * sin(t.toDouble()).toFloat()
+            delay(32L)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(surfaceBg)
+            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w * phase
+            val cy = h * 0.5f
+            val radius = (h * 0.24f).coerceAtLeast(10f)
+
+            // Subtle velocity reference ticks
+            for (i in 1..7) {
+                val tx = w * (i / 8f)
+                drawLine(
+                    color = borderColor.copy(alpha = 0.55f),
+                    start = Offset(tx, h * 0.22f),
+                    end = Offset(tx, h * 0.78f),
+                    strokeWidth = 1f
+                )
+            }
+
+            // Directional multi-sample motion smear ghosts
+            val rad = Math.toRadians(directionDeg.toDouble())
+            val dirX = cos(rad).toFloat()
+            val dirY = sin(rad).toFloat()
+            val smearMax = w * 0.22f * strength * (shutterAngle / 180f).coerceIn(0.25f, 2f)
+            val ghostCount = samples.coerceIn(4, 16)
+            for (i in ghostCount downTo 1) {
+                val frac = i.toFloat() / ghostCount.toFloat()
+                val alpha = ((1f - frac) * (if (isActive) 0.38f else 0.18f)).coerceIn(0.03f, 0.42f)
+                val gx = cx - dirX * smearMax * frac
+                val gy = (cy - dirY * smearMax * frac * 0.35f).coerceIn(radius, h - radius)
+                drawRoundRect(
+                    color = accentColor.copy(alpha = alpha),
+                    topLeft = Offset(gx - radius, gy - radius),
+                    size = Size(radius * 2f, radius * 2f),
+                    cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                )
+            }
+
+            // Crisp moving subject frame
+            drawRoundRect(
+                color = if (isActive) accentColor else accentColor.copy(alpha = 0.75f),
+                topLeft = Offset(cx - radius, cy - radius),
+                size = Size(radius * 2f, radius * 2f),
+                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+            )
         }
     }
 }
@@ -1688,11 +1997,11 @@ private fun SmallActionPill(
     highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
 
     OutlinedButton(
         onClick = onClick,
@@ -1705,7 +2014,7 @@ private fun SmallActionPill(
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         modifier = Modifier.defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
     ) {
-        Icon(icon, null, modifier = Modifier.size(16.dp), tint = if (highlighted) accent else StudioTokens.Muted)
+        Icon(icon, null, modifier = Modifier.size(16.dp), tint = if (highlighted) accent else colors.textSecondary)
         Spacer(Modifier.width(6.dp))
         Text(label, style = typography.labelLarge.copy(fontSize = 12.sp))
     }
@@ -1722,7 +2031,7 @@ private fun EmptySelectionMessage(message: String, colors: AURISColorScheme, typ
         Text(
             text = message,
             style = typography.bodySmall,
-            color = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+            color = colors.textSecondary
         )
     }
 }

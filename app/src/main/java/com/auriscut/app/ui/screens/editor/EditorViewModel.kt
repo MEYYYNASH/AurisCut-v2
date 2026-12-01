@@ -7,9 +7,9 @@ import androidx.lifecycle.viewModelScope
 import com.auriscut.app.data.model.*
 import com.auriscut.app.data.repository.ProjectRepository
 import com.auriscut.app.data.repository.SettingsRepository
-import com.auriscut.app.engine.MediaExportEngine
 import com.auriscut.app.engine.MediaManager
 import com.auriscut.app.engine.SubtitleParser
+import com.auriscut.app.service.ExportServiceBus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -32,6 +32,8 @@ sealed interface EditorSheet {
     data object AspectRatioPicker : EditorSheet
     data object LanguagePicker : EditorSheet
     data object AddTrackPicker : EditorSheet
+    data object YouTubeAudioSearch : EditorSheet
+    data object ThemePicker : EditorSheet
     data class Confirm(
         val title: String,
         val message: String,
@@ -71,7 +73,8 @@ data class EditorUiState(
     val captionLanguage: String = "English",
     val savedCaptionPresets: List<CaptionStylePreset> = emptyList(),
     val hapticsEnabled: Boolean = true,
-    val reducedMotion: Boolean = false
+    val reducedMotion: Boolean = false,
+    val appTheme: AppTheme = AppTheme.AURORA
 )
 
 enum class SaveStatus { SAVED, SAVING, UNSAVED }
@@ -92,8 +95,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         captionLanguage = appSettings.captionLanguage,
                         savedCaptionPresets = appSettings.savedCaptionPresets,
                         hapticsEnabled = appSettings.hapticFeedback,
-                        reducedMotion = appSettings.reducedMotion
+                        reducedMotion = appSettings.reducedMotion,
+                        appTheme = appSettings.appTheme
                     )
+                }
+            }
+        }
+        viewModelScope.launch {
+            var wasExporting = false
+            ExportServiceBus.status.collect { status ->
+                val finishedNow = wasExporting && !status.isExporting
+                wasExporting = status.isExporting
+                _uiState.update { state ->
+                    state.copy(
+                        isQuickExporting = status.isExporting,
+                        exportProgress = if (status.isExporting) status.progress else null,
+                        lastExportedFile = status.outputFile ?: state.lastExportedFile
+                    )
+                }
+                if (finishedNow) {
+                    when {
+                        status.wasCanceled -> showBanner("Export canceled")
+                        status.error != null -> showBanner("Export failed: ${status.error}")
+                        status.outputFile != null -> showBanner("Exported ${status.outputFile.name.take(24)}")
+                    }
                 }
             }
         }
@@ -105,7 +130,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var lastSnapshotTimestamp = 0L
     private var panelOpenSnapshot: Project? = null
     private var autosaveEnabled: Boolean = true
-    private var quickExportJob: Job? = null
 
     fun loadProject(projectId: String) {
         viewModelScope.launch {
@@ -439,8 +463,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 resetColorGrade(it.id)
             }
             ToolPanel.EFFECTS -> clip?.let {
-                updateClipInProject(it.id, recordUndo = true) { c -> c.copy(effects = emptyList()) }
-                showBanner("Effects cleared")
+                updateClipInProject(it.id, recordUndo = true) { c ->
+                    c.copy(
+                        effects = emptyList(),
+                        motionBlurStrength = 0f,
+                        motionBlurShutterAngle = 180f,
+                        motionBlurDirectionDeg = 0f,
+                        motionBlurSamples = 8,
+                        motionBlurGenerated = false
+                    )
+                }
+                showBanner("Effects & motion blur cleared")
             }
             ToolPanel.SPEED -> clip?.let {
                 updateClipSpeed(it.id, 1f)
@@ -1129,6 +1162,64 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateMotionBlur(
+        clipId: String,
+        strength: Float,
+        shutterAngle: Float,
+        directionDeg: Float,
+        samples: Int,
+        generated: Boolean = false
+    ) {
+        updateClipContinuous(clipId) { clip ->
+            clip.copy(
+                motionBlurStrength = strength.coerceIn(0f, 1f),
+                motionBlurShutterAngle = shutterAngle.coerceIn(45f, 360f),
+                motionBlurDirectionDeg = directionDeg.coerceIn(0f, 360f),
+                motionBlurSamples = samples.coerceIn(4, 16),
+                motionBlurGenerated = generated && strength > 0.02f
+            )
+        }
+    }
+
+    fun generateMotionBlur(
+        clipId: String,
+        strength: Float,
+        shutterAngle: Float,
+        directionDeg: Float,
+        samples: Int
+    ) {
+        val clamped = strength.coerceIn(0.05f, 1f)
+        updateClipInProject(clipId, recordUndo = true) { clip ->
+            val updatedEffects = if (clip.effects.any { it.effectType == EffectType.MOTION_BLUR }) {
+                clip.effects.map {
+                    if (it.effectType == EffectType.MOTION_BLUR) it.copy(intensity = clamped) else it
+                }
+            } else {
+                clip.effects + EffectItem(effectType = EffectType.MOTION_BLUR, intensity = clamped)
+            }
+            clip.copy(
+                effects = updatedEffects,
+                motionBlurStrength = clamped,
+                motionBlurShutterAngle = shutterAngle.coerceIn(45f, 360f),
+                motionBlurDirectionDeg = directionDeg.coerceIn(0f, 360f),
+                motionBlurSamples = samples.coerceIn(4, 16),
+                motionBlurGenerated = true
+            )
+        }
+        showBanner("Motion blur generated (${shutterAngle.toInt()}° · ${samples}x)")
+    }
+
+    fun clearMotionBlur(clipId: String) {
+        updateClipInProject(clipId, recordUndo = true) { clip ->
+            clip.copy(
+                effects = clip.effects.filterNot { it.effectType == EffectType.MOTION_BLUR },
+                motionBlurStrength = 0f,
+                motionBlurGenerated = false
+            )
+        }
+        showBanner("Motion blur cleared")
+    }
+
     fun setClipTransition(clipId: String, transition: TransitionItem?) {
         updateClipInProject(clipId, recordUndo = true) { it.copy(transition = transition) }
         showBanner(transition?.let { "Transition: ${it.type.label}" } ?: "Transition removed")
@@ -1462,6 +1553,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsRepo.setReducedMotion(enabled) }
     }
 
+    fun setAppTheme(theme: AppTheme) {
+        viewModelScope.launch {
+            settingsRepo.setAppTheme(theme)
+            showBanner("Theme: ${theme.label}")
+        }
+    }
+
     fun toggleCaptionWordHighlight(clipId: String, enabled: Boolean) {
         updateClipInProject(clipId, recordUndo = true) { clip ->
             val td = clip.textData ?: return@updateClipInProject clip
@@ -1470,40 +1568,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showBanner(if (enabled) "Word highlight on" else "Word highlight off")
     }
 
-    // ── In-Sheet & Quick Export (Media3 Transformer) ───────────────────────────
+    // ── Background Foreground-Service Export (Live Notification Progress + Cancel) ──
     fun startQuickExport(customSettings: ExportSettings? = null) {
         val project = _uiState.value.project ?: return
         if (_uiState.value.isQuickExporting) return
-        quickExportJob?.cancel()
-        quickExportJob = viewModelScope.launch {
-            _uiState.update { it.copy(isQuickExporting = true, exportProgress = 0.02f, lastExportedFile = null) }
-            try {
-                val settings = customSettings ?: ExportSettings(
-                    resolution = project.resolution,
-                    frameRate = project.frameRate,
-                    fileName = project.name.replace(" ", "_")
-                )
-                val outcome = MediaExportEngine.exportProject(
-                    context = getApplication(),
-                    project = project,
-                    settings = settings,
-                    onProgress = { p -> _uiState.update { it.copy(exportProgress = p) } }
-                )
-                _uiState.update { it.copy(exportProgress = 1f, lastExportedFile = outcome.outputFile) }
-                showBanner("Exported ${outcome.outputFile.name.take(24)}")
-                delay(600)
-            } catch (e: Exception) {
-                showBanner("Export failed: ${e.message ?: "error"}")
-            } finally {
-                _uiState.update { it.copy(isQuickExporting = false, exportProgress = null) }
-            }
-        }
+        val settings = customSettings ?: ExportSettings(
+            resolution = project.resolution,
+            frameRate = project.frameRate,
+            fileName = project.name.replace(" ", "_")
+        )
+        _uiState.update { it.copy(isQuickExporting = true, exportProgress = 0.02f, lastExportedFile = null) }
+        ExportServiceBus.startExport(getApplication(), project, settings)
+        showBanner("Exporting in background · Check notifications")
     }
 
     fun cancelQuickExport() {
-        quickExportJob?.cancel()
-        _uiState.update { it.copy(isQuickExporting = false, exportProgress = null) }
-        showBanner("Export canceled")
+        ExportServiceBus.requestCancel(getApplication())
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────

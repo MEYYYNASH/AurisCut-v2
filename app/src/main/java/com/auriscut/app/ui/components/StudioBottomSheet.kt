@@ -72,9 +72,9 @@ enum class StudioSheetType {
 }
 
 enum class StudioSheetHeight(val fraction: Float) {
-    COMPACT(0.36f),
-    HALF(0.50f),
-    FULL(0.92f)
+    COMPACT(0.32f),
+    HALF(0.42f),
+    FULL(0.47f)
 }
 
 /**
@@ -108,12 +108,12 @@ fun StudioBottomSheetHost(
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
 
-    val effectiveSurface = if (colors.isLight) colors.surface else StudioTokens.Surface
-    val effectiveLine = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val effectiveLine2 = if (colors.isLight) colors.border else StudioTokens.Line2
-    val effectiveText = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val effectiveMuted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
-    val effectiveAccent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val effectiveSurface = colors.surface
+    val effectiveLine = colors.borderSubtle
+    val effectiveLine2 = colors.border
+    val effectiveText = colors.textPrimary
+    val effectiveMuted = colors.textSecondary
+    val effectiveAccent = colors.accent
     val effectiveInk = if (colors.isLight) Color.White else StudioTokens.Ink
 
     val resolvedLeftLabel = leftLabel ?: when (type) {
@@ -155,8 +155,8 @@ fun StudioBottomSheetHost(
         val totalHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val density = LocalDensity.current
 
-        // Subtle scrim only for FULL or CONFIRM sheets (keep preview unobstructed for TOOL/HALF sheets!)
-        val showScrim = visible && (currentSnap == StudioSheetHeight.FULL || type == StudioSheetType.CONFIRM)
+        // Only show scrim for CONFIRM alerts — keep preview 100% clear and unobstructed above timeline!
+        val showScrim = visible && type == StudioSheetType.CONFIRM
         AnimatedVisibility(
             visible = showScrim,
             enter = fadeIn(tween(if (reducedMotion) 0 else 200)),
@@ -368,10 +368,10 @@ fun StudioSliderRow(
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val line2 = if (colors.isLight) colors.border else StudioTokens.Line2
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val accent = colors.accent
+    val line2 = colors.border
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
 
     Column(
         modifier = modifier
@@ -428,11 +428,11 @@ fun StudioSwitchRow(
     val typography = AURIScutTheme.typography
     val reducedMotion = AURIScutTheme.reducedMotion
     val haptic = rememberAurisHaptics()
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val accent = colors.accent
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
     val ink = if (colors.isLight) Color.White else StudioTokens.Ink
 
     val trackColor by animateColorAsState(
@@ -520,11 +520,11 @@ fun <T> StudioChipGroup(
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val haptic = rememberAurisHaptics()
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
 
     FlowRow(
         modifier = modifier
@@ -586,11 +586,11 @@ fun StudioTextField(
 ) {
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val accent = colors.accent
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -642,11 +642,11 @@ fun StudioActionButton(
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val haptic = rememberAurisHaptics()
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val accent = colors.accent
     val ink = if (colors.isLight) Color.White else StudioTokens.Ink
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
 
     val bgColor = when {
         !enabled -> line
@@ -707,12 +707,12 @@ fun StudioPickerOptionRow(
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
     val haptic = rememberAurisHaptics()
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
-    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
-    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
-    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+    val accent = colors.accent
+    val accentSoft = colors.accentContainer
+    val raised = colors.surfaceElevated
+    val line = colors.borderSubtle
+    val textCol = colors.textPrimary
+    val muted = colors.textSecondary
 
     Row(
         modifier = modifier
@@ -795,10 +795,10 @@ fun StudioToast(
     val animMs = if (reducedMotion) 0 else 200
     val colors = AURIScutTheme.colors
     val typography = AURIScutTheme.typography
-    val raised = if (colors.isLight) colors.surface else StudioTokens.Raised
-    val line2 = if (colors.isLight) colors.border else StudioTokens.Line2
-    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
-    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val raised = colors.surfaceElevated
+    val line2 = colors.border
+    val textCol = colors.textPrimary
+    val accent = colors.accent
 
     AnimatedVisibility(
         visible = visible,

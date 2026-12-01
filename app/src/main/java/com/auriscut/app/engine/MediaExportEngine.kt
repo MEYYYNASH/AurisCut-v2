@@ -666,12 +666,29 @@ object MediaExportEngine {
             }
         }
 
-        // 7. Blur / Motion Blur effect parity
-        val blurEffect = clip.effects.firstOrNull {
-            it.effectType == EffectType.BLUR || it.effectType == EffectType.MOTION_BLUR
+        // 7. Motion Blur Studio & VFX effect parity
+        val fxBlur = clip.effects
+            .filter {
+                it.effectType == EffectType.BLUR ||
+                    it.effectType == EffectType.MOTION_BLUR ||
+                    it.effectType == EffectType.RADIAL_BLUR ||
+                    it.effectType == EffectType.ZOOM_BLUR
+            }
+            .maxOfOrNull { it.intensity } ?: 0f
+        val studioMotionBlur = clip.motionBlurStrength * (clip.motionBlurShutterAngle / 180f).coerceIn(0.25f, 2f)
+        val combinedBlur = maxOf(fxBlur, studioMotionBlur)
+        if (combinedBlur > 0.02f) {
+            add(GaussianBlur((combinedBlur * 10f).coerceIn(1f, 16f)))
         }
-        if (blurEffect != null && blurEffect.intensity > 0.02f) {
-            add(GaussianBlur((blurEffect.intensity * 12f).coerceIn(1f, 16f)))
+        val bloomOrHaze = clip.effects.firstOrNull {
+            it.effectType == EffectType.BLOOM || it.effectType == EffectType.DREAMY_HAZE || it.effectType == EffectType.HALATION
+        }
+        if (bloomOrHaze != null && bloomOrHaze.intensity > 0.05f) {
+            add(
+                HslAdjustment.Builder()
+                    .adjustLightness((bloomOrHaze.intensity * 8f).coerceIn(0f, 12f))
+                    .build()
+            )
         }
 
         // 8. Custom Mask matte overlay (honoring maskShape, centerX/Y, scale, feather, rotation)
