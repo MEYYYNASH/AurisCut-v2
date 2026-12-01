@@ -810,12 +810,57 @@ fun VideoPreviewView(
                         else -> Color(td.backgroundColor)
                     }
 
+                    val textElapsedMs = (playheadMs - textClip.startTimeMs).coerceAtLeast(0L)
+                    val textAnimDurMs = 550f
+                    val textAnimRaw = (textElapsedMs.toFloat() / textAnimDurMs).coerceIn(0f, 1f)
+                    val textAnimEaseOut = 1f - (1f - textAnimRaw) * (1f - textAnimRaw)
+
+                    val visibleRawText = remember(displayRawText, td.animation, textElapsedMs) {
+                        if (td.animation == TextAnimation.TYPEWRITER && displayRawText.isNotEmpty()) {
+                            val typeProgress = (textElapsedMs.toFloat() / 700f).coerceIn(0f, 1f)
+                            val count = (displayRawText.length * typeProgress).toInt().coerceIn(1, displayRawText.length)
+                            displayRawText.substring(0, count)
+                        } else {
+                            displayRawText
+                        }
+                    }
+
+                    var textAnimAlpha = 1f
+                    var textAnimScale = 1f
+                    var textAnimOffsetX = 0f
+                    var textAnimOffsetY = 0f
+                    when (td.animation) {
+                        TextAnimation.NONE, TextAnimation.TYPEWRITER -> Unit
+                        TextAnimation.FADE_IN -> {
+                            textAnimAlpha = textAnimEaseOut
+                        }
+                        TextAnimation.SLIDE_UP -> {
+                            textAnimAlpha = textAnimEaseOut
+                            textAnimOffsetY = (1f - textAnimEaseOut) * 56f
+                        }
+                        TextAnimation.SLIDE_DOWN -> {
+                            textAnimAlpha = textAnimEaseOut
+                            textAnimOffsetY = -(1f - textAnimEaseOut) * 56f
+                        }
+                        TextAnimation.ZOOM -> {
+                            textAnimAlpha = (textAnimRaw * 2.2f).coerceIn(0f, 1f)
+                            val p = textAnimRaw - 1f
+                            val overshoot = 2.1f
+                            textAnimScale = (p * p * ((overshoot + 1f) * p + overshoot) + 1f).coerceAtLeast(0.2f)
+                        }
+                        TextAnimation.BOUNCE -> {
+                            textAnimAlpha = (textAnimRaw * 2f).coerceIn(0f, 1f)
+                            val decay = 1f - textAnimEaseOut
+                            textAnimOffsetY = -abs(kotlin.math.sin(textAnimRaw * Math.PI * 2.5)).toFloat() * 42f * decay
+                        }
+                    }
+
                     val styledText = remember(
-                        td, displayRawText, playheadMs, textClip.startTimeMs, textClip.durationMs,
+                        td, visibleRawText, playheadMs, textClip.startTimeMs, textClip.durationMs,
                         isCaption, isOutlineCaption, captionBaseTextColor
                     ) {
                         if (td.wordHighlightEnabled) {
-                            val words = displayRawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                            val words = visibleRawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                             if (words.isNotEmpty()) {
                                 val elapsed = (playheadMs - textClip.startTimeMs).coerceAtLeast(0L)
                                 val frac = (elapsed.toFloat() / textClip.durationMs.coerceAtLeast(1L)).coerceIn(0f, 0.999f)
@@ -858,26 +903,28 @@ fun VideoPreviewView(
                                     }
                                 }
                             } else {
-                                buildAnnotatedString { append(displayRawText) }
+                                buildAnnotatedString { append(visibleRawText) }
                             }
                         } else {
-                            buildAnnotatedString { append(displayRawText) }
+                            buildAnnotatedString { append(visibleRawText) }
                         }
                     }
 
                     val isThisTextSelected = selectedClip?.id == textClip.id
                     val pillRadius = if (isCaption) StudioTokens.PillRadius else 10.dp
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .align(if (isCaption) Alignment.BottomCenter else Alignment.Center)
                             .padding(horizontal = 14.dp, vertical = if (isCaption) 14.dp else 16.dp)
                             .graphicsLayer {
-                                translationX = evalText.positionX * 150f
-                                translationY = evalText.positionY * 150f
-                                scaleX = evalText.scaleX
-                                scaleY = evalText.scaleY
+                                translationX = evalText.positionX * 150f + textAnimOffsetX
+                                translationY = evalText.positionY * 150f + textAnimOffsetY
+                                scaleX = evalText.scaleX * textAnimScale
+                                scaleY = evalText.scaleY * textAnimScale
                                 rotationZ = evalText.rotation
-                                alpha = evalText.opacity
+                                alpha = (evalText.opacity * textAnimAlpha).coerceIn(0f, 1f)
+                                transformOrigin = TransformOrigin.Center
                             }
                             .pointerInput(textClip.id) {
                                 detectTransformGestures { _, pan, zoom, rotation ->

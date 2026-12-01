@@ -836,14 +836,16 @@ fun YouTubeAudioSearchSheetBody(
     }
 
     if (isSearching) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = colors.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("Searching songs…", style = typography.bodySmall, color = colors.textSecondary)
+            com.auriscut.app.ui.components.PlayCutLoader(
+                text = "Searching YouTube",
+                surfaceBackgroundColor = colors.surface
+            )
         }
     }
 

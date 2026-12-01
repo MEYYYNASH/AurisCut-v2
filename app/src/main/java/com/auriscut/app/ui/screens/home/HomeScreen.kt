@@ -371,24 +371,10 @@ private fun HomeHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .shadow(8.dp, RoundedCornerShape(12.dp), ambientColor = colors.accent.copy(alpha = 0.5f))
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.linearGradient(listOf(colors.accent, colors.teal))
-                    )
-                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.auriscut_logo),
-                    contentDescription = "AURIScut logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(10.dp))
-                )
-            }
+            com.auriscut.app.ui.components.AurisAnimatedBrandIcon(
+                size = 38.dp,
+                modifier = Modifier.testTag("home_animated_brand_icon")
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = "AURIS",

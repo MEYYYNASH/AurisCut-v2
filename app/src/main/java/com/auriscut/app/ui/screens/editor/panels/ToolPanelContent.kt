@@ -877,6 +877,8 @@ private fun FontStylePreviewCard(
                 text = sampleWord,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
                 style = TextStyle(
                     fontFamily = fontFamily,
                     fontSize = if (preset.fontKey == "press_start_2p") 10.sp else 15.sp,
@@ -884,6 +886,7 @@ private fun FontStylePreviewCard(
                     fontStyle = if (preset.isItalic) FontStyle.Italic else FontStyle.Normal,
                     letterSpacing = (preset.letterSpacing * 0.4f).sp,
                     color = Color(preset.textColor),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     shadow = if (preset.shadowRadius > 0.1f) {
                         Shadow(
                             color = Color(preset.shadowColor),
@@ -899,6 +902,8 @@ private fun FontStylePreviewCard(
             text = preset.name,
             style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
             color = if (selected) accent else StudioTokens.Muted,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

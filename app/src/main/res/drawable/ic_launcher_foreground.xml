@@ -1,8 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_auriscut_mark"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1080"
+    android:viewportHeight="1080">
+
+    <!--
+      Play triangle vertices in 1080x1080 design space:
+      A = (413, 313), B = (794, 551), C = (413, 789)
+      Split along a 133.6° diagonal cut channel:
+      Upper-left piece: (413, 313) -> (601, 430.5) -> (413, 609.2) -> close
+      Lower-right piece: (651.2, 461.8) -> (794, 551) -> (413, 789) -> (413, 688.1) -> close
+      Centered nicely inside the 66dp (660px) adaptive icon safe zone via group scale around (540, 540).
+    -->
+    <group
+        android:pivotX="540"
+        android:pivotY="551"
+        android:scaleX="0.82"
+        android:scaleY="0.82"
+        android:translateY="-11">
+
+        <!-- Soft drop shadow (#5A3A00, 50% alpha, dy = 14) -->
+        <path
+            android:fillColor="#405A3A00"
+            android:pathData="M413,327 L601,444.5 L413,623.2 Z M651.2,475.8 L794,565 L413,803 L413,702.1 Z" />
+
+        <!-- Dark (#1C1503) split play triangle: Upper-left half -->
+        <path
+            android:fillColor="#1C1503"
+            android:pathData="M413,313 L601,430.5 L413,609.2 Z" />
+
+        <!-- Dark (#1C1503) split play triangle: Lower-right half -->
+        <path
+            android:fillColor="#1C1503"
+            android:pathData="M651.2,461.8 L794,551 L413,789 L413,688.1 Z" />
+    </group>
+</vector>
