@@ -1217,13 +1217,15 @@ private fun EffectsPanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── Motion Blur Studio Card with Mini Live Preview + Generate Action ──
+        // ── Motion Blur Card (Strictly enabled for Video Clips only) ──
+        val isVideoClip = selectedClip.type == ClipType.VIDEO
+        val activeMb = selectedClip.effectiveMotionBlur()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(StudioTokens.CardRadius))
                 .background(raised)
-                .border(1.dp, if (selectedClip.motionBlurGenerated) accent else line, RoundedCornerShape(StudioTokens.CardRadius))
+                .border(1.dp, if (isVideoClip && activeMb.isActive) accent else line, RoundedCornerShape(StudioTokens.CardRadius))
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1233,167 +1235,78 @@ private fun EffectsPanel(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Outlined.BlurOn, null, tint = accent, modifier = Modifier.size(17.dp))
+                    Icon(
+                        Icons.Outlined.BlurOn,
+                        null,
+                        tint = if (isVideoClip) accent else muted,
+                        modifier = Modifier.size(17.dp)
+                    )
                     Text(
-                        "Motion blur studio",
+                        "Motion Blur",
                         style = typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = textCol
+                        color = if (isVideoClip) textCol else muted
                     )
                 }
                 Text(
-                    text = if (selectedClip.motionBlurGenerated) {
-                        "Generated · ${mbShutter.roundToInt()}° · ${mbSamples}x"
-                    } else {
-                        "${(mbStrength * 100).roundToInt()}% · ${mbShutter.roundToInt()}°"
+                    text = when {
+                        !isVideoClip -> "Video Only"
+                        activeMb.isActive -> {
+                            "Blur ${(activeMb.effectiveBlur * 100).roundToInt()} · Blend ${(activeMb.blend * 100).roundToInt()} · ${activeMb.resolvedDirection.label} · ${activeMb.resolvedPasses.label}"
+                        }
+                        else -> "Off"
                     },
                     style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
-                    color = if (selectedClip.motionBlurGenerated) accent else muted,
+                    color = if (isVideoClip && activeMb.isActive) accent else muted,
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (selectedClip.motionBlurGenerated) accentSoft else colors.surface)
+                        .background(if (isVideoClip && activeMb.isActive) accentSoft else colors.surface)
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
 
-            // Mini Live Motion Blur Preview Strip
-            MiniMotionBlurPreviewStrip(
-                strength = if (mbStrength > 0.02f) mbStrength else 0.45f,
-                shutterAngle = mbShutter,
-                directionDeg = mbDirection,
-                samples = mbSamples,
-                isActive = mbStrength > 0.02f || selectedClip.motionBlurGenerated,
-                accentColor = accent,
-                surfaceBg = colors.background,
-                borderColor = line
-            )
+            if (!isVideoClip) {
+                Text(
+                    text = selectedClip.motionBlurDisabledReason()
+                        ?: "Motion Blur is only available for video clips.",
+                    style = typography.bodySmall,
+                    color = muted
+                )
+            } else {
+                MiniMotionBlurPreviewStrip(
+                    strength = if (activeMb.isActive) activeMb.effectiveBlur else 0.35f,
+                    shutterAngle = activeMb.shutterAngle,
+                    directionDeg = activeMb.angleDeg,
+                    samples = (4 + activeMb.resolvedPasses.count * 2).coerceIn(4, 16),
+                    isActive = activeMb.isActive,
+                    accentColor = accent,
+                    surfaceBg = colors.background,
+                    borderColor = line
+                )
 
-            CompactSlider(
-                label = "Blur strength",
-                value = mbStrength,
-                range = 0f..1f,
-                valueText = "${(mbStrength * 100).roundToInt()}%",
-                onPeekChange = onPeekChange
-            ) {
-                mbStrength = it
-                viewModel.updateMotionBlur(selectedClip.id, it, mbShutter, mbDirection, mbSamples, selectedClip.motionBlurGenerated)
-            }
-
-            CompactSlider(
-                label = "Shutter angle",
-                value = mbShutter,
-                range = 45f..360f,
-                valueText = "${mbShutter.roundToInt()}°",
-                onPeekChange = onPeekChange
-            ) {
-                mbShutter = it
-                viewModel.updateMotionBlur(selectedClip.id, mbStrength, it, mbDirection, mbSamples, selectedClip.motionBlurGenerated)
-            }
-
-            CompactSlider(
-                label = "Motion angle",
-                value = mbDirection,
-                range = 0f..360f,
-                valueText = "${mbDirection.roundToInt()}°",
-                onPeekChange = onPeekChange
-            ) {
-                mbDirection = it
-                viewModel.updateMotionBlur(selectedClip.id, mbStrength, mbShutter, it, mbSamples, selectedClip.motionBlurGenerated)
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Quality samples", style = typography.labelMedium, color = muted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(4, 8, 16).forEach { s ->
-                        val active = mbSamples == s
-                        Text(
-                            text = "${s}x",
-                            style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                            color = if (active) accent else muted,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) accentSoft else colors.surface)
-                                .border(1.dp, if (active) accent else line, RoundedCornerShape(8.dp))
-                                .clickable {
-                                    haptic(AurisHaptics.TICK)
-                                    mbSamples = s
-                                    viewModel.updateMotionBlur(selectedClip.id, mbStrength, mbShutter, mbDirection, s, selectedClip.motionBlurGenerated)
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioActionButton(
+                        text = if (activeMb.isActive) "Edit Motion Blur" else "Open Motion Blur",
+                        icon = Icons.Outlined.BlurOn,
+                        variant = StudioButtonVariant.PRIMARY,
+                        onClick = {
+                            haptic(AurisHaptics.CLICK)
+                            viewModel.openToolPanel(ToolPanel.MOTION_BLUR)
+                        },
+                        modifier = Modifier.weight(1f).testTag("effects_open_motion_blur_studio_button")
+                    )
+                    if (activeMb.isActive) {
+                        StudioActionButton(
+                            text = "Remove",
+                            variant = StudioButtonVariant.SECONDARY,
+                            onClick = {
+                                mbStrength = 0f
+                                viewModel.clearMotionBlur(selectedClip.id)
+                            }
                         )
                     }
-                }
-            }
-
-            if (isGeneratingMb) {
-                LinearProgressIndicator(
-                    progress = { mbGenProgress },
-                    color = accent,
-                    trackColor = line,
-                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StudioActionButton(
-                    text = "Open Motion Blur Studio",
-                    icon = Icons.Outlined.BlurOn,
-                    variant = StudioButtonVariant.PRIMARY,
-                    enabled = !isGeneratingMb,
-                    onClick = {
-                        haptic(AurisHaptics.CLICK)
-                        viewModel.openToolPanel(ToolPanel.MOTION_BLUR)
-                    },
-                    modifier = Modifier.weight(1f).testTag("effects_open_motion_blur_studio_button")
-                )
-                StudioActionButton(
-                    text = if (isGeneratingMb) {
-                        "${(mbGenProgress * 100).roundToInt()}%…"
-                    } else {
-                        "Quick Gen"
-                    },
-                    icon = Icons.Outlined.MotionPhotosOn,
-                    variant = StudioButtonVariant.SECONDARY,
-                    enabled = !isGeneratingMb,
-                    onClick = {
-                        haptic(AurisHaptics.CLICK)
-                        val targetStrength = if (mbStrength < 0.1f) 0.55f else mbStrength
-                        mbStrength = targetStrength
-                        scope.launch {
-                            isGeneratingMb = true
-                            for (step in 1..14) {
-                                mbGenProgress = step / 14f
-                                delay(45L)
-                            }
-                            viewModel.generateMotionBlur(
-                                clipId = selectedClip.id,
-                                strength = targetStrength,
-                                shutterAngle = mbShutter,
-                                directionDeg = mbDirection,
-                                samples = mbSamples
-                            )
-                            isGeneratingMb = false
-                            mbGenProgress = 0f
-                        }
-                    },
-                    modifier = Modifier.testTag("effects_generate_motion_blur_button")
-                )
-                if (selectedClip.effectiveMotionBlur().isActive) {
-                    StudioActionButton(
-                        text = "Clear",
-                        variant = StudioButtonVariant.SECONDARY,
-                        enabled = !isGeneratingMb,
-                        onClick = {
-                            mbStrength = 0f
-                            viewModel.clearMotionBlur(selectedClip.id)
-                        }
-                    )
                 }
             }
         }

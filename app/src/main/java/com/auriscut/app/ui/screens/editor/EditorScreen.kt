@@ -50,6 +50,7 @@ private data class StudioToolButton(
     val label: String,
     val icon: ImageVector,
     val selected: Boolean = false,
+    val enabled: Boolean = true,
     val isDanger: Boolean = false,
     val tag: String,
     val onClick: () -> Unit
@@ -952,11 +953,19 @@ private fun EditorToolBar(
 
     val activePanel = (activeSheet as? EditorSheet.Tool)?.panel ?: activeToolPanel
 
+    val isVideoSelected = selectedClip != null && selectedClip.type == ClipType.VIDEO
+
     val tools = remember(selectedClip?.id, selectedClip?.type, activeSheet, activeToolPanel) {
         if (selectedClip != null) {
-            // Clip tools shown when a clip is selected (including 1-tap Motion Blur button)
+            // Clip tools shown when a clip is selected (Motion Blur enabled strictly for video clips)
             listOf(
-                StudioToolButton("Motion Blur", Icons.Outlined.BlurOn, activePanel == ToolPanel.MOTION_BLUR, tag = "tool_motion_blur") { onOpenTool(ToolPanel.MOTION_BLUR) },
+                StudioToolButton(
+                    label = "Motion Blur",
+                    icon = Icons.Outlined.BlurOn,
+                    selected = activePanel == ToolPanel.MOTION_BLUR && isVideoSelected,
+                    enabled = isVideoSelected,
+                    tag = "tool_motion_blur"
+                ) { onOpenTool(ToolPanel.MOTION_BLUR) },
                 StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) },
                 StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() },
                 StudioToolButton("Transform", Icons.Outlined.Transform, activePanel == ToolPanel.TRANSFORM, tag = "tool_transform") { onOpenTool(ToolPanel.TRANSFORM) },
@@ -973,14 +982,20 @@ private fun EditorToolBar(
                 StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() }
             )
         } else {
-            // Default editor tools: Edit, Audio, Text, Overlay, Effects, Motion Blur, Ratio, More
+            // Default editor tools: Edit, Audio, Text, Overlay, Effects, Motion Blur (disabled until video clip selected), Ratio, More
             listOf(
                 StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) },
                 StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) },
                 StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) },
                 StudioToolButton("Overlay", Icons.Outlined.Layers, activePanel == ToolPanel.OVERLAY, tag = "tool_overlay") { onOpenTool(ToolPanel.OVERLAY) },
                 StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) },
-                StudioToolButton("Motion Blur", Icons.Outlined.BlurOn, activePanel == ToolPanel.MOTION_BLUR, tag = "tool_motion_blur") { onOpenTool(ToolPanel.MOTION_BLUR) },
+                StudioToolButton(
+                    label = "Motion Blur",
+                    icon = Icons.Outlined.BlurOn,
+                    selected = false,
+                    enabled = false,
+                    tag = "tool_motion_blur"
+                ) { onOpenTool(ToolPanel.MOTION_BLUR) },
                 StudioToolButton("Ratio", Icons.Outlined.AspectRatio, activeSheet is EditorSheet.AspectRatioPicker, tag = "tool_ratio") { onOpenRatio() },
                 StudioToolButton("More", Icons.Outlined.MoreHoriz, activeSheet is EditorSheet.MoreTools, tag = "tool_more") { onOpenMore() }
             )
@@ -1016,6 +1031,7 @@ private fun EditorToolBar(
                 )
                 val fgColor by animateColorAsState(
                     targetValue = when {
+                        !item.enabled -> muted.copy(alpha = 0.42f)
                         item.isDanger -> StudioTokens.DangerText
                         item.selected -> accent
                         else -> muted

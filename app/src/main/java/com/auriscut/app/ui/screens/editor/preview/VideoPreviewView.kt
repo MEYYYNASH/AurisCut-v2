@@ -1,5 +1,6 @@
 package com.auriscut.app.ui.screens.editor.preview
 
+import android.graphics.Bitmap
 import android.view.TextureView
 import android.view.ViewGroup
 import androidx.compose.animation.animateColorAsState
@@ -8,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,6 +65,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import com.auriscut.app.data.model.*
 import com.auriscut.app.engine.KeyframeEngine
+import com.auriscut.app.engine.MotionBlurFrameEngine
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.theme.*
@@ -491,31 +494,17 @@ fun VideoPreviewView(
                         activeVideoClip.effects.firstOrNull { it.effectType == EffectType.SHAKE }?.intensity ?: 0f
                     }
                     val mbCfg = activeVideoClip.effectiveMotionBlur()
-                    val mbVelocity = remember(activeVideoClip, clipLocalMs) {
-                        if (mbCfg.isActive) KeyframeEngine.estimateMotionVelocity(activeVideoClip, clipLocalMs) else null
-                    }
+                    // Generic full-frame blur is strictly reserved for standard BLUR/RADIAL/ZOOM VFX —
+                    // never used to fake Motion Blur.
                     val blurDp = if (isComparing) 0.dp else {
-                        val mbEvalStrength = if (mbCfg.isActive) {
-                            val evalS = evaluated?.motionBlurStrength ?: mbCfg.effectiveBlur
-                            val evalZ = evaluated?.motionBlurZoom ?: mbCfg.zoomBlur
-                            val shutterScale = (mbCfg.shutterAngle / 180f).coerceIn(0.25f, 2.0f)
-                            val passBoost = 1f + (mbCfg.passes.count - 1) * 0.22f
-                            val velResp = if (mbVelocity != null) {
-                                1f + (mbVelocity.speedMagnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mbCfg.speedSensitivity
-                            } else 1f
-                            val combinedMb = ((evalS * mbCfg.amount) + evalZ * 0.75f) *
-                                shutterScale * velResp * passBoost * mbCfg.effectiveBlendWeight
-                            combinedMb.coerceIn(0f, 2.0f)
-                        } else 0f
                         val fxBlur = activeVideoClip.effects
                             .filter {
                                 it.effectType == EffectType.BLUR ||
-                                    it.effectType == EffectType.MOTION_BLUR ||
                                     it.effectType == EffectType.RADIAL_BLUR ||
                                     it.effectType == EffectType.ZOOM_BLUR
                             }
                             .maxOfOrNull { it.intensity } ?: 0f
-                        val combined = maxOf(mbEvalStrength, fxBlur) * previewQuality.blurScale
+                        val combined = fxBlur * previewQuality.blurScale
                         if (combined > 0.015f) (combined * 11f).dp else 0.dp
                     }
 
@@ -609,6 +598,44 @@ fun VideoPreviewView(
                             },
                             modifier = transformMod
                         )
+
+                        // Real Neighboring-Frame Motion Blur Composite (reads neighboring video frames,
+                        // protects stationary objects, and blends directional pixel shifts in real time)
+                        if (!isComparing && activeVideoClip.type == ClipType.VIDEO && mbCfg.isActive) {
+                            val frameBucket = playheadMs / 66L
+                            val synthesizedMbFrame by produceState<Bitmap?>(
+                                initialValue = null,
+                                activeVideoClip.id,
+                                frameBucket,
+                                (mbCfg.effectiveBlur * 50f).toInt(),
+                                (mbCfg.blend * 50f).toInt(),
+                                mbCfg.resolvedDirection,
+                                mbCfg.resolvedPasses,
+                                isPlaying
+                            ) {
+                                if (!isPlaying) {
+                                    value = MotionBlurFrameEngine.synthesizePreviewFrame(
+                                        context = context,
+                                        clip = activeVideoClip,
+                                        playheadMs = playheadMs,
+                                        maxPassesInPreview = 2
+                                    )
+                                }
+                            }
+
+                            val bmp = synthesizedMbFrame
+                            if (bmp != null && !bmp.isRecycled && !isPlaying) {
+                                val compositeAlpha = ((0.38f + mbCfg.blend.coerceIn(0f, 1f) * 0.58f) *
+                                    (mbCfg.effectiveBlur * 1.25f).coerceIn(0.25f, 1f)).coerceIn(0.18f, 0.96f)
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Motion blur frame preview",
+                                    contentScale = ContentScale.Crop,
+                                    alpha = compositeAlpha,
+                                    modifier = transformMod
+                                )
+                            }
+                        }
                     }
 
                     // Live Custom Mask Overlays (responds to manual X/Y, Scale, Feather & Rotation!)
@@ -632,8 +659,8 @@ fun VideoPreviewView(
                         )
                     }
 
-                    // Live Studio VFX & Motion Blur Preview Overlay
-                    val hasActiveMb = activeVideoClip.effectiveMotionBlur().isActive
+                    // Live Studio VFX & Directional Motion Vector Preview Overlay
+                    val hasActiveMb = activeVideoClip.type == ClipType.VIDEO && activeVideoClip.effectiveMotionBlur().isActive
                     if (!isComparing && (activeVideoClip.effects.isNotEmpty() || hasActiveMb)) {
                         LiveVfxEffectsOverlay(
                             clip = activeVideoClip,
@@ -643,6 +670,28 @@ fun VideoPreviewView(
                             splitHalfOnly = showBeforeAfterSplit,
                             modifier = Modifier.fillMaxSize()
                         )
+                    }
+
+                    // Clear indication when Times > 2 (4 Times / 6 Times) uses real-time preview approximation
+                    if (!isComparing && activeToolPanel == ToolPanel.MOTION_BLUR && hasActiveMb &&
+                        mbCfg.resolvedPasses.count > 2
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Text(
+                                text = "Preview approx (2x) · Full ${mbCfg.resolvedPasses.label} applied on Confirm & Export",
+                                style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Medium),
+                                color = colors.accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     // Before / After visual split indicator when comparing Motion Blur
@@ -1598,18 +1647,24 @@ private fun LiveVfxEffectsOverlay(
 ) {
     val mb = clip.effectiveMotionBlur()
     val localMs = (playheadMs - clip.startTimeMs).coerceAtLeast(0L)
-    val velocity = remember(clip, localMs) {
-        if (mb.isActive) KeyframeEngine.estimateMotionVelocity(clip, localMs) else null
+    val motionVector = remember(clip, localMs) {
+        if (clip.type == ClipType.VIDEO && mb.isActive) {
+            MotionBlurFrameEngine.resolveMotionVectorAt(clip, localMs)
+        } else null
     }
-    val evalStrength = if (mb.isActive) (evaluated?.motionBlurStrength ?: mb.effectiveBlur) else 0f
+    val evalStrength = if (clip.type == ClipType.VIDEO && mb.isActive) {
+        evaluated?.motionBlurStrength ?: mb.effectiveBlur
+    } else 0f
     val evalAngle = evaluated?.motionBlurAngle ?: mb.angleDeg
-    val evalZoom = if (mb.isActive) (evaluated?.motionBlurZoom ?: mb.zoomBlur) else 0f
+    val evalZoom = if (clip.type == ClipType.VIDEO && mb.isActive) {
+        evaluated?.motionBlurZoom ?: mb.zoomBlur
+    } else 0f
 
     val shutterScale = (mb.shutterAngle / 180f).coerceIn(0.25f, 2f)
-    val passCount = mb.passes.count.coerceIn(1, 5)
-    val passBoost = 1f + (passCount - 1) * 0.22f
-    val velResp = if (velocity != null) {
-        1f + (velocity.speedMagnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mb.speedSensitivity
+    val passCount = mb.resolvedPasses.count.coerceIn(1, 6)
+    val passBoost = 1f + (passCount - 1) * 0.16f
+    val velResp = if (motionVector != null) {
+        1f + (motionVector.magnitude - 0.5f).coerceIn(-0.4f, 1.8f) * mb.speedSensitivity
     } else 1f
     val blendWeight = mb.effectiveBlendWeight
 
@@ -1618,7 +1673,7 @@ private fun LiveVfxEffectsOverlay(
         clip.effects.firstOrNull { it.effectType == EffectType.MOTION_BLUR }?.intensity ?: 0f
     )
     val resolvedAngleDeg = when (mb.direction) {
-        MotionBlurDirection.AUTO -> velocity?.angleDeg ?: evalAngle
+        MotionBlurDirection.AUTO -> motionVector?.angleDeg ?: evalAngle
         MotionBlurDirection.HORIZONTAL -> 0f
         MotionBlurDirection.VERTICAL -> 90f
         MotionBlurDirection.DIAGONAL -> 45f + evalAngle
@@ -1627,12 +1682,13 @@ private fun LiveVfxEffectsOverlay(
     val dirRad = Math.toRadians(resolvedAngleDeg.toDouble())
     val dxDir = kotlin.math.cos(dirRad).toFloat()
     val dyDir = kotlin.math.sin(dirRad).toFloat()
-    val startSpan = when (mb.temporalDirection) {
+    val resolvedTemporalDir = mb.resolvedDirection
+    val startSpan = when (resolvedTemporalDir) {
         MotionBlurTemporalDirection.BOTH -> -1f
         MotionBlurTemporalDirection.FORWARD -> 0f
         MotionBlurTemporalDirection.BACKWARD -> -1.35f
     }
-    val endSpan = when (mb.temporalDirection) {
+    val endSpan = when (resolvedTemporalDir) {
         MotionBlurTemporalDirection.BOTH -> 1f
         MotionBlurTemporalDirection.FORWARD -> 1.35f
         MotionBlurTemporalDirection.BACKWARD -> 0f

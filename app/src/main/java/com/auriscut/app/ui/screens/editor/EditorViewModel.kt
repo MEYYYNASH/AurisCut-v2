@@ -412,19 +412,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 applyToolPanel()
                 return
             }
-            // Auto-select the clip under playhead or first video clip if none is selected
             val currentSel = _uiState.value.selectedClip
-            if (currentSel == null || (currentSel.type != ClipType.VIDEO && currentSel.type != ClipType.IMAGE)) {
-                val playhead = _uiState.value.timelineState.playheadMs
-                val videoClips = _uiState.value.project?.tracks
-                    ?.filter { it.type == TrackType.VIDEO || it.type == TrackType.OVERLAY }
-                    ?.flatMap { it.clips }
-                    .orEmpty()
-                val underPlayhead = videoClips.firstOrNull { playhead in it.startTimeMs..(it.startTimeMs + it.durationMs) }
-                    ?: videoClips.firstOrNull()
-                if (underPlayhead != null) {
-                    selectClip(underPlayhead.id)
-                }
+            if (currentSel == null) {
+                showBanner("Select a video clip on the timeline to apply Motion Blur")
+                return
+            }
+            if (currentSel.type != ClipType.VIDEO) {
+                showBanner(
+                    currentSel.motionBlurDisabledReason()
+                        ?: "Motion Blur is only available for video clips"
+                )
+                return
             }
             panelOpenSnapshot = _uiState.value.project
             _uiState.update {
@@ -1218,18 +1216,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun notifyMotionBlurUnavailable(selectedClip: Clip?) {
+        val reason = if (selectedClip == null) {
+            "Select a video clip on the timeline to use Motion Blur"
+        } else {
+            selectedClip.motionBlurDisabledReason() ?: "Motion Blur is only available for video clips"
+        }
+        showBanner(reason)
+    }
+
     fun updateMotionBlurConfig(
         clipId: String,
         config: MotionBlurConfig,
         recordUndo: Boolean = false
     ) {
+        val existing = findClip(clipId) ?: return
+        if (existing.type != ClipType.VIDEO) {
+            notifyMotionBlurUnavailable(existing)
+            return
+        }
         val resolvedBlur = config.effectiveBlur
         val isNowActive = resolvedBlur > 0.005f || (config.enabled && config.zoomBlur > 0.01f)
+        val resolvedPasses = config.resolvedPasses
+        val resolvedDirection = config.resolvedDirection
         val normalizedConfig = config.copy(
+            effectType = "motion_blur",
             enabled = isNowActive,
             blur = resolvedBlur,
             strength = resolvedBlur,
-            blend = config.blend.coerceIn(0f, 1f)
+            blend = config.blend.coerceIn(0f, 1f),
+            temporalDirection = resolvedDirection,
+            passes = resolvedPasses,
+            times = resolvedPasses.count
         )
         val synced = { clip: Clip ->
             clip.copy(
@@ -1256,7 +1274,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         samples: Int,
         generated: Boolean = false
     ) {
-        val current = findClip(clipId)?.effectiveMotionBlur() ?: MotionBlurConfig()
+        val clip = findClip(clipId) ?: return
+        if (clip.type != ClipType.VIDEO) return
+        val current = clip.effectiveMotionBlur()
         val sampling = when {
             samples <= 4 -> MotionSamplingQuality.LOW
             samples <= 8 -> MotionSamplingQuality.MEDIUM
@@ -1286,8 +1306,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         directionDeg: Float,
         samples: Int
     ) {
+        val targetClip = findClip(clipId) ?: return
+        if (targetClip.type != ClipType.VIDEO) {
+            notifyMotionBlurUnavailable(targetClip)
+            return
+        }
         val clamped = strength.coerceIn(0.05f, 1f)
-        val current = findClip(clipId)?.effectiveMotionBlur() ?: MotionBlurConfig()
+        val current = targetClip.effectiveMotionBlur()
         val sampling = when {
             samples <= 4 -> MotionSamplingQuality.LOW
             samples <= 8 -> MotionSamplingQuality.MEDIUM
@@ -1295,6 +1320,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             else -> MotionSamplingQuality.ULTRA
         }
         val nextCfg = current.copy(
+            effectType = "motion_blur",
             enabled = true,
             blur = clamped,
             strength = clamped,
@@ -1313,18 +1339,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 motionBlurGenerated = true
             )
         }
-        showBanner("Motion blur applied (${(clamped * 100).toInt()} · ${nextCfg.temporalDirection.label} · ${nextCfg.passes.label})")
+        showBanner("Motion blur applied (${(clamped * 100).toInt()} · ${nextCfg.resolvedDirection.label} · ${nextCfg.resolvedPasses.label})")
     }
 
     fun resetMotionBlur(clipId: String) {
         updateClipInProject(clipId, recordUndo = true) { clip ->
             clip.copy(
                 motionBlur = MotionBlurConfig(
+                    effectType = "motion_blur",
                     enabled = false,
                     blur = 0f,
                     blend = 0f,
                     temporalDirection = MotionBlurTemporalDirection.BOTH,
-                    passes = MotionBlurPasses.ONCE,
+                    passes = MotionBlurPasses.ONE_TIME,
+                    times = 1,
+                    analyzedVectors = emptyList(),
                     strength = 0f,
                     generated = false
                 ),

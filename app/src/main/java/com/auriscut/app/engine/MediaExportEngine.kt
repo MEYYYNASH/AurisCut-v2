@@ -680,17 +680,16 @@ object MediaExportEngine {
             }
         }
 
-        // 7. Real GPU Motion Blur Shader (directional, radial, zoom, shutter angle, keyframes, blend) + VFX parity
+        // 7. Real GPU Multi-Frame Motion Blur Shader (video clips only; never simulated with GaussianBlur)
         val mb = clip.effectiveMotionBlur()
         val hasMbKeyframes = clip.keyframes.any { it.property.name.startsWith("MOTION_BLUR_") }
-        if (mb.isActive || hasMbKeyframes) {
+        if (clip.type == ClipType.VIDEO && (mb.isActive || hasMbKeyframes)) {
             add(MotionBlurGlEffect(clip))
         }
 
         val fxBlur = clip.effects
             .filter {
                 it.effectType == EffectType.BLUR ||
-                    it.effectType == EffectType.MOTION_BLUR ||
                     it.effectType == EffectType.RADIAL_BLUR ||
                     it.effectType == EffectType.ZOOM_BLUR
             }

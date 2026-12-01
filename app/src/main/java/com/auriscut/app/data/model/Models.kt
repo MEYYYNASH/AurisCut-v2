@@ -88,20 +88,36 @@ data class Clip(
     val motionBlurGenerated: Boolean = false,
     val motionBlur: MotionBlurConfig = MotionBlurConfig()
 ) {
+    /** True only when this clip is an actual video clip that supports frame-based Motion Blur. */
+    val supportsMotionBlur: Boolean
+        get() = type == ClipType.VIDEO
+
+    /** Human-readable explanation when Motion Blur is disabled for non-video items. */
+    fun motionBlurDisabledReason(): String? = when (type) {
+        ClipType.VIDEO -> null
+        ClipType.IMAGE -> "Motion Blur is only available for video clips. Images do not have frame-to-frame motion."
+        ClipType.TEXT -> "Motion Blur is only available for video clips, not text or caption layers."
+        ClipType.AUDIO -> "Motion Blur is only available for video clips, not audio tracks."
+        ClipType.STICKER -> "Motion Blur is only available for video clips, not stickers or overlays."
+    }
+
     /**
      * Resolves active MotionBlurConfig while remaining 100% backwards-compatible
      * with older projects saved before v2.1.0 that used flat motionBlurStrength fields.
      */
     fun effectiveMotionBlur(): MotionBlurConfig {
+        if (type != ClipType.VIDEO) {
+            return MotionBlurConfig(enabled = false, blur = 0f, blend = 0f)
+        }
         val cfg = motionBlur
-        if (cfg.blur > 0.01f || cfg.blend > 0.01f || cfg.enabled || cfg.strength > 0.01f || cfg.zoomBlur > 0.01f) {
+        if (cfg.blur > 0.005f || cfg.blend > 0.005f || cfg.enabled || cfg.strength > 0.005f || cfg.zoomBlur > 0.01f) {
             return cfg
         }
         if (motionBlurStrength > 0.01f) {
             return MotionBlurConfig(
                 enabled = true,
                 blur = motionBlurStrength.coerceIn(0f, 1f),
-                blend = 0.85f,
+                blend = 0.50f,
                 strength = motionBlurStrength.coerceIn(0f, 1f),
                 shutterAngle = motionBlurShutterAngle.coerceIn(45f, 360f),
                 angleDeg = motionBlurDirectionDeg,
@@ -118,22 +134,44 @@ data class Clip(
     }
 }
 
-enum class MotionBlurTemporalDirection(val label: String) {
-    BOTH("Both"),
-    FORWARD("Forward"),
-    BACKWARD("Backward")
+enum class MotionBlurTemporalDirection(val label: String, val key: String) {
+    FORWARD("Forward", "forward"),
+    BACKWARD("Backward", "backward"),
+    BOTH("Both", "both");
+
+    companion object {
+        val selectableOptions: List<MotionBlurTemporalDirection> = listOf(
+            FORWARD,
+            BACKWARD,
+            BOTH
+        )
+    }
 }
 
 enum class MotionBlurPasses(val label: String, val count: Int) {
-    ONCE("Once", 1),
+    ONE_TIME("1 Time", 1),
     TWO_TIMES("2 Times", 2),
-    THREE_TIMES("3 Times", 3),
     FOUR_TIMES("4 Times", 4),
-    FIVE_TIMES("5 Times", 5);
+    SIX_TIMES("6 Times", 6),
+    // Backwards-compatible enum entries for previously saved JSON projects
+    ONCE("1 Time", 1),
+    THREE_TIMES("2 Times", 2),
+    FIVE_TIMES("4 Times", 4);
 
     companion object {
-        fun fromCount(count: Int): MotionBlurPasses =
-            entries.firstOrNull { it.count == count.coerceIn(1, 5) } ?: ONCE
+        val selectableOptions: List<MotionBlurPasses> = listOf(
+            ONE_TIME,
+            TWO_TIMES,
+            FOUR_TIMES,
+            SIX_TIMES
+        )
+
+        fun fromCount(count: Int): MotionBlurPasses = when {
+            count <= 1 -> ONE_TIME
+            count <= 2 -> TWO_TIMES
+            count <= 4 -> FOUR_TIMES
+            else -> SIX_TIMES
+        }
     }
 }
 
@@ -158,13 +196,25 @@ enum class PreviewQuality(val label: String, val blurScale: Float) {
     HIGH("High", 1.0f)
 }
 
+/**
+ * Structured, editable Motion Blur effect data stored per video clip:
+ * - effectType: "motion_blur"
+ * - blur: 0..1 (UI range 0–100, default 0)
+ * - blend: 0..1 (UI range 0–100, default 0)
+ * - temporalDirection: FORWARD / BACKWARD / BOTH (default BOTH)
+ * - times: 1 / 2 / 4 / 6 (default 1)
+ * - enabled: true / false
+ */
 data class MotionBlurConfig(
+    val effectType: String = "motion_blur",
     val enabled: Boolean = false,
     val blur: Float = 0f,                // 0..1 (CapCut Blur slider 0..100, default 0)
     val blend: Float = 0f,               // 0..1 (CapCut Blend slider 0..100, default 0)
-    val temporalDirection: MotionBlurTemporalDirection = MotionBlurTemporalDirection.BOTH,
-    val passes: MotionBlurPasses = MotionBlurPasses.ONCE,
-    val strength: Float = 0f,            // 0..1 synced with blur for legacy/keyframe compatibility
+    val temporalDirection: MotionBlurTemporalDirection? = MotionBlurTemporalDirection.BOTH,
+    val passes: MotionBlurPasses? = MotionBlurPasses.ONE_TIME,
+    val times: Int = 1,                  // 1, 2, 4, or 6 passes
+    val analyzedVectors: List<Float> = emptyList(), // Triplets [dx, dy, motionMagnitude] across clip timeline
+    val strength: Float = 0f,            // 0..1 synced with blur for keyframe compatibility
     val amount: Float = 1.0f,            // 0..1 blur intensity multiplier
     val direction: MotionBlurDirection = MotionBlurDirection.AUTO,
     val angleDeg: Float = 0f,            // 0..360 directional blur angle
@@ -175,17 +225,27 @@ data class MotionBlurConfig(
     val zoomBlur: Float = 0f,            // 0..1 optional zoom-based motion blur
     val generated: Boolean = false
 ) {
-    /** Effective 0..1 blur strength ( skips processing when 0 ). */
+    val resolvedDirection: MotionBlurTemporalDirection
+        get() = temporalDirection ?: MotionBlurTemporalDirection.BOTH
+
+    val resolvedPasses: MotionBlurPasses
+        get() = when {
+            times in listOf(2, 4, 6) -> MotionBlurPasses.fromCount(times)
+            passes != null -> MotionBlurPasses.fromCount(passes.count)
+            else -> MotionBlurPasses.ONE_TIME
+        }
+
+    /** Effective 0..1 blur strength (0 disables the effect completely). */
     val effectiveBlur: Float
         get() = maxOf(blur, if (enabled) strength else 0f).coerceIn(0f, 1f)
 
     /**
-     * Effective 0..1 blend with original frame.
-     * When Blur > 0 and Blend is 0 (default), applies full motion blur (1.0);
-     * as Blend increases from 1..100, blends in temporal frame accumulation & original footage smoothly.
+     * Effective 0..1 neighboring frame overlap weight.
+     * 0 = minimal frame overlap (avoids ghosting, applies only tight directional pixel-shift smoothing on moving edges);
+     * higher values (up to 100) increase neighboring frame blending and motion trails.
      */
     val effectiveBlendWeight: Float
-        get() = if (blend <= 0.005f) 0.72f else (0.35f + blend * 0.65f).coerceIn(0f, 1f)
+        get() = (0.18f + blend.coerceIn(0f, 1f) * 0.82f).coerceIn(0f, 1f)
 
     val isActive: Boolean
         get() = effectiveBlur > 0.005f || (enabled && zoomBlur > 0.01f)
