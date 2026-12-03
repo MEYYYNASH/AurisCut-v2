@@ -49,6 +49,7 @@ import com.auriscut.app.data.model.Project
 import com.auriscut.app.data.model.Resolution
 import com.auriscut.app.ui.components.*
 import com.auriscut.app.ui.theme.*
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -147,6 +148,153 @@ fun HomeScreen(
                     typography = typography,
                     spacing = spacing
                 )
+            }
+
+            // ── Liquid-Glass Navigation Bar Live Theme & Blur (0..40) Studio Strip ──
+            item(key = "home_liquid_glass_customizer") {
+                val settingsRepo = remember(context) { com.auriscut.app.data.repository.SettingsRepository(context) }
+                val liveSettings by settingsRepo.settings.collectAsState(
+                    initial = com.auriscut.app.data.repository.AppSettings()
+                )
+                val coroutineScope = rememberCoroutineScope()
+                val orderedThemes = remember {
+                    listOf(
+                        com.auriscut.app.data.model.AppTheme.FOREST,       // Ocean
+                        com.auriscut.app.data.model.AppTheme.EMBER,        // Sunset
+                        com.auriscut.app.data.model.AppTheme.SLATE_VIOLET, // Aurora
+                        com.auriscut.app.data.model.AppTheme.AURORA,       // Midnight
+                        com.auriscut.app.data.model.AppTheme.DAYLIGHT      // Sakura
+                    )
+                }
+
+                AurisGlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.lg)
+                        .testTag("home_liquid_glass_card"),
+                    cornerRadius = 22.dp,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                tint = colors.accentLight,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Liquid-Glass Studio",
+                                style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = colors.textPrimary
+                            )
+                        }
+                        Text(
+                            text = "Blur ${liveSettings.glassBlurRadius.toInt()}px · ${liveSettings.appTheme.label}",
+                            style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                            color = colors.accentLight
+                        )
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    // 5 Theme Pills: Ocean, Sunset, Aurora, Midnight, Sakura
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        orderedThemes.forEach { theme ->
+                            val isSelected = liveSettings.appTheme == theme
+                            val dotColor = when (theme) {
+                                com.auriscut.app.data.model.AppTheme.FOREST -> Color(0xFF38BDF8)
+                                com.auriscut.app.data.model.AppTheme.EMBER -> Color(0xFFFF6B4A)
+                                com.auriscut.app.data.model.AppTheme.SLATE_VIOLET -> Color(0xFF2EEEDB)
+                                com.auriscut.app.data.model.AppTheme.AURORA -> Color(0xFF7C5CFC)
+                                com.auriscut.app.data.model.AppTheme.DAYLIGHT -> Color(0xFF4A1942)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (isSelected) colors.accent.copy(alpha = 0.22f)
+                                        else colors.surfaceElevated.copy(alpha = 0.72f)
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.4.dp else 1.dp,
+                                        color = if (isSelected) colors.accent else colors.borderSubtle,
+                                        shape = RoundedCornerShape(999.dp)
+                                    )
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        coroutineScope.launch { settingsRepo.setAppTheme(theme) }
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                                    .testTag("home_theme_pill_${theme.label.lowercase()}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = theme.label,
+                                    style = typography.labelSmall.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) colors.textPrimary else colors.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(6.dp))
+
+                    // Blur Slider from 0 to 40 for the glass
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Blur",
+                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.textSecondary
+                        )
+                        Slider(
+                            value = liveSettings.glassBlurRadius.coerceIn(0f, 40f),
+                            onValueChange = { newBlur ->
+                                coroutineScope.launch { settingsRepo.setGlassBlurRadius(newBlur) }
+                            },
+                            valueRange = 0f..40f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = colors.accent,
+                                activeTrackColor = colors.accent,
+                                inactiveTrackColor = colors.borderSubtle
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(28.dp)
+                                .testTag("home_glass_blur_slider")
+                        )
+                        Text(
+                            text = "${liveSettings.glassBlurRadius.toInt()}",
+                            style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
+                        )
+                    }
+                }
             }
 
             // ── First-Edition Feedback & Feature Request Card (shown first 3 opens only) ──

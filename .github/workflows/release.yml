@@ -229,14 +229,14 @@ jobs:
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
-            ### What's New in v2.5.0
-            - **Zero-Scroll Fixed 4-Tab Studio Bars (`Text`, `Captions`, `AI Studio`)**: Replaced off-screen horizontal 6-tab strips with fixed 4-button segmented bars so every feature button is immediately visible on screen
-            - **Context-Aware Bottom Dock & Promoted Captions Button**: Automatically adapts the bottom toolbar by selected clip type (`Video`, `Text`, `Audio`, or global project view), promotes `Captions` to the primary dock, and blocks disabled tool clicks
-            - **Non-Destructive Font Picker (`50 Pure Fonts · Keep Color` vs `500+ Styled Looks`)**: Switching between the 50 bundled Khmer 🇰🇭 & English fonts now preserves your custom text colors, stroke, neon glow, and 3D extrusion by default, with unified `Style & 3D` editing
-            - **Unified Pro AI Captions Studio (`Single Source of Truth`)**: Eliminated duplicate split-brain AI caption forms between `AI Studio` and `Captions`, while keeping full Word Sync, Karaoke, Bouncing Ball, 7 Caption Styles, Khmer ↔ English 1-tap translation, and SRT / ASS / TXT import & export
+            ### What's New in v2.6.0
+            - **Liquid-Glass Floating Pill Bottom Navigation Bar**: Floating pill bar (`92%` width, max `380dp`, `68dp` tall, `40dp` radius, `18dp` above bottom safe area) with 4 equal custom outline tabs (`Home`, `Search`, `Library`, `Profile`) and an interactive glass lens (`56dp` tall, `34dp` radius)
+            - **Finger-Following Glass Lens & Spring Physics**: Pressing anywhere picks up the lens (`1.2x` growth, `1.035x`/`1.06x` bar scale), tracks finger movement live with rubber-band edge resistance, velocity stretch/squash, flick-to-next-tab settling, and continuous proximity-based icon lift (`3dp`) and scale (`+25%`)
+            - **Chromatic R/G/B Edge Refraction & Blur Slider (`0 – 40px`)**: Real-time red/green/blue chromatic lens edge dispersion with automatic plain-blur and reduced-motion fallbacks, plus a live `0 – 40px` glass blur slider
+            - **5 Liquid-Glass Themes (`Ocean`, `Sunset`, `Aurora`, `Midnight`, `Sakura`)**: Smooth `0.8s` theme transitions across background gradients, glass fill opacity, rim strength, and dark plum (`#4A1942`) icons in the light Sakura theme
 
             ### Improvements
-            - `versionCode = 17`, `versionName = 2.5.0`
+            - `versionCode = 18`, `versionName = 2.6.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

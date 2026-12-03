@@ -61,7 +61,9 @@ class MainActivity : ComponentActivity() {
             AURIScutTheme(
                 appTheme = settings.appTheme,
                 reducedMotionPref = settings.reducedMotion,
-                hapticsEnabled = settings.hapticFeedback
+                hapticsEnabled = settings.hapticFeedback,
+                glassBlurRadius = settings.glassBlurRadius,
+                liquidRefractionEnabled = settings.liquidRefractionEnabled
             ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),

@@ -673,13 +673,13 @@ enum class ToolPanel {
     MEDIA, STICKERS, EFFECTS, TRANSITIONS, TRANSFORM, KEYFRAMES, AI_STUDIO, NONE
 }
 
-// ── App Theme ──────────────────────────────────────────────────────────────────
+// ── App Theme (Liquid-Glass 5 Themes: Ocean, Sunset, Aurora, Midnight, Sakura) ──
 enum class AppTheme(val label: String, val subtitle: String, val isLight: Boolean) {
-    AURORA("Midnight", "Dark neutral · Soft blue", false),
-    DAYLIGHT("Daylight", "Clean light · Cobalt blue", true),
-    EMBER("Ember", "Warm charcoal · Terracotta", false),
-    FOREST("Forest", "Deep pine · Calm emerald", false),
-    SLATE_VIOLET("Nordic", "Cool slate · Soft violet", false)
+    FOREST("Ocean", "Deep abyssal blue · Cyan glass", false),
+    EMBER("Sunset", "Warm twilight · Coral & amber glass", false),
+    SLATE_VIOLET("Aurora", "Emerald & violet polar glow", false),
+    AURORA("Midnight", "Obsidian night · Electric indigo", false),
+    DAYLIGHT("Sakura", "Soft blossom mist · Dark plum icons", true)
 }
 
 // ── Templates ──────────────────────────────────────────────────────────────────

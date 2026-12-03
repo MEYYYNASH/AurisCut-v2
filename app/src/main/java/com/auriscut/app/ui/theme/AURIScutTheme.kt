@@ -108,29 +108,43 @@ object AURISColors {
     val EmberSecondary      = Color(0xFFFF7A3D)
     val EmberSecondaryCont  = Color(0x29FF7A3D)
 
-    // Forest (calm deep pine + emerald)
-    val ForestBg            = Color(0xFF0B110F)
-    val ForestSurface       = Color(0xFF121A17)
-    val ForestElevated      = Color(0xFF192420)
-    val ForestHighest       = Color(0xFF212F2A)
-    val ForestBorder        = Color(0xFF31443D)
-    val ForestBorderSubtle  = Color(0xFF22302B)
-    val ForestAccent        = Color(0xFF34D399)
-    val ForestAccentLight   = Color(0xFF6EE7B7)
-    val ForestAccentDark    = Color(0xFF10B981)
-    val ForestAccentCont    = Color(0x2634D399)
+    // Ocean (Deep abyssal blue + cyan glass)
+    val ForestBg            = Color(0xFF06111F)
+    val ForestSurface       = Color(0xFF0C1D33)
+    val ForestElevated      = Color(0xFF132A47)
+    val ForestHighest       = Color(0xFF1B385C)
+    val ForestBorder        = Color(0xFF28507E)
+    val ForestBorderSubtle  = Color(0xFF193556)
+    val ForestAccent        = Color(0xFF38BDF8)
+    val ForestAccentLight   = Color(0xFF7DD3FC)
+    val ForestAccentDark    = Color(0xFF0284C7)
+    val ForestAccentCont    = Color(0x2638BDF8)
 
-    // Nordic Slate Violet (cool obsidian + soft lavender)
-    val NordicBg            = Color(0xFF0E0D15)
-    val NordicSurface       = Color(0xFF161522)
-    val NordicElevated      = Color(0xFF1F1D2E)
-    val NordicHighest       = Color(0xFF28263A)
-    val NordicBorder        = Color(0xFF3C3952)
-    val NordicBorderSubtle  = Color(0xFF2A283B)
-    val NordicAccent        = Color(0xFFA78BFA)
-    val NordicAccentLight   = Color(0xFFC4B5FD)
-    val NordicAccentDark    = Color(0xFF8B5CF6)
-    val NordicAccentCont    = Color(0x26A78BFA)
+    // Aurora (Emerald & violet polar glow)
+    val NordicBg            = Color(0xFF071318)
+    val NordicSurface       = Color(0xFF0E2028)
+    val NordicElevated      = Color(0xFF152E38)
+    val NordicHighest       = Color(0xFF1D3D4A)
+    val NordicBorder        = Color(0xFF2B5868)
+    val NordicBorderSubtle  = Color(0xFF1B3A46)
+    val NordicAccent        = Color(0xFF34D399)
+    val NordicAccentLight   = Color(0xFF6EE7B7)
+    val NordicAccentDark    = Color(0xFF10B981)
+    val NordicAccentCont    = Color(0x2634D399)
+
+    // Sakura (Light blossom mist + dark plum #4A1942 icons)
+    val SakuraBg            = Color(0xFFFDF2F7)
+    val SakuraSurface       = Color(0xFFFFFFFF)
+    val SakuraElevated      = Color(0xFFFCE4EE)
+    val SakuraHighest       = Color(0xFFF8D2E3)
+    val SakuraBorder        = Color(0xFFEBC0D4)
+    val SakuraBorderSubtle  = Color(0xFFF4D9E6)
+    val SakuraDarkPlum      = Color(0xFF4A1942)
+    val SakuraMutedPlum     = Color(0xFF7A416F)
+    val SakuraAccent        = Color(0xFFD63384)
+    val SakuraAccentLight   = Color(0xFFE85D9E)
+    val SakuraAccentDark    = Color(0xFF4A1942)
+    val SakuraAccentCont    = Color(0x24D63384)
 
     // Shared status tones
     val Success             = Color(0xFF34D399)
@@ -177,7 +191,7 @@ data class AURISColorScheme(
     val accentLight: Color,
     val accentDark: Color,
     val accentContainer: Color,
-    val teal: Color, // Secondary accent (Teal in Aurora, Pink in Daylight & Ember)
+    val teal: Color,
     val tealContainer: Color,
     val success: Color,
     val warning: Color,
@@ -191,137 +205,149 @@ data class AURISColorScheme(
     val scrim: Color,
     val glowPrimary: Color,
     val glowSecondary: Color,
-    val glowTertiary: Color
+    val glowTertiary: Color,
+    val glassBarOpacity: Float = 0.14f,
+    val glassRimStrength: Float = 0.52f
 ) {
     val secondaryAccent: Color get() = teal
     val onAccent: Color get() = if (isLight) Color.White else StudioTokens.Ink
 }
 
+// ── 1. Midnight (AppTheme.AURORA) — Obsidian night & electric indigo ──
 val AuroraColorScheme = AURISColorScheme(
     isLight           = false,
-    background        = StudioTokens.Bg,
-    surface           = StudioTokens.Surface,
-    surfaceElevated   = StudioTokens.Raised,
-    surfaceHighest    = Color(0xFF232834),
-    glassFill         = StudioTokens.Surface,
-    glassHighlight    = StudioTokens.Raised,
-    border            = StudioTokens.Line2,
-    borderSubtle      = StudioTokens.Line,
-    textPrimary       = StudioTokens.Text,
-    textSecondary     = StudioTokens.Muted,
-    textTertiary      = Color(0xFF666E7E),
-    textDisabled      = Color(0xFF454C5C),
-    accent            = StudioTokens.Accent,
-    accentLight       = StudioTokens.Accent,
-    accentDark        = Color(0xFF4A86E8),
-    accentContainer   = StudioTokens.AccentSoft,
-    teal              = StudioTokens.Accent,
-    tealContainer     = StudioTokens.AccentSoft,
+    background        = Color(0xFF07080F),
+    surface           = Color(0xFF0E101C),
+    surfaceElevated   = Color(0xFF16192B),
+    surfaceHighest    = Color(0xFF1F233B),
+    glassFill         = Color(0x21FFFFFF),
+    glassHighlight    = Color(0x38FFFFFF),
+    border            = Color(0xFF2D3354),
+    borderSubtle      = Color(0xFF1E223A),
+    textPrimary       = Color(0xFFF2F4FA),
+    textSecondary     = Color(0xFF98A0BA),
+    textTertiary      = Color(0xFF68708C),
+    textDisabled      = Color(0xFF454C66),
+    accent            = Color(0xFF7C83FF),
+    accentLight       = Color(0xFFA5ABFF),
+    accentDark        = Color(0xFF565EE6),
+    accentContainer   = Color(0x297C83FF),
+    teal              = Color(0xFF38BDF8),
+    tealContainer     = Color(0x2638BDF8),
     success           = AURISColors.Success,
     warning           = AURISColors.Warning,
     error             = StudioTokens.DangerText,
-    info              = StudioTokens.Accent,
-    timelineTrackBg   = StudioTokens.Surface,
-    timelineClipVideo = StudioTokens.Raised,
-    timelineClipAudio = StudioTokens.Raised,
-    timelineClipText  = StudioTokens.Raised,
-    timelinePlayhead  = StudioTokens.Accent,
+    info              = Color(0xFF7C83FF),
+    timelineTrackBg   = Color(0xFF0E101C),
+    timelineClipVideo = Color(0xFF16192B),
+    timelineClipAudio = Color(0xFF16192B),
+    timelineClipText  = Color(0xFF16192B),
+    timelinePlayhead  = Color(0xFF7C83FF),
     scrim             = Color(0x99000000),
-    glowPrimary       = Color.Transparent,
-    glowSecondary     = Color.Transparent,
-    glowTertiary      = Color.Transparent
+    glowPrimary       = Color(0xFF4F46E5),
+    glowSecondary     = Color(0xFF7C3AED),
+    glowTertiary      = Color(0xFF0284C7),
+    glassBarOpacity   = 0.13f,
+    glassRimStrength  = 0.48f
 )
 
+// ── 2. Sakura (AppTheme.DAYLIGHT) — Soft blossom mist + Dark Plum (#4A1942) icons ──
 val DaylightColorScheme = AURISColorScheme(
     isLight           = true,
-    background        = AURISColors.DaylightBg,
-    surface           = AURISColors.DaylightSurface,
-    surfaceElevated   = AURISColors.DaylightElevated,
-    surfaceHighest    = AURISColors.DaylightHighest,
-    glassFill         = Color(0xD9FFFFFF),
-    glassHighlight    = Color(0xFFFFFFFF),
-    border            = AURISColors.DaylightBorder,
-    borderSubtle      = AURISColors.DaylightBorderSubtle,
-    textPrimary       = Color(0xFF141124),
-    textSecondary     = Color(0xFF565070),
-    textTertiary      = Color(0xFF8882A3),
-    textDisabled      = Color(0xFFB7B2CC),
-    accent            = AURISColors.DaylightAccent,
-    accentLight       = AURISColors.DaylightAccentLight,
-    accentDark        = AURISColors.DaylightAccentDark,
-    accentContainer   = AURISColors.DaylightAccentCont,
-    teal              = AURISColors.DaylightSecondary,
-    tealContainer     = AURISColors.DaylightSecondaryCont,
+    background        = AURISColors.SakuraBg,
+    surface           = AURISColors.SakuraSurface,
+    surfaceElevated   = AURISColors.SakuraElevated,
+    surfaceHighest    = AURISColors.SakuraHighest,
+    glassFill         = Color(0x3DFFFFFF),
+    glassHighlight    = Color(0x73FFFFFF),
+    border            = AURISColors.SakuraBorder,
+    borderSubtle      = AURISColors.SakuraBorderSubtle,
+    textPrimary       = AURISColors.SakuraDarkPlum,
+    textSecondary     = AURISColors.SakuraMutedPlum,
+    textTertiary      = Color(0xFF9C6990),
+    textDisabled      = Color(0xFFC59FBC),
+    accent            = AURISColors.SakuraAccent,
+    accentLight       = AURISColors.SakuraAccentLight,
+    accentDark        = AURISColors.SakuraDarkPlum,
+    accentContainer   = AURISColors.SakuraAccentCont,
+    teal              = Color(0xFFEC4899),
+    tealContainer     = Color(0x22EC4899),
     success           = Color(0xFF10B981),
     warning           = Color(0xFFF59E0B),
     error             = Color(0xFFE11D48),
-    info              = Color(0xFF3B82F6),
-    timelineTrackBg   = Color(0xFFEDEAF8),
-    timelineClipVideo = AURISColors.DaylightAccent,
-    timelineClipAudio = AURISColors.DaylightSecondary,
+    info              = AURISColors.SakuraAccent,
+    timelineTrackBg   = Color(0xFFF9E5EF),
+    timelineClipVideo = AURISColors.SakuraAccent,
+    timelineClipAudio = Color(0xFFEC4899),
     timelineClipText  = Color(0xFFE68A00),
-    timelinePlayhead  = Color(0xFF141124),
-    scrim             = Color(0x88141124),
-    glowPrimary       = Color(0xFF7C5CFF),
-    glowSecondary     = Color(0xFFEC4899),
-    glowTertiary      = Color(0xFF9F87FF)
+    timelinePlayhead  = AURISColors.SakuraDarkPlum,
+    scrim             = Color(0x883A1033),
+    glowPrimary       = Color(0xFFF472B6),
+    glowSecondary     = Color(0xFFC084FC),
+    glowTertiary      = Color(0xFFFB7185),
+    glassBarOpacity   = 0.24f,
+    glassRimStrength  = 0.66f
 )
 
+// ── 3. Sunset (AppTheme.EMBER) — Warm twilight · Coral & amber glass ──
 val EmberColorScheme = AURISColorScheme(
     isLight           = false,
-    background        = AURISColors.EmberBg,
-    surface           = AURISColors.EmberSurface,
-    surfaceElevated   = AURISColors.EmberElevated,
-    surfaceHighest    = AURISColors.EmberHighest,
-    glassFill         = Color(0x14FFE6DC),
-    glassHighlight    = Color(0x26FFE6DC),
-    border            = AURISColors.EmberBorder,
-    borderSubtle      = AURISColors.EmberBorderSubtle,
-    textPrimary       = Color(0xFFFCF3EF),
-    textSecondary     = Color(0xFFC4A59C),
-    textTertiary      = Color(0xFF8A6C63),
-    textDisabled      = Color(0xFF54403A),
-    accent            = AURISColors.EmberAccent,
-    accentLight       = AURISColors.EmberAccentLight,
-    accentDark        = AURISColors.EmberAccentDark,
-    accentContainer   = AURISColors.EmberAccentCont,
-    teal              = AURISColors.EmberSecondary,
-    tealContainer     = AURISColors.EmberSecondaryCont,
+    background        = Color(0xFF13090E),
+    surface           = Color(0xFF1F1018),
+    surfaceElevated   = Color(0xFF2C1722),
+    surfaceHighest    = Color(0xFF3B202E),
+    glassFill         = Color(0x26FFE6DC),
+    glassHighlight    = Color(0x40FFE6DC),
+    border            = Color(0xFF562F40),
+    borderSubtle      = Color(0xFF3D202D),
+    textPrimary       = Color(0xFFFFF4F0),
+    textSecondary     = Color(0xFFD6ADBA),
+    textTertiary      = Color(0xFF9E7583),
+    textDisabled      = Color(0xFF664852),
+    accent            = Color(0xFFFF7A45),
+    accentLight       = Color(0xFFFFA07A),
+    accentDark        = Color(0xFFE0531C),
+    accentContainer   = Color(0x29FF7A45),
+    teal              = Color(0xFFF43F5E),
+    tealContainer     = Color(0x29F43F5E),
     success           = Color(0xFF4ADE80),
     warning           = Color(0xFFFFC145),
     error             = Color(0xFFFF4D67),
     info              = Color(0xFF60A5FA),
-    timelineTrackBg   = Color(0xFF140C0A),
-    timelineClipVideo = AURISColors.EmberAccent,
-    timelineClipAudio = AURISColors.EmberSecondary,
+    timelineTrackBg   = Color(0xFF170B11),
+    timelineClipVideo = Color(0xFFFF7A45),
+    timelineClipAudio = Color(0xFFF43F5E),
     timelineClipText  = Color(0xFFFFC145),
     timelinePlayhead  = Color(0xFFFFF5F0),
-    scrim             = Color(0xCC0E0807),
-    glowPrimary       = Color.Transparent,
-    glowSecondary     = Color.Transparent,
-    glowTertiary      = Color.Transparent
+    scrim             = Color(0xCC13090E),
+    glowPrimary       = Color(0xFFFF5E3A),
+    glowSecondary     = Color(0xFFE11D48),
+    glowTertiary      = Color(0xFFF59E0B),
+    glassBarOpacity   = 0.15f,
+    glassRimStrength  = 0.56f
 )
 
+// ── 4. Ocean (AppTheme.FOREST) — Deep abyssal blue · Cyan glass (Default) ──
 val ForestColorScheme = AURISColorScheme(
     isLight           = false,
     background        = AURISColors.ForestBg,
     surface           = AURISColors.ForestSurface,
     surfaceElevated   = AURISColors.ForestElevated,
     surfaceHighest    = AURISColors.ForestHighest,
-    glassFill         = AURISColors.ForestSurface,
-    glassHighlight    = AURISColors.ForestElevated,
+    glassFill         = Color(0x24FFFFFF),
+    glassHighlight    = Color(0x3DFFFFFF),
     border            = AURISColors.ForestBorder,
     borderSubtle      = AURISColors.ForestBorderSubtle,
-    textPrimary       = Color(0xFFECF4F1),
-    textSecondary     = Color(0xFF91A8A0),
-    textTertiary      = Color(0xFF647B73),
-    textDisabled      = Color(0xFF43544E),
+    textPrimary       = Color(0xFFEDF6FF),
+    textSecondary     = Color(0xFF93B4D4),
+    textTertiary      = Color(0xFF6284A6),
+    textDisabled      = Color(0xFF3E5A78),
     accent            = AURISColors.ForestAccent,
     accentLight       = AURISColors.ForestAccentLight,
     accentDark        = AURISColors.ForestAccentDark,
     accentContainer   = AURISColors.ForestAccentCont,
-    teal              = AURISColors.ForestAccent,
-    tealContainer     = AURISColors.ForestAccentCont,
+    teal              = Color(0xFF2DD4BF),
+    tealContainer     = Color(0x262DD4BF),
     success           = Color(0xFF34D399),
     warning           = Color(0xFFFBBF24),
     error             = StudioTokens.DangerText,
@@ -332,31 +358,34 @@ val ForestColorScheme = AURISColorScheme(
     timelineClipText  = AURISColors.ForestElevated,
     timelinePlayhead  = AURISColors.ForestAccent,
     scrim             = Color(0x99000000),
-    glowPrimary       = Color.Transparent,
-    glowSecondary     = Color.Transparent,
-    glowTertiary      = Color.Transparent
+    glowPrimary       = Color(0xFF0284C7),
+    glowSecondary     = Color(0xFF06B6D4),
+    glowTertiary      = Color(0xFF2563EB),
+    glassBarOpacity   = 0.14f,
+    glassRimStrength  = 0.52f
 )
 
+// ── 5. Aurora (AppTheme.SLATE_VIOLET) — Emerald & violet polar glow ──
 val SlateVioletColorScheme = AURISColorScheme(
     isLight           = false,
     background        = AURISColors.NordicBg,
     surface           = AURISColors.NordicSurface,
     surfaceElevated   = AURISColors.NordicElevated,
     surfaceHighest    = AURISColors.NordicHighest,
-    glassFill         = AURISColors.NordicSurface,
-    glassHighlight    = AURISColors.NordicElevated,
+    glassFill         = Color(0x29FFFFFF),
+    glassHighlight    = Color(0x45FFFFFF),
     border            = AURISColors.NordicBorder,
     borderSubtle      = AURISColors.NordicBorderSubtle,
-    textPrimary       = Color(0xFFF1EFF9),
-    textSecondary     = Color(0xFF9B96B3),
-    textTertiary      = Color(0xFF6E6A85),
-    textDisabled      = Color(0xFF4A475C),
+    textPrimary       = Color(0xFFECFEF8),
+    textSecondary     = Color(0xFF94C2B7),
+    textTertiary      = Color(0xFF628F85),
+    textDisabled      = Color(0xFF3E635B),
     accent            = AURISColors.NordicAccent,
     accentLight       = AURISColors.NordicAccentLight,
     accentDark        = AURISColors.NordicAccentDark,
     accentContainer   = AURISColors.NordicAccentCont,
-    teal              = AURISColors.NordicAccent,
-    tealContainer     = AURISColors.NordicAccentCont,
+    teal              = Color(0xFFA78BFA),
+    tealContainer     = Color(0x26A78BFA),
     success           = Color(0xFF34D399),
     warning           = Color(0xFFFBBF24),
     error             = StudioTokens.DangerText,
@@ -367,12 +396,14 @@ val SlateVioletColorScheme = AURISColorScheme(
     timelineClipText  = AURISColors.NordicElevated,
     timelinePlayhead  = AURISColors.NordicAccent,
     scrim             = Color(0x99000000),
-    glowPrimary       = Color.Transparent,
-    glowSecondary     = Color.Transparent,
-    glowTertiary      = Color.Transparent
+    glowPrimary       = Color(0xFF10B981),
+    glowSecondary     = Color(0xFF8B5CF6),
+    glowTertiary      = Color(0xFF06B6D4),
+    glassBarOpacity   = 0.16f,
+    glassRimStrength  = 0.58f
 )
 
-val DarkColorScheme = AuroraColorScheme
+val DarkColorScheme = ForestColorScheme
 
 // ── Hue Rotation Engine (Draw-phase Animatable over ~0.85s, zero recompositions)
 @Stable
@@ -384,7 +415,7 @@ class AURISAccentController(val hueOffset: Animatable<Float, *>) {
             hueOffset.animateTo(
                 targetValue = targetDegrees,
                 animationSpec = tween(
-                    durationMillis = 850,
+                    durationMillis = 820,
                     easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
                 )
             )
@@ -455,13 +486,15 @@ data class AURISSpacing(
 val DefaultSpacing = AURISSpacing()
 
 // ── Composition Locals ────────────────────────────────────────────────────────
-val LocalAURISColors     = compositionLocalOf { AuroraColorScheme }
-val LocalAURISTypo       = staticCompositionLocalOf { DefaultTypography }
-val LocalAURISSpacing    = staticCompositionLocalOf { DefaultSpacing }
-val LocalAppTheme        = compositionLocalOf { AppTheme.AURORA }
-val LocalReducedMotion   = compositionLocalOf { false }
-val LocalHapticsEnabled  = compositionLocalOf { true }
-val LocalAccentController = staticCompositionLocalOf<AURISAccentController> {
+val LocalAURISColors          = compositionLocalOf { ForestColorScheme }
+val LocalAURISTypo            = staticCompositionLocalOf { DefaultTypography }
+val LocalAURISSpacing         = staticCompositionLocalOf { DefaultSpacing }
+val LocalAppTheme             = compositionLocalOf { AppTheme.FOREST }
+val LocalReducedMotion        = compositionLocalOf { false }
+val LocalHapticsEnabled       = compositionLocalOf { true }
+val LocalGlassBlurRadius      = compositionLocalOf { 22f }
+val LocalLiquidRefraction     = compositionLocalOf { true }
+val LocalAccentController     = staticCompositionLocalOf<AURISAccentController> {
     error("AURISAccentController not provided")
 }
 
@@ -478,15 +511,21 @@ object AURIScutTheme {
         @Composable get() = LocalReducedMotion.current
     val hapticsEnabled: Boolean
         @Composable get() = LocalHapticsEnabled.current
+    val glassBlurRadius: Float
+        @Composable get() = LocalGlassBlurRadius.current
+    val liquidRefractionEnabled: Boolean
+        @Composable get() = LocalLiquidRefraction.current
     val accentController: AURISAccentController
         @Composable get() = LocalAccentController.current
 }
 
 @Composable
 fun AURIScutTheme(
-    appTheme: AppTheme = AppTheme.AURORA,
+    appTheme: AppTheme = AppTheme.FOREST,
     reducedMotionPref: Boolean = false,
     hapticsEnabled: Boolean = true,
+    glassBlurRadius: Float = 22f,
+    liquidRefractionEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -508,14 +547,14 @@ fun AURIScutTheme(
         AppTheme.SLATE_VIOLET -> SlateVioletColorScheme
     }
 
+    // Spec: "Transitions between themes take 0.7 to 0.9 seconds" -> 800ms
     val themeSpec = remember(reducedMotion) {
         tween<Color>(
-            durationMillis = if (reducedMotion) 0 else 420,
+            durationMillis = if (reducedMotion) 0 else 800,
             easing = FastOutSlowInEasing
         )
     }
 
-    // Smooth cross-fade ONLY when user switches themes in Settings (zero recomposition on tab switches!)
     val background       by animateColorAsState(targetBase.background, themeSpec, label = "bg")
     val surface          by animateColorAsState(targetBase.surface, themeSpec, label = "surf")
     val surfaceElevated  by animateColorAsState(targetBase.surfaceElevated, themeSpec, label = "surfEl")
@@ -547,7 +586,8 @@ fun AURIScutTheme(
         textPrimary, textSecondary, textTertiary, textDisabled,
         baseAccent, baseAccentLight, baseAccentDark, baseAccentCont,
         baseTeal, baseTealCont, timelineTrackBg, timelinePlayhead, scrim,
-        baseGlowPrimary, baseGlowSecond, baseGlowThird
+        baseGlowPrimary, baseGlowSecond, baseGlowThird,
+        targetBase.glassBarOpacity, targetBase.glassRimStrength
     ) {
         AURISColorScheme(
             isLight           = targetBase.isLight,
@@ -581,7 +621,9 @@ fun AURIScutTheme(
             scrim             = scrim,
             glowPrimary       = baseGlowPrimary,
             glowSecondary     = baseGlowSecond,
-            glowTertiary      = baseGlowThird
+            glowTertiary      = baseGlowThird,
+            glassBarOpacity   = targetBase.glassBarOpacity,
+            glassRimStrength  = targetBase.glassRimStrength
         )
     }
 
@@ -649,6 +691,8 @@ fun AURIScutTheme(
         LocalAppTheme         provides appTheme,
         LocalReducedMotion    provides reducedMotion,
         LocalHapticsEnabled   provides hapticsEnabled,
+        LocalGlassBlurRadius  provides glassBlurRadius,
+        LocalLiquidRefraction provides liquidRefractionEnabled,
         LocalAccentController provides accentController
     ) {
         MaterialTheme(

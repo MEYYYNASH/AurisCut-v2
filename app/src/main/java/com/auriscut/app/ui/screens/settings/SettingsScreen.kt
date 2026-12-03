@@ -133,6 +133,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setSafeZones(enabled: Boolean) = viewModelScope.launch { repo.setSafeZones(enabled) }
     fun setAppTheme(theme: AppTheme) = viewModelScope.launch { repo.setAppTheme(theme) }
     fun setReducedMotion(enabled: Boolean) = viewModelScope.launch { repo.setReducedMotion(enabled) }
+    fun setGlassBlurRadius(radius: Float) = viewModelScope.launch { repo.setGlassBlurRadius(radius) }
+    fun setLiquidRefractionEnabled(enabled: Boolean) = viewModelScope.launch { repo.setLiquidRefractionEnabled(enabled) }
 
     fun saveGeminiApiKey(rawKey: String) {
         val clean = rawKey.trim()
@@ -1023,10 +1025,13 @@ fun SettingsScreen(
                     }
                 }
 
-                // ── 1. Themes (5 Clean Studio Themes) ─────────────────────────
+                // ── 1. Themes (5 Liquid-Glass Themes + Glass Blur 0..40 Slider) ─
                 PopInItem(key = "settings_theme", index = 1) {
                     AurisGlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(18.dp)) {
-                        SectionHeading("Appearance", "5 clean studio themes · cross-fades live")
+                        SectionHeading(
+                            "Liquid-Glass Appearance",
+                            "5 themes (Ocean, Sunset, Aurora, Midnight, Sakura) · 0.8s smooth transition"
+                        )
                         Spacer(Modifier.height(14.dp))
 
                         Row(
@@ -1035,42 +1040,7 @@ fun SettingsScreen(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            ThemeSwatchCard(
-                                theme = AppTheme.AURORA,
-                                bgColor = AURISColors.AuroraBg,
-                                primaryColor = AURISColors.AuroraAccent,
-                                secondaryColor = AURISColors.AuroraSurface,
-                                selected = settings.appTheme == AppTheme.AURORA,
-                                onClick = {
-                                    haptic(AurisHaptics.CLICK)
-                                    viewModel.setAppTheme(AppTheme.AURORA)
-                                },
-                                modifier = Modifier.width(100.dp).testTag("theme_aurora")
-                            )
-                            ThemeSwatchCard(
-                                theme = AppTheme.DAYLIGHT,
-                                bgColor = AURISColors.DaylightBg,
-                                primaryColor = AURISColors.DaylightAccent,
-                                secondaryColor = AURISColors.DaylightSurface,
-                                selected = settings.appTheme == AppTheme.DAYLIGHT,
-                                onClick = {
-                                    haptic(AurisHaptics.CLICK)
-                                    viewModel.setAppTheme(AppTheme.DAYLIGHT)
-                                },
-                                modifier = Modifier.width(100.dp).testTag("theme_daylight")
-                            )
-                            ThemeSwatchCard(
-                                theme = AppTheme.EMBER,
-                                bgColor = AURISColors.EmberBg,
-                                primaryColor = AURISColors.EmberAccent,
-                                secondaryColor = AURISColors.EmberSurface,
-                                selected = settings.appTheme == AppTheme.EMBER,
-                                onClick = {
-                                    haptic(AurisHaptics.CLICK)
-                                    viewModel.setAppTheme(AppTheme.EMBER)
-                                },
-                                modifier = Modifier.width(100.dp).testTag("theme_ember")
-                            )
+                            // 1. Ocean (AppTheme.FOREST)
                             ThemeSwatchCard(
                                 theme = AppTheme.FOREST,
                                 bgColor = AURISColors.ForestBg,
@@ -1081,8 +1051,22 @@ fun SettingsScreen(
                                     haptic(AurisHaptics.CLICK)
                                     viewModel.setAppTheme(AppTheme.FOREST)
                                 },
-                                modifier = Modifier.width(100.dp).testTag("theme_forest")
+                                modifier = Modifier.width(104.dp).testTag("theme_forest")
                             )
+                            // 2. Sunset (AppTheme.EMBER)
+                            ThemeSwatchCard(
+                                theme = AppTheme.EMBER,
+                                bgColor = AURISColors.EmberBg,
+                                primaryColor = AURISColors.EmberAccent,
+                                secondaryColor = AURISColors.EmberSurface,
+                                selected = settings.appTheme == AppTheme.EMBER,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.EMBER)
+                                },
+                                modifier = Modifier.width(104.dp).testTag("theme_ember")
+                            )
+                            // 3. Aurora (AppTheme.SLATE_VIOLET)
                             ThemeSwatchCard(
                                 theme = AppTheme.SLATE_VIOLET,
                                 bgColor = AURISColors.NordicBg,
@@ -1093,17 +1077,105 @@ fun SettingsScreen(
                                     haptic(AurisHaptics.CLICK)
                                     viewModel.setAppTheme(AppTheme.SLATE_VIOLET)
                                 },
-                                modifier = Modifier.width(100.dp).testTag("theme_nordic")
+                                modifier = Modifier.width(104.dp).testTag("theme_nordic")
+                            )
+                            // 4. Midnight (AppTheme.AURORA)
+                            ThemeSwatchCard(
+                                theme = AppTheme.AURORA,
+                                bgColor = AURISColors.AuroraBg,
+                                primaryColor = AURISColors.AuroraAccent,
+                                secondaryColor = AURISColors.AuroraSurface,
+                                selected = settings.appTheme == AppTheme.AURORA,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.AURORA)
+                                },
+                                modifier = Modifier.width(104.dp).testTag("theme_aurora")
+                            )
+                            // 5. Sakura (AppTheme.DAYLIGHT - Light blossom with dark plum icons)
+                            ThemeSwatchCard(
+                                theme = AppTheme.DAYLIGHT,
+                                bgColor = AURISColors.DaylightBg,
+                                primaryColor = AURISColors.DaylightAccent,
+                                secondaryColor = AURISColors.DaylightSurface,
+                                selected = settings.appTheme == AppTheme.DAYLIGHT,
+                                onClick = {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.setAppTheme(AppTheme.DAYLIGHT)
+                                },
+                                modifier = Modifier.width(104.dp).testTag("theme_daylight")
                             )
                         }
 
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(16.dp))
                         HorizontalDivider(color = colors.borderSubtle)
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(14.dp))
+
+                        // Glass Blur Slider (0 to 40px)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Glass Blur Radius",
+                                    style = typography.labelLarge,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    text = "Adjust liquid-glass bar & lens backdrop blur (0 – 40px)",
+                                    style = typography.caption,
+                                    color = colors.textSecondary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(colors.accentContainer)
+                                    .border(1.dp, colors.accent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${settings.glassBlurRadius.toInt()}px",
+                                    style = typography.mono.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.accentLight
+                                )
+                            }
+                        }
+
+                        Slider(
+                            value = settings.glassBlurRadius.coerceIn(0f, 40f),
+                            onValueChange = { viewModel.setGlassBlurRadius(it) },
+                            valueRange = 0f..40f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = colors.accent,
+                                activeTrackColor = colors.accent,
+                                inactiveTrackColor = colors.borderSubtle
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("slider_glass_blur_radius")
+                        )
+
+                        SettingsRowDivider()
+
+                        SettingToggleRow(
+                            title = "Chromatic Lens Refraction",
+                            subtitle = "Bend background with R/G/B edge split (plain blur fallback when off)",
+                            checked = settings.liquidRefractionEnabled,
+                            onCheckedChange = {
+                                haptic(AurisHaptics.CLICK)
+                                viewModel.setLiquidRefractionEnabled(it)
+                            },
+                            tag = "toggle_liquid_refraction"
+                        )
+
+                        SettingsRowDivider()
 
                         SettingToggleRow(
                             title = "Reduced Motion",
-                            subtitle = "Calm glow, shimmer & spring animations",
+                            subtitle = "Disable lens stretch, bar scale & page title slide animations",
                             checked = settings.reducedMotion,
                             onCheckedChange = { viewModel.setReducedMotion(it) },
                             tag = "toggle_reduced_motion"

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -124,14 +125,39 @@ fun AURISNavGraph() {
         }
     }
 
+    // Track direction of travel (+1 when moving right across tabs, -1 when moving left)
+    var previousTabIndex by remember { mutableIntStateOf(0) }
+    val currentTabIndex = remember(currentRoute) {
+        TopLevelNavOrder.indexOf(currentRoute).let { if (it >= 0) it else 0 }
+    }
+    val travelDirection = remember(currentTabIndex) {
+        val dir = if (currentTabIndex >= previousTabIndex) 1 else -1
+        previousTabIndex = currentTabIndex
+        dir
+    }
+
+    // Page title slides in from direction of travel with a short blur-fade (~420ms)
+    val pageTitleAnim = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(currentTabIndex, reducedMotion) {
+        if (reducedMotion) {
+            pageTitleAnim.snapTo(1f)
+        } else {
+            pageTitleAnim.snapTo(0f)
+            pageTitleAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 420, easing = EmphasizedDecelerate)
+            )
+        }
+    }
+
     val tabSlideSpec = remember(reducedMotion) {
-        tween<IntOffset>(durationMillis = if (reducedMotion) 0 else 240, easing = EmphasizedDecelerate)
+        tween<IntOffset>(durationMillis = if (reducedMotion) 0 else 420, easing = EmphasizedDecelerate)
     }
     val tabFadeInSpec = remember(reducedMotion) {
-        tween<Float>(durationMillis = if (reducedMotion) 0 else 210, easing = EmphasizedDecelerate)
+        tween<Float>(durationMillis = if (reducedMotion) 0 else 420, easing = EmphasizedDecelerate)
     }
     val tabFadeOutSpec = remember(reducedMotion) {
-        tween<Float>(durationMillis = if (reducedMotion) 0 else 150, easing = EmphasizedAccelerate)
+        tween<Float>(durationMillis = if (reducedMotion) 0 else 220, easing = EmphasizedAccelerate)
     }
     val pushSlideSpec = remember(reducedMotion) {
         tween<IntOffset>(durationMillis = if (reducedMotion) 0 else 270, easing = EmphasizedDecelerate)
@@ -152,6 +178,22 @@ fun AURISNavGraph() {
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
+            modifier = Modifier.let { baseMod ->
+                if (showBottomBar && !reducedMotion && pageTitleAnim.value < 0.99f) {
+                    val progress = pageTitleAnim.value.coerceIn(0f, 1f)
+                    val blurPx = ((1f - progress) * 14f).coerceAtLeast(0f)
+                    baseMod.graphicsLayer {
+                        translationX = (1f - progress) * travelDirection * 24f
+                        renderEffect = if (blurPx > 0.5f) {
+                            androidx.compose.ui.graphics.BlurEffect(blurPx, blurPx)
+                        } else {
+                            null
+                        }
+                    }
+                } else {
+                    baseMod
+                }
+            },
             enterTransition = {
                 val fromIdx = TopLevelNavOrder.indexOf(initialState.destination.route)
                 val toIdx = TopLevelNavOrder.indexOf(targetState.destination.route)
@@ -164,7 +206,7 @@ fun AURISNavGraph() {
                     slideIntoContainer(
                         towards = dir,
                         animationSpec = tabSlideSpec,
-                        initialOffset = { (it * 0.06f).toInt() }
+                        initialOffset = { (it * 0.10f).toInt() }
                     ) + fadeIn(tabFadeInSpec)
                 } else {
                     slideIntoContainer(

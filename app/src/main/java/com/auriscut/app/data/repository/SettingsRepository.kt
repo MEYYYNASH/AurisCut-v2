@@ -24,8 +24,10 @@ data class AppSettings(
     val autosaveEnabled: Boolean = true,
     val hapticFeedback: Boolean = true,
     val showSafeZones: Boolean = false,
-    val appTheme: AppTheme = AppTheme.AURORA,
+    val appTheme: AppTheme = AppTheme.FOREST,
     val reducedMotion: Boolean = false,
+    val glassBlurRadius: Float = 22f,
+    val liquidRefractionEnabled: Boolean = true,
     val feedbackCardShownCount: Int = 0,
     val feedbackCardDismissed: Boolean = false,
     val captionLanguage: String = "English",
@@ -61,6 +63,8 @@ class SettingsRepository(private val context: Context) {
         val SAFE_ZONES = booleanPreferencesKey("show_safe_zones")
         val APP_THEME = stringPreferencesKey("app_theme")
         val REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
+        val GLASS_BLUR_RADIUS = floatPreferencesKey("glass_blur_radius")
+        val LIQUID_REFRACTION = booleanPreferencesKey("liquid_refraction_enabled")
         val FEEDBACK_CARD_SHOWN_COUNT = intPreferencesKey("feedback_card_shown_count")
         val FEEDBACK_CARD_DISMISSED = booleanPreferencesKey("feedback_card_dismissed")
         val CAPTION_LANGUAGE = stringPreferencesKey("caption_language")
@@ -96,8 +100,10 @@ class SettingsRepository(private val context: Context) {
             autosaveEnabled = prefs[Keys.AUTOSAVE] ?: true,
             hapticFeedback = prefs[Keys.HAPTICS] ?: true,
             showSafeZones = prefs[Keys.SAFE_ZONES] ?: false,
-            appTheme = prefs[Keys.APP_THEME]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.AURORA,
+            appTheme = prefs[Keys.APP_THEME]?.let { runCatching { AppTheme.valueOf(it) }.getOrNull() } ?: AppTheme.FOREST,
             reducedMotion = prefs[Keys.REDUCED_MOTION] ?: false,
+            glassBlurRadius = (prefs[Keys.GLASS_BLUR_RADIUS] ?: 22f).coerceIn(0f, 40f),
+            liquidRefractionEnabled = prefs[Keys.LIQUID_REFRACTION] ?: true,
             feedbackCardShownCount = prefs[Keys.FEEDBACK_CARD_SHOWN_COUNT] ?: 0,
             feedbackCardDismissed = prefs[Keys.FEEDBACK_CARD_DISMISSED] ?: false,
             captionLanguage = prefs[Keys.CAPTION_LANGUAGE] ?: "English",
@@ -201,6 +207,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setReducedMotion(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REDUCED_MOTION] = enabled }
+    }
+
+    suspend fun setGlassBlurRadius(radius: Float) {
+        context.dataStore.edit { it[Keys.GLASS_BLUR_RADIUS] = radius.coerceIn(0f, 40f) }
+    }
+
+    suspend fun setLiquidRefractionEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LIQUID_REFRACTION] = enabled }
     }
 
     suspend fun setCaptionLanguage(language: String) {
