@@ -229,14 +229,14 @@ jobs:
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
-            ### What's New
-            - **Pro Text & AI Captions Studio (Khmer 🇰🇭 & English)**: Smart AI Subtitle Generator with Word-by-Word & Sentence modes, Speaker Detection with Multiple Speaker Colors, Auto Filler-Word Removal, Silence Detection, Auto Punctuation, Khmer ↔ English 1-tap translation, and SRT / ASS / TXT import & export
-            - **500+ Font Styles Library & Live Font Preview Studio**: 500 curated font styles across 10 categories (11 authentic bundled Khmer Unicode fonts + 39 English fonts), interactive "Mey Astra" Live Font Preview Studio, Font Pairings, Favorites, Recently Used, and `.TTF` / `.OTF` / `.WOFF` custom font import with Khmer glyph detection
-            - **Speech-Reactive Kinetic Text & 3D Typography**: Word Sync, Karaoke Color Fill, Pop-Up Words, Bouncing Ball Lyrics, Voice Shake, Follow Voice, Dynamic Position, Emphasis Scaling, Rolling 3D, 3D Text Extrusion, Neon Glow, Gradient Fill, Text Reflection, and Curved Arc text
-            - **Export Complete Before / After Comparison & Portrait Scaling Fix**: Interactive draggable Before/After split wipe on Export Complete and full-frame portrait video rendering
+            ### What's New in v2.5.0
+            - **Zero-Scroll Fixed 4-Tab Studio Bars (`Text`, `Captions`, `AI Studio`)**: Replaced off-screen horizontal 6-tab strips with fixed 4-button segmented bars so every feature button is immediately visible on screen
+            - **Context-Aware Bottom Dock & Promoted Captions Button**: Automatically adapts the bottom toolbar by selected clip type (`Video`, `Text`, `Audio`, or global project view), promotes `Captions` to the primary dock, and blocks disabled tool clicks
+            - **Non-Destructive Font Picker (`50 Pure Fonts · Keep Color` vs `500+ Styled Looks`)**: Switching between the 50 bundled Khmer 🇰🇭 & English fonts now preserves your custom text colors, stroke, neon glow, and 3D extrusion by default, with unified `Style & 3D` editing
+            - **Unified Pro AI Captions Studio (`Single Source of Truth`)**: Eliminated duplicate split-brain AI caption forms between `AI Studio` and `Captions`, while keeping full Word Sync, Karaoke, Bouncing Ball, 7 Caption Styles, Khmer ↔ English 1-tap translation, and SRT / ASS / TXT import & export
 
             ### Improvements
-            - `versionCode = 16`, `versionName = 2.4.0`
+            - `versionCode = 17`, `versionName = 2.5.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

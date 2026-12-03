@@ -1054,77 +1054,122 @@ private fun EditorToolBar(
     val activePanel = (activeSheet as? EditorSheet.Tool)?.panel ?: activeToolPanel
 
     val isVideoSelected = selectedClip != null && selectedClip.type == ClipType.VIDEO
+    val isTextSelected = selectedClip != null && (selectedClip.type == ClipType.TEXT || selectedClip.type == ClipType.STICKER)
+    val isAudioSelected = selectedClip != null && selectedClip.type == ClipType.AUDIO
 
     val tools = remember(selectedClip?.id, selectedClip?.type, activeSheet, activeToolPanel, hasGeminiApiKey) {
-        if (selectedClip != null) {
-            // Clip tools shown when a clip is selected (Motion Blur enabled strictly for video clips)
-            buildList {
-                // STRICT KEY-GATE: Show AI Studio tool button ONLY when user has input Gemini API Key
-                if (hasGeminiApiKey) {
-                    add(
-                        StudioToolButton(
-                            label = "AI Studio",
-                            icon = Icons.Outlined.AutoAwesome,
-                            selected = activePanel == ToolPanel.AI_STUDIO,
-                            tag = "tool_ai_studio"
-                        ) { onOpenTool(ToolPanel.AI_STUDIO) }
-                    )
+        when {
+            isTextSelected -> {
+                // Focused Text / Caption clip tools — zero irrelevant video-only tools
+                buildList {
+                    add(StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) })
+                    add(StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() })
+                    add(StudioToolButton("Animation", Icons.Outlined.Animation, activePanel == ToolPanel.ANIMATION, tag = "tool_animation") { onOpenTool(ToolPanel.ANIMATION) })
+                    add(StudioToolButton("Transform", Icons.Outlined.Transform, activePanel == ToolPanel.TRANSFORM, tag = "tool_transform") { onOpenTool(ToolPanel.TRANSFORM) })
+                    add(StudioToolButton("Keyframes", Icons.Outlined.Diamond, activePanel == ToolPanel.KEYFRAMES, tag = "tool_keyframes") { onOpenTool(ToolPanel.KEYFRAMES) })
+                    if (hasGeminiApiKey) {
+                        add(
+                            StudioToolButton(
+                                label = "AI Studio",
+                                icon = Icons.Outlined.AutoAwesome,
+                                selected = activePanel == ToolPanel.AI_STUDIO,
+                                tag = "tool_ai_studio"
+                            ) { onOpenTool(ToolPanel.AI_STUDIO) }
+                        )
+                    }
+                    add(StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) })
+                    add(StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() })
                 }
-                add(
-                    StudioToolButton(
-                        label = "Motion Blur",
-                        icon = Icons.Outlined.BlurOn,
-                        selected = activePanel == ToolPanel.MOTION_BLUR && isVideoSelected,
-                        enabled = isVideoSelected,
-                        tag = "tool_motion_blur"
-                    ) { onOpenTool(ToolPanel.MOTION_BLUR) }
-                )
-                add(StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) })
-                add(StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() })
-                add(StudioToolButton("Transform", Icons.Outlined.Transform, activePanel == ToolPanel.TRANSFORM, tag = "tool_transform") { onOpenTool(ToolPanel.TRANSFORM) })
-                add(StudioToolButton("Animation", Icons.Outlined.Animation, activePanel == ToolPanel.ANIMATION, tag = "tool_animation") { onOpenTool(ToolPanel.ANIMATION) })
-                add(StudioToolButton("Keyframes", Icons.Outlined.Diamond, activePanel == ToolPanel.KEYFRAMES, tag = "tool_keyframes") { onOpenTool(ToolPanel.KEYFRAMES) })
-                add(StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) })
-                add(StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) })
-                add(StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) })
-                add(StudioToolButton("Filters", Icons.Outlined.AutoAwesome, activePanel == ToolPanel.FILTERS, tag = "tool_filters") { onOpenTool(ToolPanel.FILTERS) })
-                add(StudioToolButton("Adjust", Icons.Outlined.Tune, activePanel == ToolPanel.ADJUST, tag = "tool_adjust") { onOpenTool(ToolPanel.ADJUST) })
-                add(StudioToolButton("Speed", Icons.Outlined.Speed, activePanel == ToolPanel.SPEED, tag = "tool_speed") { onOpenTool(ToolPanel.SPEED) })
-                add(StudioToolButton("Crop", Icons.Outlined.Crop, activePanel == ToolPanel.CROP, tag = "tool_crop") { onOpenTool(ToolPanel.CROP) })
-                add(StudioToolButton("Mask", Icons.Outlined.FilterTiltShift, activePanel == ToolPanel.MASK, tag = "tool_mask") { onOpenTool(ToolPanel.MASK) })
-                add(StudioToolButton("Chroma Key", Icons.Outlined.FilterBAndW, activePanel == ToolPanel.CHROMA_KEY, tag = "tool_chroma_key") { onOpenTool(ToolPanel.CHROMA_KEY) })
-                add(StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() })
             }
-        } else {
-            // Default editor tools: Edit, Audio, Text, Overlay, Effects, (AI Studio if key active), Motion Blur, Ratio, More
-            buildList {
-                add(StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) })
-                add(StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) })
-                add(StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) })
-                // STRICT KEY-GATE: Show AI Studio tool button ONLY when user has input Gemini API Key
-                if (hasGeminiApiKey) {
-                    add(
-                        StudioToolButton(
-                            label = "AI Studio",
-                            icon = Icons.Outlined.AutoAwesome,
-                            selected = activePanel == ToolPanel.AI_STUDIO,
-                            tag = "tool_ai_studio"
-                        ) { onOpenTool(ToolPanel.AI_STUDIO) }
-                    )
+
+            isAudioSelected -> {
+                // Focused Audio / Voiceover clip tools
+                buildList {
+                    add(StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) })
+                    add(StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) })
+                    add(StudioToolButton("Speed", Icons.Outlined.Speed, activePanel == ToolPanel.SPEED, tag = "tool_speed") { onOpenTool(ToolPanel.SPEED) })
+                    add(StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() })
+                    if (hasGeminiApiKey) {
+                        add(
+                            StudioToolButton(
+                                label = "AI Studio",
+                                icon = Icons.Outlined.AutoAwesome,
+                                selected = activePanel == ToolPanel.AI_STUDIO,
+                                tag = "tool_ai_studio"
+                            ) { onOpenTool(ToolPanel.AI_STUDIO) }
+                        )
+                    }
+                    add(StudioToolButton("Keyframes", Icons.Outlined.Diamond, activePanel == ToolPanel.KEYFRAMES, tag = "tool_keyframes") { onOpenTool(ToolPanel.KEYFRAMES) })
+                    add(StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() })
                 }
-                add(StudioToolButton("Overlay", Icons.Outlined.Layers, activePanel == ToolPanel.OVERLAY, tag = "tool_overlay") { onOpenTool(ToolPanel.OVERLAY) })
-                add(StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) })
-                add(
-                    StudioToolButton(
-                        label = "Motion Blur",
-                        icon = Icons.Outlined.BlurOn,
-                        selected = false,
-                        enabled = false,
-                        tag = "tool_motion_blur"
-                    ) { onOpenTool(ToolPanel.MOTION_BLUR) }
-                )
-                add(StudioToolButton("Ratio", Icons.Outlined.AspectRatio, activeSheet is EditorSheet.AspectRatioPicker, tag = "tool_ratio") { onOpenRatio() })
-                add(StudioToolButton("More", Icons.Outlined.MoreHoriz, activeSheet is EditorSheet.MoreTools, tag = "tool_more") { onOpenMore() })
+            }
+
+            selectedClip != null -> {
+                // Video / Image clip tools ordered by frequency of use
+                buildList {
+                    add(StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) })
+                    add(StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) })
+                    add(StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() })
+                    if (hasGeminiApiKey) {
+                        add(
+                            StudioToolButton(
+                                label = "AI Studio",
+                                icon = Icons.Outlined.AutoAwesome,
+                                selected = activePanel == ToolPanel.AI_STUDIO,
+                                tag = "tool_ai_studio"
+                            ) { onOpenTool(ToolPanel.AI_STUDIO) }
+                        )
+                    }
+                    add(StudioToolButton("Transform", Icons.Outlined.Transform, activePanel == ToolPanel.TRANSFORM, tag = "tool_transform") { onOpenTool(ToolPanel.TRANSFORM) })
+                    add(StudioToolButton("Animation", Icons.Outlined.Animation, activePanel == ToolPanel.ANIMATION, tag = "tool_animation") { onOpenTool(ToolPanel.ANIMATION) })
+                    if (isVideoSelected) {
+                        add(StudioToolButton("Speed", Icons.Outlined.Speed, activePanel == ToolPanel.SPEED, tag = "tool_speed") { onOpenTool(ToolPanel.SPEED) })
+                        add(StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) })
+                    }
+                    add(StudioToolButton("Filters", Icons.Outlined.AutoAwesome, activePanel == ToolPanel.FILTERS, tag = "tool_filters") { onOpenTool(ToolPanel.FILTERS) })
+                    add(StudioToolButton("Adjust", Icons.Outlined.Tune, activePanel == ToolPanel.ADJUST, tag = "tool_adjust") { onOpenTool(ToolPanel.ADJUST) })
+                    add(StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) })
+                    if (isVideoSelected) {
+                        add(
+                            StudioToolButton(
+                                label = "Motion Blur",
+                                icon = Icons.Outlined.BlurOn,
+                                selected = activePanel == ToolPanel.MOTION_BLUR,
+                                enabled = true,
+                                tag = "tool_motion_blur"
+                            ) { onOpenTool(ToolPanel.MOTION_BLUR) }
+                        )
+                    }
+                    add(StudioToolButton("Keyframes", Icons.Outlined.Diamond, activePanel == ToolPanel.KEYFRAMES, tag = "tool_keyframes") { onOpenTool(ToolPanel.KEYFRAMES) })
+                    add(StudioToolButton("Crop", Icons.Outlined.Crop, activePanel == ToolPanel.CROP, tag = "tool_crop") { onOpenTool(ToolPanel.CROP) })
+                    add(StudioToolButton("Mask", Icons.Outlined.FilterTiltShift, activePanel == ToolPanel.MASK, tag = "tool_mask") { onOpenTool(ToolPanel.MASK) })
+                    add(StudioToolButton("Chroma Key", Icons.Outlined.FilterBAndW, activePanel == ToolPanel.CHROMA_KEY, tag = "tool_chroma_key") { onOpenTool(ToolPanel.CHROMA_KEY) })
+                    add(StudioToolButton("Remove clip", Icons.Outlined.DeleteOutline, isDanger = true, tag = "tool_remove_clip") { onRemoveClip() })
+                }
+            }
+
+            else -> {
+                // Global studio dock when no clip is selected: Captions promoted to primary dock, no dead disabled buttons
+                buildList {
+                    add(StudioToolButton("Edit", Icons.Outlined.ContentCut, activePanel == ToolPanel.TRIM, tag = "tool_edit") { onOpenTool(ToolPanel.TRIM) })
+                    add(StudioToolButton("Audio", Icons.Outlined.MusicNote, activePanel == ToolPanel.AUDIO, tag = "tool_audio") { onOpenTool(ToolPanel.AUDIO) })
+                    add(StudioToolButton("Text", Icons.Outlined.Title, activePanel == ToolPanel.TEXT, tag = "tool_text") { onOpenTool(ToolPanel.TEXT) })
+                    add(StudioToolButton("Captions", Icons.Outlined.ClosedCaption, activeSheet is EditorSheet.Captions, tag = "tool_captions") { onOpenCaptions() })
+                    if (hasGeminiApiKey) {
+                        add(
+                            StudioToolButton(
+                                label = "AI Studio",
+                                icon = Icons.Outlined.AutoAwesome,
+                                selected = activePanel == ToolPanel.AI_STUDIO,
+                                tag = "tool_ai_studio"
+                            ) { onOpenTool(ToolPanel.AI_STUDIO) }
+                        )
+                    }
+                    add(StudioToolButton("Overlay", Icons.Outlined.Layers, activePanel == ToolPanel.OVERLAY, tag = "tool_overlay") { onOpenTool(ToolPanel.OVERLAY) })
+                    add(StudioToolButton("Effects", Icons.Outlined.AutoFixHigh, activePanel == ToolPanel.EFFECTS, tag = "tool_effects") { onOpenTool(ToolPanel.EFFECTS) })
+                    add(StudioToolButton("Ratio", Icons.Outlined.AspectRatio, activeSheet is EditorSheet.AspectRatioPicker, tag = "tool_ratio") { onOpenRatio() })
+                    add(StudioToolButton("More", Icons.Outlined.MoreHoriz, activeSheet is EditorSheet.MoreTools, tag = "tool_more") { onOpenMore() })
+                }
             }
         }
     }
@@ -1174,7 +1219,7 @@ private fun EditorToolBar(
                         .defaultMinSize(minWidth = 58.dp, minHeight = 52.dp)
                         .clip(RoundedCornerShape(StudioTokens.ChipRadius))
                         .background(itemBg)
-                        .clickable {
+                        .clickable(enabled = item.enabled) {
                             haptic(AurisHaptics.TICK)
                             item.onClick()
                         }

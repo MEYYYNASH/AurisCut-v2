@@ -438,6 +438,20 @@ object VideoFontCatalog {
         return getFontFamilyByKey(textData.fontFamily)
     }
 
+    /** 50 pure base font families (11 Khmer + 39 English) without duplicate style treatments. */
+    val uniqueFontFamilies: List<VideoFontStylePreset> by lazy {
+        allStyles.filter { it.id.endsWith("_clean") }
+    }
+
+    fun applyFontFamilyOnlyTo(current: TextClipData, preset: VideoFontStylePreset): TextClipData {
+        recordRecentUse(preset.id)
+        return current.copy(
+            fontFamily = preset.fontKey,
+            fontStyleId = preset.id,
+            customFontPath = null
+        )
+    }
+
     fun applyPresetTo(current: TextClipData, preset: VideoFontStylePreset): TextClipData {
         recordRecentUse(preset.id)
         return current.copy(

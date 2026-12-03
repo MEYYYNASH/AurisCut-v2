@@ -71,14 +71,13 @@ private enum class CaptionsFeatureTab(
     val khmerHint: String,
     val icon: ImageVector
 ) {
-    AI_AUTO("AI Auto", "អក្សររត់ AI", Icons.Outlined.AutoAwesome),
-    ANIMATION("Animation", "ចលនាតាមសំឡេង", Icons.Outlined.Animation),
+    AUTO_AI("Auto / AI", "អក្សររត់ AI", Icons.Outlined.AutoAwesome),
     STYLE("Style", "ម៉ូតអក្សរ", Icons.Outlined.Palette),
-    EDIT_TEXT("Edit Text", "កែអក្សរ", Icons.Outlined.EditNote),
-    TRANSLATE_SRT("Translate & SRT", "បកប្រែ · SRT", Icons.Outlined.Translate)
+    ANIMATION("Anim", "ចលនាអក្សរ", Icons.Outlined.Animation),
+    SRT_TEXT("SRT & Text", "កែ · បកប្រែ", Icons.Outlined.Translate)
 }
 
-// ── 1. Pro AI Captions Studio Sheet Body (Clean Dedicated Feature Buttons) ─────
+// ── 1. Pro AI Captions Studio Sheet Body (Fixed 4-Tab Segmented Bar · Single Source of Truth) ─────
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptionsFormSheetBody(
@@ -128,16 +127,9 @@ fun CaptionsFormSheetBody(
     val muted = colors.textSecondary
 
     val hasAiGenerator = hasGeminiApiKey && (onGenerateAiVideoCaptions != null || onGenerateAiVideoCaptionsPro != null)
-    val availableTabs = remember(hasAiGenerator) {
-        if (hasAiGenerator) {
-            CaptionsFeatureTab.entries
-        } else {
-            CaptionsFeatureTab.entries.filter { it != CaptionsFeatureTab.AI_AUTO }
-        }
-    }
 
-    var activeTab by remember(hasAiGenerator) {
-        mutableStateOf(if (hasAiGenerator) CaptionsFeatureTab.AI_AUTO else CaptionsFeatureTab.EDIT_TEXT)
+    var activeTab by remember {
+        mutableStateOf(CaptionsFeatureTab.AUTO_AI)
     }
 
     var showSaveStyleInput by remember { mutableStateOf(false) }
@@ -152,19 +144,19 @@ fun CaptionsFormSheetBody(
     var autoPunctuation by remember { mutableStateOf(true) }
     var selectedCaptionAnim by remember { mutableStateOf(TextAnimation.WORD_SYNC) }
 
-    // ── Dedicated Feature Button Bar (1 Button = 1 Focused Feature) ───────────
+    // ── Fixed 4-Tab Segmented Bar (All 4 Buttons Fit on Screen Simultaneously · Zero Horizontal Scroll) ──
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .testTag("captions_feature_tabs_bar"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        availableTabs.forEach { tab ->
+        CaptionsFeatureTab.entries.forEach { tab ->
             val isSelected = activeTab == tab
-            Row(
+            Column(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = 42.dp)
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 46.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (isSelected) accent else raised)
                     .border(
@@ -176,36 +168,43 @@ fun CaptionsFormSheetBody(
                         haptic(AurisHaptics.TICK)
                         activeTab = tab
                     }
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 6.dp, vertical = 7.dp)
                     .testTag("captions_tab_${tab.name.lowercase()}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = tab.icon,
-                    contentDescription = tab.label,
-                    tint = if (isSelected) colors.onAccent else accent,
-                    modifier = Modifier.size(16.dp)
-                )
-                Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (isSelected) colors.onAccent else accent,
+                        modifier = Modifier.size(14.dp)
+                    )
                     Text(
                         text = tab.label,
-                        style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (isSelected) colors.onAccent else textCol
-                    )
-                    Text(
-                        text = tab.khmerHint,
-                        style = typography.caption.copy(fontSize = 9.sp),
-                        color = if (isSelected) colors.onAccent.copy(alpha = 0.85f) else muted
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isSelected) colors.onAccent else textCol,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Text(
+                    text = tab.khmerHint,
+                    style = typography.caption.copy(fontSize = 8.5.sp),
+                    color = if (isSelected) colors.onAccent.copy(alpha = 0.88f) else muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 
     // ── Focused Feature Body (Shows ONLY the selected Feature Button's view) ──
     when (activeTab) {
-        CaptionsFeatureTab.AI_AUTO -> {
+        CaptionsFeatureTab.AUTO_AI -> {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -216,7 +215,7 @@ fun CaptionsFormSheetBody(
                     .testTag("ai_video_captions_card"),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Sleek Top Header: Language Button + Model Switch Button
+                // Sleek Top Header: Language Button + Model Switch Button (or Offline Auto Captions)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -242,287 +241,222 @@ fun CaptionsFormSheetBody(
                         Icon(Icons.Outlined.ExpandMore, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = activeGeminiModelName.ifBlank { "Gemini Flash" },
-                            style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
-                            color = muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (onSwitchNextGeminiModel != null) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(colors.surface)
-                                    .border(1.dp, line, RoundedCornerShape(999.dp))
-                                    .clickable { onSwitchNextGeminiModel() }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
-                                    .testTag("captions_switch_ai_model_chip"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Outlined.Autorenew, contentDescription = "Switch Model", tint = accent, modifier = Modifier.size(13.dp))
-                                Text("Switch", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = accent)
+                    if (hasAiGenerator) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = activeGeminiModelName.ifBlank { "Gemini Flash" },
+                                style = typography.caption.copy(fontWeight = FontWeight.SemiBold),
+                                color = muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (onSwitchNextGeminiModel != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(colors.surface)
+                                        .border(1.dp, line, RoundedCornerShape(999.dp))
+                                        .clickable { onSwitchNextGeminiModel() }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                        .testTag("captions_switch_ai_model_chip"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Outlined.Autorenew, contentDescription = "Switch Model", tint = accent, modifier = Modifier.size(13.dp))
+                                    Text("Switch", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = accent)
+                                }
                             }
                         }
-                    }
-                }
-
-                // 1. Single horizontal row for Caption Mode
-                Text("1. Caption Mode", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = muted)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    com.auriscut.app.engine.AiCaptionTrendMode.entries.forEach { mode ->
-                        val active = sheetTrendMode == mode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) accent else colors.surface)
-                                .border(1.dp, if (active) accent else line, RoundedCornerShape(10.dp))
-                                .clickable {
-                                    haptic(AurisHaptics.TICK)
-                                    sheetTrendMode = mode
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = mode.label,
-                                style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
-                                color = if (active) colors.onAccent else textCol
-                            )
-                        }
-                    }
-                }
-
-                // 2. Single horizontal row for Audio Source
-                Text("2. Sound Source", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = muted)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    com.auriscut.app.engine.AiCaptionAudioSource.entries.forEach { src ->
-                        val active = sheetAudioSource == src
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) accentSoft else colors.surface)
-                                .border(1.dp, if (active) accent else line, RoundedCornerShape(10.dp))
-                                .clickable {
-                                    haptic(AurisHaptics.TICK)
-                                    sheetAudioSource = src
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = src.label,
-                                style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
-                                color = if (active) accent else textCol
-                            )
-                        }
-                    }
-                }
-
-                // Collapsible Smart Options pill (keeps default view super clean!)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surface)
-                        .border(1.dp, line, RoundedCornerShape(10.dp))
-                        .clickable {
-                            haptic(AurisHaptics.TICK)
-                            showSmartOptions = !showSmartOptions
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Outlined.Tune, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
-                        Text(
-                            text = "Smart Options (${if (wordByWordMode) "Word-by-Word" else "Sentence"} · ${selectedCaptionAnim.label})",
-                            style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = textCol
+                    } else {
+                        StudioActionButton(
+                            text = "Auto captions",
+                            icon = Icons.Outlined.ClosedCaption,
+                            variant = StudioButtonVariant.PRIMARY,
+                            onClick = onAutoCaptions,
+                            modifier = Modifier.testTag("captions_auto_button")
                         )
                     }
-                    Icon(
-                        imageVector = if (showSmartOptions) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                        contentDescription = null,
-                        tint = muted,
-                        modifier = Modifier.size(16.dp)
-                    )
                 }
 
-                if (showSmartOptions) {
+                if (hasAiGenerator) {
+                    // 1. Single horizontal row for Caption Mode
+                    Text("1. Caption Mode", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = muted)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(
-                            Triple("Word-by-Word", wordByWordMode) { wordByWordMode = !wordByWordMode },
-                            Triple("Speaker Colors", detectSpeakers) { detectSpeakers = !detectSpeakers },
-                            Triple("Strip Fillers", removeFillerWords) { removeFillerWords = !removeFillerWords },
-                            Triple("Silence Detect", silenceDetection) { silenceDetection = !silenceDetection },
-                            Triple("Auto Punctuation", autoPunctuation) { autoPunctuation = !autoPunctuation }
-                        ).forEach { (label, active, toggle) ->
+                        com.auriscut.app.engine.AiCaptionTrendMode.entries.forEach { mode ->
+                            val active = sheetTrendMode == mode
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (active) accentSoft else colors.surface)
-                                    .border(1.dp, if (active) accent else line, RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) accent else colors.surface)
+                                    .border(1.dp, if (active) accent else line, RoundedCornerShape(10.dp))
                                     .clickable {
                                         haptic(AurisHaptics.TICK)
-                                        toggle()
+                                        sheetTrendMode = mode
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = if (active) "$label ✓" else label,
-                                    style = typography.labelSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                    text = mode.label,
+                                    style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                    color = if (active) colors.onAccent else textCol
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Single horizontal row for Audio Source
+                    Text("2. Sound Source", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = muted)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.auriscut.app.engine.AiCaptionAudioSource.entries.forEach { src ->
+                            val active = sheetAudioSource == src
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) accentSoft else colors.surface)
+                                    .border(1.dp, if (active) accent else line, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        sheetAudioSource = src
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = src.label,
+                                    style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
                                     color = if (active) accent else textCol
                                 )
                             }
                         }
                     }
-                }
 
-                // Primary Generate CTA
-                StudioActionButton(
-                    text = "Generate ${sheetTrendMode.label} ($captionLanguage)",
-                    icon = Icons.Outlined.AutoAwesome,
-                    variant = StudioButtonVariant.PRIMARY,
-                    onClick = {
-                        if (onGenerateAiVideoCaptionsPro != null) {
-                            onGenerateAiVideoCaptionsPro(
-                                sheetTrendMode,
-                                sheetAudioSource,
-                                wordByWordMode,
-                                removeFillerWords,
-                                detectSpeakers,
-                                silenceDetection,
-                                autoPunctuation,
-                                selectedCaptionAnim
-                            )
-                        } else {
-                            onGenerateAiVideoCaptions?.invoke(sheetTrendMode, sheetAudioSource)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("captions_ai_generate_video_button")
-                )
-            }
-        }
-
-        CaptionsFeatureTab.ANIMATION -> {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(StudioTokens.CardRadius))
-                    .background(raised)
-                    .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Text-Following-Voice Animations (ចលនាអក្សររត់តាមសំឡេង)",
-                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = textCol
-                )
-
-                StudioSwitchRow(
-                    title = "Word-by-word highlight & voice sync",
-                    subtitle = "Active word highlights and animates in sync with speech",
-                    checked = wordHighlight,
-                    onCheckedChange = onWordHighlightChange,
-                    modifier = Modifier.testTag("captions_word_highlight_switch")
-                )
-
-                val animItems = remember {
-                    listOf(
-                        Triple(TextAnimation.WORD_SYNC, "Highlight word as spoken", Icons.Outlined.GraphicEq),
-                        Triple(TextAnimation.KARAOKE, "Fill color with voice timing", Icons.Outlined.MusicNote),
-                        Triple(TextAnimation.POP_UP_WORDS, "Each word pops when spoken", Icons.Outlined.ChatBubbleOutline),
-                        Triple(TextAnimation.BOUNCING_BALL, "Ball jumps across words", Icons.Outlined.SportsBasketball),
-                        Triple(TextAnimation.BOUNCE, "Word bounces on speech", Icons.Outlined.TrendingUp),
-                        Triple(TextAnimation.SHAKE, "Text shakes with voice energy", Icons.Outlined.Vibration),
-                        Triple(TextAnimation.ZOOM, "Words zoom into view", Icons.Outlined.ZoomIn),
-                        Triple(TextAnimation.TYPEWRITER, "Letters appear progressively", Icons.Outlined.Keyboard),
-                        Triple(TextAnimation.FOLLOW_VOICE, "Pulse scale with voice beat", Icons.Outlined.RecordVoiceOver),
-                        Triple(TextAnimation.DYNAMIC_POS, "Auto-shift caption position", Icons.Outlined.OpenWith),
-                        Triple(TextAnimation.EMPHASIS, "Make key words bigger", Icons.Outlined.FormatSize),
-                        Triple(TextAnimation.ROLLING_3D, "3D flip in on beat", Icons.Outlined.ViewInAr)
-                    )
-                }
-
-                // Clean 2-column grid of dedicated animation feature buttons
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    animItems.chunked(2).forEach { rowItems ->
+                    // Collapsible Smart Options pill (keeps default view super clean!)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.surface)
+                            .border(1.dp, line, RoundedCornerShape(10.dp))
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                showSmartOptions = !showSmartOptions
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            rowItems.forEach { (anim, desc, icon) ->
-                                val isSelected = selectedCaptionAnim == anim
-                                Row(
+                            Icon(Icons.Outlined.Tune, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "Smart Options (${if (wordByWordMode) "Word-by-Word" else "Sentence"} · ${selectedCaptionAnim.label})",
+                                style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = textCol
+                            )
+                        }
+                        Icon(
+                            imageVector = if (showSmartOptions) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null,
+                            tint = muted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    if (showSmartOptions) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                Triple("Word-by-Word", wordByWordMode) { wordByWordMode = !wordByWordMode },
+                                Triple("Speaker Colors", detectSpeakers) { detectSpeakers = !detectSpeakers },
+                                Triple("Strip Fillers", removeFillerWords) { removeFillerWords = !removeFillerWords },
+                                Triple("Silence Detect", silenceDetection) { silenceDetection = !silenceDetection },
+                                Triple("Auto Punctuation", autoPunctuation) { autoPunctuation = !autoPunctuation }
+                            ).forEach { (label, active, toggle) ->
+                                Box(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(11.dp))
-                                        .background(if (isSelected) accentSoft else colors.surface)
-                                        .border(
-                                            width = if (isSelected) 1.5.dp else 1.dp,
-                                            color = if (isSelected) accent else line,
-                                            shape = RoundedCornerShape(11.dp)
-                                        )
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) accentSoft else colors.surface)
+                                        .border(1.dp, if (active) accent else line, RoundedCornerShape(8.dp))
                                         .clickable {
-                                            haptic(AurisHaptics.CLICK)
-                                            selectedCaptionAnim = anim
-                                            onAnimationSelect?.invoke(anim)
+                                            haptic(AurisHaptics.TICK)
+                                            toggle()
                                         }
-                                        .padding(horizontal = 10.dp, vertical = 9.dp)
-                                        .testTag("caption_anim_btn_${anim.name.lowercase()}"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = anim.label,
-                                        tint = if (isSelected) accent else muted,
-                                        modifier = Modifier.size(17.dp)
+                                    Text(
+                                        text = if (active) "$label ✓" else label,
+                                        style = typography.labelSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                        color = if (active) accent else textCol
                                     )
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            text = anim.label,
-                                            style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isSelected) accent else textCol,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = desc,
-                                            style = typography.caption.copy(fontSize = 9.sp),
-                                            color = muted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
+
+                    // Primary Generate CTA + Local Auto Captions button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        StudioActionButton(
+                            text = "Generate ${sheetTrendMode.label} ($captionLanguage)",
+                            icon = Icons.Outlined.AutoAwesome,
+                            variant = StudioButtonVariant.PRIMARY,
+                            onClick = {
+                                if (onGenerateAiVideoCaptionsPro != null) {
+                                    onGenerateAiVideoCaptionsPro(
+                                        sheetTrendMode,
+                                        sheetAudioSource,
+                                        wordByWordMode,
+                                        removeFillerWords,
+                                        detectSpeakers,
+                                        silenceDetection,
+                                        autoPunctuation,
+                                        selectedCaptionAnim
+                                    )
+                                } else {
+                                    onGenerateAiVideoCaptions?.invoke(sheetTrendMode, sheetAudioSource)
+                                }
+                            },
+                            modifier = Modifier.weight(1f).testTag("captions_ai_generate_video_button")
+                        )
+                        StudioActionButton(
+                            text = "Auto",
+                            icon = Icons.Outlined.ClosedCaption,
+                            variant = StudioButtonVariant.SECONDARY,
+                            onClick = onAutoCaptions,
+                            modifier = Modifier.testTag("captions_auto_button")
+                        )
+                    }
+                } else {
+                    StudioTextField(
+                        value = linesText,
+                        onValueChange = onLinesChange,
+                        label = "Caption lines (Khmer & English — one cue per line)",
+                        placeholder = "Paste or type lines — each line becomes a timed caption pill",
+                        singleLine = false,
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.testTag("captions_lines_input")
+                    )
                 }
             }
         }
@@ -665,7 +599,7 @@ fun CaptionsFormSheetBody(
             }
         }
 
-        CaptionsFeatureTab.EDIT_TEXT -> {
+        CaptionsFeatureTab.ANIMATION -> {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -675,40 +609,97 @@ fun CaptionsFormSheetBody(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StudioActionButton(
-                        text = "Auto captions",
-                        icon = Icons.Outlined.ClosedCaption,
-                        variant = StudioButtonVariant.PRIMARY,
-                        onClick = onAutoCaptions,
-                        modifier = Modifier.weight(1f).testTag("captions_auto_button")
-                    )
-                    StudioActionButton(
-                        text = captionLanguage,
-                        icon = Icons.Outlined.Language,
-                        variant = StudioButtonVariant.SECONDARY,
-                        onClick = onOpenLanguagePicker,
-                        modifier = Modifier.testTag("captions_language_button")
+                Text(
+                    text = "Text-Following-Voice Animations (ចលនាអក្សររត់តាមសំឡេង)",
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = textCol
+                )
+
+                StudioSwitchRow(
+                    title = "Word-by-word highlight & voice sync",
+                    subtitle = "Active word highlights and animates in sync with speech",
+                    checked = wordHighlight,
+                    onCheckedChange = onWordHighlightChange,
+                    modifier = Modifier.testTag("captions_word_highlight_switch")
+                )
+
+                val animItems = remember {
+                    listOf(
+                        Triple(TextAnimation.WORD_SYNC, "Highlight word as spoken", Icons.Outlined.GraphicEq),
+                        Triple(TextAnimation.KARAOKE, "Fill color with voice timing", Icons.Outlined.MusicNote),
+                        Triple(TextAnimation.POP_UP_WORDS, "Each word pops when spoken", Icons.Outlined.ChatBubbleOutline),
+                        Triple(TextAnimation.BOUNCING_BALL, "Ball jumps across words", Icons.Outlined.SportsBasketball),
+                        Triple(TextAnimation.BOUNCE, "Word bounces on speech", Icons.Outlined.TrendingUp),
+                        Triple(TextAnimation.SHAKE, "Text shakes with voice energy", Icons.Outlined.Vibration),
+                        Triple(TextAnimation.ZOOM, "Words zoom into view", Icons.Outlined.ZoomIn),
+                        Triple(TextAnimation.TYPEWRITER, "Letters appear progressively", Icons.Outlined.Keyboard),
+                        Triple(TextAnimation.FOLLOW_VOICE, "Pulse scale with voice beat", Icons.Outlined.RecordVoiceOver),
+                        Triple(TextAnimation.DYNAMIC_POS, "Auto-shift caption position", Icons.Outlined.OpenWith),
+                        Triple(TextAnimation.EMPHASIS, "Make key words bigger", Icons.Outlined.FormatSize),
+                        Triple(TextAnimation.ROLLING_3D, "3D flip in on beat", Icons.Outlined.ViewInAr)
                     )
                 }
 
-                StudioTextField(
-                    value = linesText,
-                    onValueChange = onLinesChange,
-                    label = "Caption lines (Khmer & English — one cue per line)",
-                    placeholder = "Paste or type lines — each line becomes a timed caption pill",
-                    singleLine = false,
-                    minLines = 4,
-                    maxLines = 7,
-                    modifier = Modifier.testTag("captions_lines_input")
-                )
+                // Clean 2-column grid of dedicated animation feature buttons
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    animItems.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowItems.forEach { (anim, desc, icon) ->
+                                val isSelected = selectedCaptionAnim == anim
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .background(if (isSelected) accentSoft else colors.surface)
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) accent else line,
+                                            shape = RoundedCornerShape(11.dp)
+                                        )
+                                        .clickable {
+                                            haptic(AurisHaptics.CLICK)
+                                            selectedCaptionAnim = anim
+                                            onAnimationSelect?.invoke(anim)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                                        .testTag("caption_anim_btn_${anim.name.lowercase()}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = anim.label,
+                                        tint = if (isSelected) accent else muted,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = anim.label,
+                                            style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSelected) accent else textCol,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = desc,
+                                            style = typography.caption.copy(fontSize = 9.sp),
+                                            color = muted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        CaptionsFeatureTab.TRANSLATE_SRT -> {
+        CaptionsFeatureTab.SRT_TEXT -> {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -749,6 +740,17 @@ fun CaptionsFormSheetBody(
                     }
                     HorizontalDivider(color = line)
                 }
+
+                StudioTextField(
+                    value = linesText,
+                    onValueChange = onLinesChange,
+                    label = "Caption lines (Khmer & English — one cue per line)",
+                    placeholder = "Paste or type lines — each line becomes a timed caption pill",
+                    singleLine = false,
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.testTag("captions_lines_input")
+                )
 
                 Text(
                     text = "Import & Export Subtitles (SRT · ASS · TXT)",
