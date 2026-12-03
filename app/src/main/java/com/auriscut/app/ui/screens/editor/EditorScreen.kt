@@ -545,9 +545,15 @@ fun EditorScreen(
                         linesText = captionLinesDraft,
                         onLinesChange = { captionLinesDraft = it },
                         selectedStyle = captionStyleDraft,
-                        onStyleSelect = { captionStyleDraft = it },
+                        onStyleSelect = {
+                            captionStyleDraft = it
+                            viewModel.applyCaptionStyleToAll(it, captionWordHighlightDraft)
+                        },
                         wordHighlight = captionWordHighlightDraft,
-                        onWordHighlightChange = { captionWordHighlightDraft = it },
+                        onWordHighlightChange = {
+                            captionWordHighlightDraft = it
+                            viewModel.applyCaptionStyleToAll(captionStyleDraft, it)
+                        },
                         captionLanguage = uiState.captionLanguage,
                         savedPresets = uiState.savedCaptionPresets,
                         onOpenLanguagePicker = { viewModel.openSheet(EditorSheet.LanguagePicker) },
@@ -571,6 +577,7 @@ fun EditorScreen(
                         onApplySavedPreset = { preset ->
                             captionStyleDraft = preset.style
                             captionWordHighlightDraft = preset.wordHighlightEnabled
+                            viewModel.applyCaptionStyleToAll(preset.style, preset.wordHighlightEnabled)
                         },
                         onDeleteSavedPreset = { viewModel.deleteCaptionStylePreset(it) },
                         onImportSrt = { pickSrtLauncher.launch(arrayOf("*/*")) },
@@ -610,6 +617,9 @@ fun EditorScreen(
                                 autoPunctuation = autoPunct,
                                 animation = anim
                             )
+                        },
+                        onAnimationSelect = { anim ->
+                            viewModel.applyCaptionAnimationToAll(anim, captionWordHighlightDraft)
                         },
                         onTranslateAiCaptions = {
                             viewModel.translateExistingCaptionsWithAi(uiState.captionLanguage)

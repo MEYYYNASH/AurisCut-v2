@@ -1803,21 +1803,104 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
         val updatedClips = subTrack.clips.map { clip ->
             val td = clip.textData ?: return@map clip
-            clip.copy(
-                textData = td.copy(
+            val styled = when (style) {
+                CaptionStyle.CLEAN -> td.copy(
                     captionStyle = style,
                     wordHighlightEnabled = wordHighlight,
-                    fontWeight = if (style == CaptionStyle.BOLD) 800 else 700,
-                    isAllCaps = style == CaptionStyle.BOLD,
-                    color = if (style == CaptionStyle.OUTLINE) 0xFFFFFFFF else 0xFF0D0F14,
-                    backgroundColor = if (style == CaptionStyle.OUTLINE) 0x00000000 else 0xF5FFFFFF
+                    fontWeight = 700,
+                    isAllCaps = false,
+                    color = 0xFF0D0F14L,
+                    backgroundColor = 0xF5FFFFFFL,
+                    outlineWidth = 0f,
+                    glowIntensity = 0f
+                )
+                CaptionStyle.BOLD -> td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = wordHighlight,
+                    fontWeight = 800,
+                    isAllCaps = true,
+                    color = 0xFF0D0F14L,
+                    backgroundColor = 0xF5FFFFFFL,
+                    outlineWidth = 0f
+                )
+                CaptionStyle.OUTLINE -> td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = wordHighlight,
+                    fontWeight = 800,
+                    isAllCaps = false,
+                    color = 0xFFFFFFFFL,
+                    backgroundColor = 0x00000000L,
+                    outlineColor = 0xFF000000L,
+                    outlineWidth = 3f
+                )
+                CaptionStyle.HORMOZI -> td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = true,
+                    fontWeight = 900,
+                    isAllCaps = true,
+                    color = 0xFFFFDF38L,
+                    secondaryColor = 0xFF00E676L,
+                    backgroundColor = 0x00000000L,
+                    outlineColor = 0xFF000000L,
+                    outlineWidth = 4f,
+                    depth3d = 3f,
+                    animation = TextAnimation.EMPHASIS
+                )
+                CaptionStyle.KARAOKE -> td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = true,
+                    fontWeight = 800,
+                    color = 0xFFFFFFFFL,
+                    secondaryColor = 0xFF2EEEDBL,
+                    backgroundColor = 0xCC0D1017L,
+                    animation = TextAnimation.KARAOKE
+                )
+                CaptionStyle.NEON_GLOW -> td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = wordHighlight,
+                    fontWeight = 800,
+                    color = 0xFFFFFFFFL,
+                    glowColor = 0xFF2EEEDBL,
+                    glowIntensity = 0.85f,
+                    backgroundColor = 0x00000000L
+                )
+                CaptionStyle.SPEAKER_TAG -> td.copy(
+                    captionStyle = style,
+                    wordHighlightEnabled = true,
+                    fontWeight = 800,
+                    color = 0xFFFFFFFFL,
+                    backgroundColor = 0xD9101520L
+                )
+            }
+            clip.copy(textData = styled)
+        }
+        val updatedTracks = project.tracks.toMutableList()
+        updatedTracks[subTrackIdx] = subTrack.copy(clips = updatedClips)
+        commitProjectChange(project.copy(tracks = updatedTracks))
+        showBanner("Caption style: ${style.label}")
+    }
+
+    fun applyCaptionAnimationToAll(animation: TextAnimation, wordHighlight: Boolean = true) {
+        val project = _uiState.value.project ?: return
+        val subTrackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
+        if (subTrackIdx < 0) return
+        val subTrack = project.tracks[subTrackIdx]
+        if (subTrack.clips.isEmpty()) return
+
+        val updatedClips = subTrack.clips.map { clip ->
+            val td = clip.textData ?: return@map clip
+            clip.copy(
+                textData = td.copy(
+                    animation = animation,
+                    wordHighlightEnabled = wordHighlight,
+                    dynamicPositionEnabled = animation == TextAnimation.DYNAMIC_POS || td.dynamicPositionEnabled
                 )
             )
         }
         val updatedTracks = project.tracks.toMutableList()
         updatedTracks[subTrackIdx] = subTrack.copy(clips = updatedClips)
         commitProjectChange(project.copy(tracks = updatedTracks))
-        showBanner("Caption style: ${style.label}")
+        showBanner("Caption animation: ${animation.label}")
     }
 
     fun saveCaptionStylePreset(name: String, style: CaptionStyle, wordHighlight: Boolean) {

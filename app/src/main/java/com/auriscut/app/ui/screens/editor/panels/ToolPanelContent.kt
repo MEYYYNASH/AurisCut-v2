@@ -814,11 +814,17 @@ private fun FiltersPanel(
     }
 }
 
-private enum class TextInspectorTab(val label: String) {
-    STYLE_FILL("Style & Fill"),
-    EFFECTS_3D("3D · Glow · Curve"),
-    VOICE_ANIM("Voice Animation"),
-    PRO_PRESETS("Pro Presets")
+private enum class TextStudioFeatureTab(
+    val label: String,
+    val khmerHint: String,
+    val icon: ImageVector
+) {
+    FONTS_500("500+ Fonts", "ឃ្លាំងពុម្ពអក្សរ", Icons.Outlined.FontDownload),
+    PREVIEW_STUDIO("Preview Studio", "សាកពុម្ពអក្សរ", Icons.Outlined.AutoAwesome),
+    STYLE_FILL("Style & Fill", "ពណ៌ & ទំហំ", Icons.Outlined.FormatColorFill),
+    EFFECTS_3D("3D · Glow", "3D · ភ្លឺ · កោង", Icons.Outlined.ViewInAr),
+    VOICE_ANIM("Animation", "ចលនាអក្សរ", Icons.Outlined.Animation),
+    PRO_PRESETS("Presets", "ម៉ូតស្រាប់", Icons.Outlined.AutoFixHigh)
 }
 
 private data class ProTextStyleQuickPreset(
@@ -828,7 +834,7 @@ private data class ProTextStyleQuickPreset(
     val apply: (TextClipData) -> TextClipData
 )
 
-// ── 4. Pro Text & 500+ Font Preview Studio Panel ─────────────────────────────
+// ── 4. Pro Text & 500+ Font Preview Studio Panel (Clean Dedicated Feature Buttons) ──
 @Composable
 private fun TextPanel(
     selectedClip: Clip?,
@@ -852,12 +858,11 @@ private fun TextPanel(
     val favoriteIds by VideoFontCatalog.favoriteFontIds.collectAsState()
     val recentIds by VideoFontCatalog.recentFontIds.collectAsState()
 
+    var activeFeatureTab by remember { mutableStateOf(TextStudioFeatureTab.FONTS_500) }
     var selectedCategory by remember { mutableStateOf(FontStyleCategory.ALL) }
     var sortMode by remember { mutableStateOf(FontSortMode.POPULAR) }
     var fontQuery by remember { mutableStateOf("") }
     var fontImportStatus by remember { mutableStateOf<String?>(null) }
-    var showLivePreviewStudio by remember { mutableStateOf(true) }
-    var activeInspectorTab by remember { mutableStateOf(TextInspectorTab.STYLE_FILL) }
 
     LaunchedEffect(Unit) {
         CustomFontRepository.refreshImportedFonts(context)
@@ -874,6 +879,7 @@ private fun TextPanel(
                     val khmerNote = if (imported.supportsKhmer) " · Khmer Unicode ✓" else ""
                     fontImportStatus = "Imported ${imported.extension}: ${imported.displayName}$khmerNote"
                     selectedCategory = FontStyleCategory.IMPORTED
+                    activeFeatureTab = TextStudioFeatureTab.FONTS_500
                     val clip = latestSelectedClip
                     val td = clip?.textData
                     if (clip != null && td != null) {
@@ -932,21 +938,21 @@ private fun TextPanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Top Action Bar: Add Title, Add Khmer Title, Live Preview Studio toggle, Import .TTF/.OTF/.WOFF
+        // Quick Add Bar: Add Title, Add Khmer Title, Import Font
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SmallActionPill("Add title", Icons.Outlined.Title, colors, typography, highlighted = true) {
+            SmallActionPill("+ Add Title", Icons.Outlined.Title, colors, typography, highlighted = true) {
                 haptic(AurisHaptics.CLICK)
                 viewModel.addTextClip(
                     TextClipData(text = "Mey Astra", fontFamily = "outfit", fontSize = 32f, animation = TextAnimation.WORD_SYNC),
                     isSubtitle = false
                 )
             }
-            SmallActionPill("Add Khmer 🇰🇭", Icons.Outlined.Translate, colors, typography) {
+            SmallActionPill("+ Khmer 🇰🇭", Icons.Outlined.Translate, colors, typography) {
                 haptic(AurisHaptics.CLICK)
                 viewModel.addTextClip(
                     TextClipData(
@@ -959,17 +965,7 @@ private fun TextPanel(
                     isSubtitle = false
                 )
             }
-            SmallActionPill(
-                label = if (showLivePreviewStudio) "Hide Preview Studio" else "Font Preview Studio",
-                icon = Icons.Outlined.AutoAwesome,
-                colors = colors,
-                typography = typography,
-                highlighted = showLivePreviewStudio
-            ) {
-                haptic(AurisHaptics.TICK)
-                showLivePreviewStudio = !showLivePreviewStudio
-            }
-            SmallActionPill("Import .TTF/.OTF", Icons.Outlined.UploadFile, colors, typography) {
+            SmallActionPill("+ Import .TTF/.OTF/.WOFF", Icons.Outlined.UploadFile, colors, typography) {
                 haptic(AurisHaptics.CLICK)
                 fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
             }
@@ -979,357 +975,340 @@ private fun TextPanel(
             Text(text = fontImportStatus!!, style = typography.caption, color = accent)
         }
 
-        // ── Interactive Live Font Preview Studio ("Mey Astra" Interactive Demo) ──
-        AnimatedVisibility(
-            visible = showLivePreviewStudio,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            LiveFontPreviewStudioCard(
-                selectedTextData = td,
-                onApplyToTimeline = { previewFontKey, previewWeight, previewSizePt, previewText ->
-                    haptic(AurisHaptics.CLICK)
-                    if (selectedClip != null && td != null) {
-                        viewModel.updateTextClip(
-                            selectedClip.id,
-                            td.copy(
-                                text = previewText.ifBlank { td.text },
-                                fontFamily = previewFontKey,
-                                fontWeight = previewWeight,
-                                fontSize = previewSizePt,
-                                customFontPath = null
-                            )
-                        )
-                    } else {
-                        viewModel.addTextClip(
-                            TextClipData(
-                                text = previewText.ifBlank { "Mey Astra" },
-                                fontFamily = previewFontKey,
-                                fontWeight = previewWeight,
-                                fontSize = previewSizePt,
-                                animation = TextAnimation.WORD_SYNC
-                            ),
-                            isSubtitle = false
-                        )
-                    }
-                },
-                onCopyText = { copied ->
-                    haptic(AurisHaptics.TICK)
-                    clipboardManager.setText(AnnotatedString(copied))
-                    fontImportStatus = "Copied preview text: \"$copied\""
-                },
-                colors = colors,
-                typography = typography
-            )
-        }
-
-        // ── 500+ Font Styles Browser Header + Sort Controls ──
+        // ── Dedicated 6-Feature Button Bar (1 Button = 1 Focused Feature) ───────
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = "500+ Font Library (${VideoFontCatalog.allStyles.size} styles + ${importedFonts.size} custom)",
-                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = textCol
-                )
-                Text(
-                    text = "10 Categories · 11 Khmer Fonts (110 styles) · 39 English Fonts (390 styles)",
-                    style = typography.caption.copy(fontSize = 10.sp),
-                    color = muted
-                )
-            }
-            Text(
-                text = "+ .TTF / .OTF / .WOFF",
-                style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = accent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(StudioTokens.ChipRadius))
-                    .background(accentSoft)
-                    .clickable {
-                        haptic(AurisHaptics.CLICK)
-                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("text_import_font_button")
-            )
-        }
-
-        // Search + Sort Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("text_studio_feature_tabs"),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                StudioTextField(
-                    value = fontQuery,
-                    onValueChange = { fontQuery = it },
-                    placeholder = "Search 500+ font styles (Mey Astra, Khmer, Gaming, Serif…)",
-                    modifier = Modifier.testTag("font_style_search_input")
-                )
-            }
-            FontSortMode.entries.forEach { mode ->
-                val isSortActive = sortMode == mode
-                Text(
-                    text = mode.label,
-                    style = typography.labelSmall.copy(
-                        fontSize = 10.sp,
-                        fontWeight = if (isSortActive) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    color = if (isSortActive) accent else muted,
+            TextStudioFeatureTab.entries.forEach { tab ->
+                val isSelected = activeFeatureTab == tab
+                Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSortActive) accentSoft else raised)
-                        .border(1.dp, if (isSortActive) accent else line, RoundedCornerShape(8.dp))
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) accent else raised)
+                        .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(12.dp))
                         .clickable {
                             haptic(AurisHaptics.TICK)
-                            sortMode = mode
+                            activeFeatureTab = tab
                         }
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
-                )
-            }
-        }
-
-        // Category Filter Row showing exact counts (All 500, Sans Serif 100, Serif 40, Display 60, etc.)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(FontStyleCategory.entries) { category ->
-                val isSelected = selectedCategory == category
-                val count = VideoFontCatalog.getCategoryCount(category, importedFonts.size)
-                val chipLabel = when (category) {
-                    FontStyleCategory.ALL -> "All (500)"
-                    FontStyleCategory.FAVORITES -> "★ Favorites (${favoriteIds.size})"
-                    FontStyleCategory.RECENT -> "Recent (${recentIds.size})"
-                    FontStyleCategory.KHMER -> "Khmer 🇰🇭 ($count)"
-                    FontStyleCategory.ENGLISH -> "English ($count)"
-                    FontStyleCategory.IMPORTED -> "Imported (${importedFonts.size})"
-                    else -> "${category.label} ($count)"
-                }
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 38.dp)
-                        .clip(RoundedCornerShape(StudioTokens.ChipRadius))
-                        .background(if (isSelected) accentSoft else raised)
-                        .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(StudioTokens.ChipRadius))
-                        .clickable {
-                            haptic(AurisHaptics.TICK)
-                            selectedCategory = category
-                        }
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("text_tab_${tab.name.lowercase()}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = chipLabel,
-                        style = typography.labelMedium.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
-                        color = if (isSelected) accent else textCol
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (isSelected) colors.onAccent else accent,
+                        modifier = Modifier.size(16.dp)
                     )
+                    Column {
+                        Text(
+                            text = tab.label,
+                            style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isSelected) colors.onAccent else textCol
+                        )
+                        Text(
+                            text = tab.khmerHint,
+                            style = typography.caption.copy(fontSize = 9.sp),
+                            color = if (isSelected) colors.onAccent.copy(alpha = 0.85f) else muted
+                        )
+                    }
                 }
             }
         }
 
-        // Font Styles Carousel
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().testTag("font_styles_carousel")
-        ) {
-            if (selectedCategory == FontStyleCategory.IMPORTED || selectedCategory == FontStyleCategory.ALL || selectedCategory == FontStyleCategory.KHMER) {
-                items(filteredImported, key = { it.id }) { imported ->
-                    val isActive = td?.customFontPath == imported.filePath
-                    val fam = remember(imported.filePath) {
-                        CustomFontRepository.getComposeFontFamily(imported.filePath) ?: FontFamily.SansSerif
+        // ── Focused Feature View (Shows ONLY the active Feature Button's content) ──
+        when (activeFeatureTab) {
+            TextStudioFeatureTab.FONTS_500 -> {
+                // Search + Sort Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        StudioTextField(
+                            value = fontQuery,
+                            onValueChange = { fontQuery = it },
+                            placeholder = "Search 500+ fonts (Khmer, Gaming, Serif…)",
+                            modifier = Modifier.testTag("font_style_search_input")
+                        )
                     }
-                    ImportedFontPreviewCard(
-                        font = imported,
-                        fontFamily = fam,
-                        selected = isActive,
-                        onSelect = {
-                            haptic(AurisHaptics.TICK)
-                            if (selectedClip != null && td != null) {
-                                viewModel.updateTextClip(selectedClip.id, VideoFontCatalog.applyImportedFontTo(td, imported))
-                            } else {
-                                viewModel.addTextClip(
-                                    VideoFontCatalog.applyImportedFontTo(
-                                        TextClipData(text = if (imported.supportsKhmer) "សួស្តីកម្ពុជា" else "Mey Astra", fontSize = 30f),
-                                        imported
-                                    ),
-                                    isSubtitle = false
-                                )
-                            }
-                        },
-                        onDelete = {
-                            haptic(AurisHaptics.CLICK)
-                            scope.launch { CustomFontRepository.deleteImportedFont(context, imported) }
-                        },
-                        colors = colors,
-                        typography = typography
-                    )
+                    FontSortMode.entries.forEach { mode ->
+                        val isSortActive = sortMode == mode
+                        Text(
+                            text = mode.label,
+                            style = typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = if (isSortActive) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isSortActive) accent else muted,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSortActive) accentSoft else raised)
+                                .border(1.dp, if (isSortActive) accent else line, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    haptic(AurisHaptics.TICK)
+                                    sortMode = mode
+                                }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                    }
                 }
-            }
 
-            if (selectedCategory == FontStyleCategory.IMPORTED && filteredImported.isEmpty()) {
-                item(key = "empty_imported_font_cta") {
-                    Box(
-                        modifier = Modifier
-                            .width(190.dp)
-                            .height(74.dp)
-                            .clip(RoundedCornerShape(StudioTokens.CardRadius))
-                            .background(raised)
-                            .border(1.dp, accent, RoundedCornerShape(StudioTokens.CardRadius))
-                            .clickable {
-                                haptic(AurisHaptics.CLICK)
-                                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
-                            }
-                            .padding(10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Outlined.UploadFile, null, tint = accent, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.height(3.dp))
-                            Text("Import .TTF / .OTF / .WOFF", style = typography.labelSmall, color = textCol)
+                // Category Filter Row
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(FontStyleCategory.entries) { category ->
+                        val isSelected = selectedCategory == category
+                        val count = VideoFontCatalog.getCategoryCount(category, importedFonts.size)
+                        val chipLabel = when (category) {
+                            FontStyleCategory.ALL -> "All (500)"
+                            FontStyleCategory.FAVORITES -> "★ Favorites (${favoriteIds.size})"
+                            FontStyleCategory.RECENT -> "Recent (${recentIds.size})"
+                            FontStyleCategory.KHMER -> "Khmer 🇰🇭 ($count)"
+                            FontStyleCategory.ENGLISH -> "English ($count)"
+                            FontStyleCategory.IMPORTED -> "Imported (${importedFonts.size})"
+                            else -> "${category.label} ($count)"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 36.dp)
+                                .clip(RoundedCornerShape(StudioTokens.ChipRadius))
+                                .background(if (isSelected) accentSoft else raised)
+                                .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(StudioTokens.ChipRadius))
+                                .clickable {
+                                    haptic(AurisHaptics.TICK)
+                                    selectedCategory = category
+                                }
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                style = typography.labelMedium.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
+                                color = if (isSelected) accent else textCol
+                            )
                         }
                     }
                 }
+
+                // Font Styles Carousel
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("font_styles_carousel")
+                ) {
+                    if (selectedCategory == FontStyleCategory.IMPORTED || selectedCategory == FontStyleCategory.ALL || selectedCategory == FontStyleCategory.KHMER) {
+                        items(filteredImported, key = { it.id }) { imported ->
+                            val isActive = td?.customFontPath == imported.filePath
+                            val fam = remember(imported.filePath) {
+                                CustomFontRepository.getComposeFontFamily(imported.filePath) ?: FontFamily.SansSerif
+                            }
+                            ImportedFontPreviewCard(
+                                font = imported,
+                                fontFamily = fam,
+                                selected = isActive,
+                                onSelect = {
+                                    haptic(AurisHaptics.TICK)
+                                    if (selectedClip != null && td != null) {
+                                        viewModel.updateTextClip(selectedClip.id, VideoFontCatalog.applyImportedFontTo(td, imported))
+                                    } else {
+                                        viewModel.addTextClip(
+                                            VideoFontCatalog.applyImportedFontTo(
+                                                TextClipData(text = if (imported.supportsKhmer) "សួស្តីកម្ពុជា" else "Mey Astra", fontSize = 30f),
+                                                imported
+                                            ),
+                                            isSubtitle = false
+                                        )
+                                    }
+                                },
+                                onDelete = {
+                                    haptic(AurisHaptics.CLICK)
+                                    scope.launch { CustomFontRepository.deleteImportedFont(context, imported) }
+                                },
+                                colors = colors,
+                                typography = typography
+                            )
+                        }
+                    }
+
+                    if (selectedCategory == FontStyleCategory.IMPORTED && filteredImported.isEmpty()) {
+                        item(key = "empty_imported_font_cta") {
+                            Box(
+                                modifier = Modifier
+                                    .width(190.dp)
+                                    .height(74.dp)
+                                    .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                                    .background(raised)
+                                    .border(1.dp, accent, RoundedCornerShape(StudioTokens.CardRadius))
+                                    .clickable {
+                                        haptic(AurisHaptics.CLICK)
+                                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                    }
+                                    .padding(10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Icon(Icons.Outlined.UploadFile, null, tint = accent, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.height(3.dp))
+                                    Text("Import .TTF / .OTF / .WOFF", style = typography.labelSmall, color = textCol)
+                                }
+                            }
+                        }
+                    }
+
+                    items(filteredPresets, key = { it.id }) { preset ->
+                        val isActive = td?.fontStyleId == preset.id
+                        val isFav = preset.id in favoriteIds
+                        FontStylePreviewCard(
+                            preset = preset,
+                            selected = isActive,
+                            isFavorite = isFav,
+                            onToggleFavorite = {
+                                haptic(AurisHaptics.TICK)
+                                VideoFontCatalog.toggleFavorite(preset.id)
+                            },
+                            onClick = {
+                                haptic(AurisHaptics.TICK)
+                                if (selectedClip != null && td != null) {
+                                    viewModel.updateTextClip(selectedClip.id, VideoFontCatalog.applyPresetTo(td, preset))
+                                } else {
+                                    viewModel.addTextClip(
+                                        VideoFontCatalog.applyPresetTo(
+                                            TextClipData(
+                                                text = if (preset.isKhmer) "សួស្តីកម្ពុជា" else "Mey Astra",
+                                                fontSize = 30f
+                                            ),
+                                            preset
+                                        ),
+                                        isSubtitle = false
+                                    )
+                                }
+                            },
+                            colors = colors,
+                            typography = typography
+                        )
+                    }
+                }
+
+                // Compact Font Pairing Recommendation Bar
+                if (selectedClip != null && td != null) {
+                    val (pairKey, pairLabel) = remember(td.fontFamily) {
+                        VideoFontCatalog.getRecommendedPairingFor(td.fontFamily)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(raised)
+                            .border(1.dp, line, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Outlined.AutoAwesome, null, tint = accent, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = "Pair with: $pairLabel",
+                                style = typography.caption.copy(fontWeight = FontWeight.Medium),
+                                color = textCol,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "+ Add Subtitle",
+                            style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accentSoft)
+                                .clickable {
+                                    haptic(AurisHaptics.CLICK)
+                                    viewModel.addTextClip(
+                                        TextClipData(
+                                            text = if (VideoFontCatalog.isKhmerFontKey(pairKey)) "អក្សររងសម្រាប់វីដេអូ" else "Paired Subtitle Line",
+                                            fontFamily = pairKey,
+                                            fontSize = 20f,
+                                            fontWeight = 600,
+                                            animation = TextAnimation.WORD_SYNC
+                                        ),
+                                        isSubtitle = true
+                                    )
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
-            items(filteredPresets, key = { it.id }) { preset ->
-                val isActive = td?.fontStyleId == preset.id
-                val isFav = preset.id in favoriteIds
-                FontStylePreviewCard(
-                    preset = preset,
-                    selected = isActive,
-                    isFavorite = isFav,
-                    onToggleFavorite = {
-                        haptic(AurisHaptics.TICK)
-                        VideoFontCatalog.toggleFavorite(preset.id)
-                    },
-                    onClick = {
-                        haptic(AurisHaptics.TICK)
+            TextStudioFeatureTab.PREVIEW_STUDIO -> {
+                LiveFontPreviewStudioCard(
+                    selectedTextData = td,
+                    onApplyToTimeline = { previewFontKey, previewWeight, previewSizePt, previewText ->
+                        haptic(AurisHaptics.CLICK)
                         if (selectedClip != null && td != null) {
-                            viewModel.updateTextClip(selectedClip.id, VideoFontCatalog.applyPresetTo(td, preset))
+                            viewModel.updateTextClip(
+                                selectedClip.id,
+                                td.copy(
+                                    text = previewText.ifBlank { td.text },
+                                    fontFamily = previewFontKey,
+                                    fontWeight = previewWeight,
+                                    fontSize = previewSizePt,
+                                    customFontPath = null
+                                )
+                            )
                         } else {
                             viewModel.addTextClip(
-                                VideoFontCatalog.applyPresetTo(
-                                    TextClipData(
-                                        text = if (preset.isKhmer) "សួស្តីកម្ពុជា" else "Mey Astra",
-                                        fontSize = 30f
-                                    ),
-                                    preset
+                                TextClipData(
+                                    text = previewText.ifBlank { "Mey Astra" },
+                                    fontFamily = previewFontKey,
+                                    fontWeight = previewWeight,
+                                    fontSize = previewSizePt,
+                                    animation = TextAnimation.WORD_SYNC
                                 ),
                                 isSubtitle = false
                             )
                         }
                     },
+                    onCopyText = { copied ->
+                        haptic(AurisHaptics.TICK)
+                        clipboardManager.setText(AnnotatedString(copied))
+                        fontImportStatus = "Copied preview text: \"$copied\""
+                    },
                     colors = colors,
                     typography = typography
                 )
             }
-        }
 
-        // Font Pairing Recommendation Pill when a text clip is selected
-        if (selectedClip != null && td != null) {
-            val (pairKey, pairLabel) = remember(td.fontFamily) {
-                VideoFontCatalog.getRecommendedPairingFor(td.fontFamily)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(raised)
-                    .border(1.dp, line, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Outlined.AutoAwesome, null, tint = accent, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = "Font Pairing Recommendation: $pairLabel",
-                        style = typography.caption.copy(fontWeight = FontWeight.Medium),
-                        color = textCol
+            TextStudioFeatureTab.STYLE_FILL -> {
+                if (selectedClip == null || td == null) {
+                    EmptySelectionMessage("Tap '+ Add Title' above or select a text clip on the timeline to edit style & fill.", colors, typography)
+                } else {
+                    var editText by remember(selectedClip.id, td.text) { mutableStateOf(td.text) }
+                    var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
+                    var customHue by remember(selectedClip.id) { mutableStateOf(215f) }
+                    val currentBgAlpha = (((td.backgroundColor ushr 24) and 0xFFL).toFloat() / 255f).coerceIn(0f, 1f)
+                    var bgAlpha by remember(selectedClip.id, td.backgroundColor) { mutableStateOf(currentBgAlpha) }
+
+                    StudioTextField(
+                        value = editText,
+                        onValueChange = {
+                            editText = it
+                            viewModel.updateTextClip(selectedClip.id, td.copy(text = it))
+                        },
+                        label = "Text / Caption Content (Khmer & English)",
+                        placeholder = "Type title or Khmer script…"
                     )
-                }
-                Text(
-                    text = "Add Paired Subtitle",
-                    style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                    color = accent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(accentSoft)
-                        .clickable {
-                            haptic(AurisHaptics.CLICK)
-                            viewModel.addTextClip(
-                                TextClipData(
-                                    text = if (VideoFontCatalog.isKhmerFontKey(pairKey)) "អក្សររងសម្រាប់វីដេអូ" else "Paired Subtitle Line",
-                                    fontFamily = pairKey,
-                                    fontSize = 20f,
-                                    fontWeight = 600,
-                                    animation = TextAnimation.WORD_SYNC
-                                ),
-                                isSubtitle = true
-                            )
-                        }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
 
-        // ── Selected Text Clip Inspector with 4 Pro Sub-Tabs ──
-        if (selectedClip != null && td != null) {
-            var editText by remember(selectedClip.id, td.text) { mutableStateOf(td.text) }
-            var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
-            var customHue by remember(selectedClip.id) { mutableStateOf(215f) }
-            val currentBgAlpha = (((td.backgroundColor ushr 24) and 0xFFL).toFloat() / 255f).coerceIn(0f, 1f)
-            var bgAlpha by remember(selectedClip.id, td.backgroundColor) { mutableStateOf(currentBgAlpha) }
-
-            StudioTextField(
-                value = editText,
-                onValueChange = {
-                    editText = it
-                    viewModel.updateTextClip(selectedClip.id, td.copy(text = it))
-                },
-                label = "Text / Caption Content (Khmer & English)",
-                placeholder = "Type title or Khmer script…"
-            )
-
-            // Inspector Sub-Tab Selector
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TextInspectorTab.entries.forEach { tab ->
-                    val active = activeInspectorTab == tab
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (active) accentSoft else raised)
-                            .border(1.dp, if (active) accent else line, RoundedCornerShape(9.dp))
-                            .clickable {
-                                haptic(AurisHaptics.TICK)
-                                activeInspectorTab = tab
-                            }
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = tab.label,
-                            style = typography.labelSmall.copy(
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (active) accent else textCol
-                        )
-                    }
-                }
-            }
-
-            when (activeInspectorTab) {
-                TextInspectorTab.STYLE_FILL -> {
-                    // Font Weight pills (Regular 400, Medium 500, Bold 700, Black 900) + Italic + All Caps
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1351,7 +1330,6 @@ private fun TextPanel(
                         }
                     }
 
-                    // Text Fill Mode: Solid, Gradient, Video Mask
                     Text("Text Fill Mode", style = typography.labelMedium, color = muted)
                     StudioChipGroup(
                         items = TextFillMode.entries,
@@ -1448,8 +1426,12 @@ private fun TextPanel(
                         onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(alignment = it)) }
                     )
                 }
+            }
 
-                TextInspectorTab.EFFECTS_3D -> {
+            TextStudioFeatureTab.EFFECTS_3D -> {
+                if (selectedClip == null || td == null) {
+                    EmptySelectionMessage("Tap '+ Add Title' above or select a text clip on the timeline to add 3D, Glow & Curve effects.", colors, typography)
+                } else {
                     CompactSlider("Text Stroke (Outline)", td.outlineWidth, 0f..8f, String.format("%.1fpx", td.outlineWidth), onPeekChange) {
                         viewModel.updateTextClip(selectedClip.id, td.copy(outlineWidth = it))
                     }
@@ -1520,26 +1502,62 @@ private fun TextPanel(
                         }
                     }
                 }
+            }
 
-                TextInspectorTab.VOICE_ANIM -> {
+            TextStudioFeatureTab.VOICE_ANIM -> {
+                if (selectedClip == null || td == null) {
+                    EmptySelectionMessage("Tap '+ Add Title' above or select a text clip on the timeline to apply speech & kinetic animations.", colors, typography)
+                } else {
                     Text("Text-Following-Video & Speech Animations", style = typography.labelMedium, color = muted)
-                    StudioChipGroup(
-                        items = TextAnimation.entries,
-                        selectedItem = td.animation,
-                        labelOf = { it.label },
-                        onSelect = {
-                            val enableHighlight = it == TextAnimation.WORD_SYNC ||
-                                it == TextAnimation.KARAOKE ||
-                                it == TextAnimation.POP_UP_WORDS ||
-                                it == TextAnimation.BOUNCING_BALL ||
-                                it == TextAnimation.EMPHASIS ||
-                                it == TextAnimation.FOLLOW_VOICE
-                            viewModel.updateTextClip(
-                                selectedClip.id,
-                                td.copy(animation = it, wordHighlightEnabled = enableHighlight || td.wordHighlightEnabled)
-                            )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextAnimation.entries.chunked(2).forEach { rowAnims ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowAnims.forEach { anim ->
+                                    val isSelected = td.animation == anim
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (isSelected) accentSoft else raised)
+                                            .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                haptic(AurisHaptics.CLICK)
+                                                val enableHighlight = anim == TextAnimation.WORD_SYNC ||
+                                                    anim == TextAnimation.KARAOKE ||
+                                                    anim == TextAnimation.POP_UP_WORDS ||
+                                                    anim == TextAnimation.BOUNCING_BALL ||
+                                                    anim == TextAnimation.EMPHASIS ||
+                                                    anim == TextAnimation.FOLLOW_VOICE
+                                                viewModel.updateTextClip(
+                                                    selectedClip.id,
+                                                    td.copy(animation = anim, wordHighlightEnabled = enableHighlight || td.wordHighlightEnabled)
+                                                )
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = anim.label,
+                                            style = typography.labelMedium.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
+                                            color = if (isSelected) accent else textCol,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (isSelected) {
+                                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                                        }
+                                    }
+                                }
+                                if (rowAnims.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
                         }
-                    )
+                    }
 
                     Text("Animation Timing / Loop Mode", style = typography.labelMedium, color = muted)
                     StudioChipGroup(
@@ -1587,118 +1605,133 @@ private fun TextPanel(
                         }
                     }
                 }
+            }
 
-                TextInspectorTab.PRO_PRESETS -> {
-                    val proQuickPresets = remember {
-                        listOf(
-                            ProTextStyleQuickPreset("hormozi", "Alex Hormozi", "VIRAL") { cur ->
-                                cur.copy(
-                                    fontFamily = "anton",
-                                    fontWeight = 900,
-                                    isAllCaps = true,
-                                    color = 0xFFFFDF38L,
-                                    secondaryColor = 0xFF00E676L,
-                                    outlineColor = 0xFF000000L,
-                                    outlineWidth = 4f,
-                                    depth3d = 4f,
-                                    captionStyle = CaptionStyle.HORMOZI,
-                                    animation = TextAnimation.EMPHASIS,
-                                    wordHighlightEnabled = true
-                                )
-                            },
-                            ProTextStyleQuickPreset("karaoke_neon", "Karaoke Fill", "KARAOKE") { cur ->
-                                cur.copy(
-                                    fontFamily = "outfit",
-                                    fontWeight = 800,
-                                    color = 0xFFFFFFFFL,
-                                    secondaryColor = 0xFF2EEEDBL,
-                                    glowColor = 0xFF2EEEDBL,
-                                    glowIntensity = 0.7f,
-                                    captionStyle = CaptionStyle.KARAOKE,
-                                    animation = TextAnimation.KARAOKE,
-                                    wordHighlightEnabled = true
-                                )
-                            },
-                            ProTextStyleQuickPreset("bouncing_ball", "Bouncing Ball", "LYRICS") { cur ->
-                                cur.copy(
-                                    fontFamily = "poppins",
-                                    fontWeight = 800,
-                                    color = 0xFFFFFFFFL,
-                                    backgroundColor = 0xCC0D1017L,
-                                    animation = TextAnimation.BOUNCING_BALL,
-                                    wordHighlightEnabled = true
-                                )
-                            },
-                            ProTextStyleQuickPreset("khmer_gold", "Khmer Royale Gold", "KHMER 🇰🇭") { cur ->
-                                cur.copy(
-                                    fontFamily = "moul",
-                                    fontWeight = 700,
-                                    fillMode = TextFillMode.GRADIENT,
-                                    color = 0xFFFFD56BL,
-                                    secondaryColor = 0xFFFF8F00L,
-                                    outlineColor = 0xFF1A0F00L,
-                                    outlineWidth = 2.5f,
-                                    depth3d = 3f,
-                                    animation = TextAnimation.WORD_SYNC
-                                )
-                            },
-                            ProTextStyleQuickPreset("cyber_3d", "Cyber Gaming 3D", "3D GLOW") { cur ->
-                                cur.copy(
-                                    fontFamily = "orbitron",
-                                    fontWeight = 900,
-                                    isAllCaps = true,
-                                    fillMode = TextFillMode.GRADIENT,
-                                    color = 0xFF2EEEDBL,
-                                    secondaryColor = 0xFFFF4DA6L,
-                                    glowColor = 0xFF2EEEDBL,
-                                    glowIntensity = 0.85f,
-                                    depth3d = 5f,
-                                    reflectionEnabled = true,
-                                    animation = TextAnimation.ROLLING_3D
-                                )
-                            },
-                            ProTextStyleQuickPreset("pop_voice", "Pop-Up Voice", "SPEECH") { cur ->
-                                cur.copy(
-                                    fontFamily = "bebas_neue",
-                                    fontWeight = 800,
-                                    isAllCaps = true,
-                                    color = 0xFFFFFFFFL,
-                                    outlineWidth = 3f,
-                                    animation = TextAnimation.POP_UP_WORDS,
-                                    wordHighlightEnabled = true
-                                )
-                            }
-                        )
-                    }
+            TextStudioFeatureTab.PRO_PRESETS -> {
+                val proQuickPresets = remember {
+                    listOf(
+                        ProTextStyleQuickPreset("hormozi", "Alex Hormozi", "VIRAL") { cur ->
+                            cur.copy(
+                                fontFamily = "anton",
+                                fontWeight = 900,
+                                isAllCaps = true,
+                                color = 0xFFFFDF38L,
+                                secondaryColor = 0xFF00E676L,
+                                outlineColor = 0xFF000000L,
+                                outlineWidth = 4f,
+                                depth3d = 4f,
+                                captionStyle = CaptionStyle.HORMOZI,
+                                animation = TextAnimation.EMPHASIS,
+                                wordHighlightEnabled = true
+                            )
+                        },
+                        ProTextStyleQuickPreset("karaoke_neon", "Karaoke Fill", "KARAOKE") { cur ->
+                            cur.copy(
+                                fontFamily = "outfit",
+                                fontWeight = 800,
+                                color = 0xFFFFFFFFL,
+                                secondaryColor = 0xFF2EEEDBL,
+                                glowColor = 0xFF2EEEDBL,
+                                glowIntensity = 0.7f,
+                                captionStyle = CaptionStyle.KARAOKE,
+                                animation = TextAnimation.KARAOKE,
+                                wordHighlightEnabled = true
+                            )
+                        },
+                        ProTextStyleQuickPreset("bouncing_ball", "Bouncing Ball", "LYRICS") { cur ->
+                            cur.copy(
+                                fontFamily = "poppins",
+                                fontWeight = 800,
+                                color = 0xFFFFFFFFL,
+                                backgroundColor = 0xCC0D1017L,
+                                animation = TextAnimation.BOUNCING_BALL,
+                                wordHighlightEnabled = true
+                            )
+                        },
+                        ProTextStyleQuickPreset("khmer_gold", "Khmer Royale Gold", "KHMER 🇰🇭") { cur ->
+                            cur.copy(
+                                fontFamily = "moul",
+                                fontWeight = 700,
+                                fillMode = TextFillMode.GRADIENT,
+                                color = 0xFFFFD56BL,
+                                secondaryColor = 0xFFFF8F00L,
+                                outlineColor = 0xFF1A0F00L,
+                                outlineWidth = 2.5f,
+                                depth3d = 3f,
+                                animation = TextAnimation.WORD_SYNC
+                            )
+                        },
+                        ProTextStyleQuickPreset("cyber_3d", "Cyber Gaming 3D", "3D GLOW") { cur ->
+                            cur.copy(
+                                fontFamily = "orbitron",
+                                fontWeight = 900,
+                                isAllCaps = true,
+                                fillMode = TextFillMode.GRADIENT,
+                                color = 0xFF2EEEDBL,
+                                secondaryColor = 0xFFFF4DA6L,
+                                glowColor = 0xFF2EEEDBL,
+                                glowIntensity = 0.85f,
+                                depth3d = 5f,
+                                reflectionEnabled = true,
+                                animation = TextAnimation.ROLLING_3D
+                            )
+                        },
+                        ProTextStyleQuickPreset("pop_voice", "Pop-Up Voice", "SPEECH") { cur ->
+                            cur.copy(
+                                fontFamily = "bebas_neue",
+                                fontWeight = 800,
+                                isAllCaps = true,
+                                color = 0xFFFFFFFFL,
+                                outlineWidth = 3f,
+                                animation = TextAnimation.POP_UP_WORDS,
+                                wordHighlightEnabled = true
+                            )
+                        }
+                    )
+                }
 
-                    Text("1-Tap Pro Text & Caption Studio Presets", style = typography.labelMedium, color = muted)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(proQuickPresets, key = { it.id }) { p ->
-                            Column(
-                                modifier = Modifier
-                                    .width(132.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(raised)
-                                    .border(1.dp, line, RoundedCornerShape(12.dp))
-                                    .clickable {
-                                        haptic(AurisHaptics.CLICK)
-                                        viewModel.updateTextClip(selectedClip.id, p.apply(td))
-                                    }
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = p.badge,
-                                    style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                    color = accent
-                                )
-                                Text(
-                                    text = p.label,
-                                    style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = textCol,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                Text("1-Tap Pro Text & Caption Studio Presets", style = typography.labelMedium, color = muted)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    proQuickPresets.chunked(2).forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowPresets.forEach { p ->
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(raised)
+                                        .border(1.dp, line, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptic(AurisHaptics.CLICK)
+                                            if (selectedClip != null && td != null) {
+                                                viewModel.updateTextClip(selectedClip.id, p.apply(td))
+                                            } else {
+                                                val defaultText = if (p.id == "khmer_gold") "សួស្តីកម្ពុជា" else "Mey Astra"
+                                                viewModel.addTextClip(
+                                                    p.apply(TextClipData(text = defaultText, fontSize = 32f)),
+                                                    isSubtitle = false
+                                                )
+                                            }
+                                        }
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = p.badge,
+                                        style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                        color = accent
+                                    )
+                                    Text(
+                                        text = p.label,
+                                        style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = textCol,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -3646,7 +3679,20 @@ private fun StickersPanel(
     }
 }
 
-// ── 12. AI Studio Panel (Strictly Gated Behind Gemini API Key) ─────────────────
+private enum class AiStudioFeatureTab(
+    val label: String,
+    val khmerHint: String,
+    val icon: ImageVector
+) {
+    AI_CAPTIONS("AI Captions", "អក្សររត់ AI", Icons.Outlined.ClosedCaption),
+    AI_VOICEOVER("AI Voiceover", "សំឡេង AI", Icons.Outlined.RecordVoiceOver),
+    AI_TRANSLATE("Translate", "បកប្រែអក្សរ", Icons.Outlined.Translate),
+    AI_ENHANCE("Enhance & Audio", "ច្បាស់ & សំឡេង", Icons.Outlined.AutoFixHigh),
+    AI_TRACK_BEAT("Track & Beat", "ចាប់ចលនា & ចង្វាក់", Icons.Outlined.CenterFocusStrong),
+    AI_MODELS_TOKEN("Model & Token", "ប្តូរ Model", Icons.Outlined.AutoAwesome)
+}
+
+// ── 12. AI Studio Panel (Clean Dedicated Feature Buttons · Strictly Key-Gated) ──
 @Composable
 private fun AIStudioPanel(
     viewModel: EditorViewModel,
@@ -3654,6 +3700,7 @@ private fun AIStudioPanel(
     typography: AURISTypography
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val haptic = rememberAurisHaptics()
     val accent = colors.accent
     val accentSoft = colors.accentContainer
     val raised = colors.surfaceElevated
@@ -3709,340 +3756,282 @@ private fun AIStudioPanel(
         GeminiAiEngine.resolveActiveModel(uiState.selectedGeminiModelId, uiState.geminiProPlanEnabled)
     }
 
+    var activeTab by remember { mutableStateOf(AiStudioFeatureTab.AI_CAPTIONS) }
+    var selectedTrendMode by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND) }
+    var selectedAudioSource by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionAudioSource.AUTO) }
+    var captionTopicHint by remember { mutableStateOf("") }
+    var voiceoverTopicInput by remember { mutableStateOf("") }
+    var voiceoverPace by remember { mutableFloatStateOf(1.05f) }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── Active Gemini Model, Verified Tier & Auto-Switch (អស់ Token) Control Card ──
-        Column(
+        // ── Compact 1-Line Model & Token Status Bar ──
+        val budget = uiState.tokenBudget
+        val remStr = com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.remainingTokens)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                .clip(RoundedCornerShape(10.dp))
                 .background(raised)
-                .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(StudioTokens.CardRadius))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .border(1.dp, if (budget.isLimitReached) colors.error.copy(alpha = 0.55f) else line, RoundedCornerShape(10.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                Text(
+                    text = "${activeModel.displayName} · $remStr left (${budget.remainingPercent}%)",
+                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (budget.isLimitReached) colors.error else textCol,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentSoft)
+                    .clickable { viewModel.switchToNextGeminiModel() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("ai_studio_switch_model_btn"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Outlined.Autorenew, contentDescription = "Switch Model", tint = accent, modifier = Modifier.size(12.dp))
+                Text("Switch Model", style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = accent)
+            }
+        }
+
+        // Token Limit Reached Guard Banner (only when balance == 0)
+        if (uiState.tokenBudget.isLimitReached) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.error.copy(alpha = 0.14f))
+                    .border(1.dp, colors.error.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("ai_studio_token_limit_blocked_banner"),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Token Limit Reached · AI Calls Paused",
+                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.error
+                    )
+                    Text(
+                        text = "0 tokens left. Tap Reset to resume.",
+                        style = typography.caption.copy(fontSize = 10.sp),
+                        color = textCol
+                    )
+                }
+                Text(
+                    text = "Reset",
+                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = colors.onAccent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.error)
+                        .clickable { viewModel.resetGeminiTokenUsage() }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("ai_studio_reset_token_usage_btn")
+                )
+            }
+        }
+
+        // ── Dedicated 6-Feature Button Bar (1 Button = 1 Focused AI Feature) ────
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .testTag("ai_studio_feature_tabs"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AiStudioFeatureTab.entries.forEach { tab ->
+                val isSelected = activeTab == tab
                 Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (isSelected) accent else raised)
+                        .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            activeTab = tab
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("ai_studio_tab_${tab.name.lowercase()}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = if (isSelected) colors.onAccent else accent,
+                        modifier = Modifier.size(16.dp)
                     )
                     Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Text(
+                            text = tab.label,
+                            style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isSelected) colors.onAccent else textCol
+                        )
+                        Text(
+                            text = tab.khmerHint,
+                            style = typography.caption.copy(fontSize = 9.sp),
+                            color = if (isSelected) colors.onAccent.copy(alpha = 0.85f) else muted
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── Focused AI Feature View (Shows ONLY the 1 Selected Feature) ─────────
+        when (activeTab) {
+            AiStudioFeatureTab.AI_CAPTIONS -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                        .background(raised)
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(StudioTokens.CardRadius))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                text = activeModel.displayName,
+                                text = "AI Trend Captions · អក្សររត់តាមសំឡេង & វីដេអូ",
                                 style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                 color = textCol
                             )
+                            Text(
+                                text = selectedTrendMode.subtitle,
+                                style = typography.caption,
+                                color = muted
+                            )
+                        }
+                        StudioActionButton(
+                            text = "Style & Anim",
+                            icon = Icons.Outlined.Tune,
+                            variant = StudioButtonVariant.SECONDARY,
+                            onClick = { viewModel.openSheet(EditorSheet.Captions) }
+                        )
+                    }
+
+                    // Single horizontal row for Caption Mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ai_studio_caption_trend_mode_chips"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.auriscut.app.engine.AiCaptionTrendMode.entries.forEach { mode ->
+                            val active = selectedTrendMode == mode
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (activeModel.isProPlanOnly) accent else accentSoft)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) accent else colors.surface)
+                                    .border(1.dp, if (active) accent else line, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        selectedTrendMode = mode
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = if (activeModel.isProPlanOnly) "PRO PLAN" else "STANDARD",
-                                    style = typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                    color = if (activeModel.isProPlanOnly) colors.onAccent else accent
+                                    text = mode.label,
+                                    style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                    color = if (active) colors.onAccent else textCol
                                 )
                             }
                         }
-                        val budget = uiState.tokenBudget
-                        val remStr = com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.remainingTokens)
-                        val limStr = com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(budget.tokenLimit)
-                        Text(
-                            text = "${activeModel.badge} · Left: $remStr/$limStr · ${if (uiState.autoSwitchGeminiModel) "Auto-Switch ON" else "Manual"}",
-                            style = typography.caption,
-                            color = if (budget.isLimitReached) colors.error else muted
-                        )
                     }
-                }
 
-                // Manual Switch Model button
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(accentSoft)
-                        .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-                        .clickable { viewModel.switchToNextGeminiModel() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag("ai_studio_switch_model_btn"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Autorenew,
-                        contentDescription = "Switch Model",
-                        tint = accent,
-                        modifier = Modifier.size(14.dp)
+                    // Single horizontal row for Sound Source
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("ai_studio_caption_audio_source_chips"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        com.auriscut.app.engine.AiCaptionAudioSource.entries.forEach { src ->
+                            val active = selectedAudioSource == src
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) accentSoft else colors.surface)
+                                    .border(1.dp, if (active) accent else line, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        selectedAudioSource = src
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = src.label,
+                                    style = typography.labelMedium.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                                    color = if (active) accent else textCol
+                                )
+                            }
+                        }
+                    }
+
+                    StudioTextField(
+                        value = captionTopicHint,
+                        onValueChange = { captionTopicHint = it },
+                        placeholder = "Optional: song name, lyrics hint, or topic…",
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_caption_hint_input")
                     )
-                    Text(
-                        text = "Switch Model",
-                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent
+
+                    StudioActionButton(
+                        text = "Generate ${selectedTrendMode.label} (${uiState.captionLanguage})",
+                        icon = Icons.Outlined.AutoAwesome,
+                        variant = StudioButtonVariant.PRIMARY,
+                        enabled = !uiState.tokenBudget.isLimitReached,
+                        onClick = {
+                            viewModel.generateAiTimedCaptionsFromVideo(
+                                scriptHint = captionTopicHint.trim(),
+                                style = if (selectedTrendMode == com.auriscut.app.engine.AiCaptionTrendMode.CLEAN_SUBTITLE) {
+                                    CaptionStyle.CLEAN
+                                } else {
+                                    CaptionStyle.BOLD
+                                },
+                                wordHighlight = true,
+                                trendMode = selectedTrendMode,
+                                audioSource = selectedAudioSource
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_generate_video_captions")
                     )
                 }
             }
 
-            // Token Limit Reached Guard Banner (prevents outgoing API calls when balance == 0)
-            if (uiState.tokenBudget.isLimitReached) {
-                Row(
+            AiStudioFeatureTab.AI_VOICEOVER -> {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.error.copy(alpha = 0.14f))
-                        .border(1.dp, colors.error.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .testTag("ai_studio_token_limit_blocked_banner"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                        .background(raised)
+                        .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = "Token Limit Reached · AI Calls Paused",
-                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = colors.error
-                        )
-                        Text(
-                            text = "0 tokens left of ${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(uiState.tokenBudget.tokenLimit)}. Reset usage to resume.",
-                            style = typography.caption.copy(fontSize = 10.sp),
-                            color = textCol
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Reset",
-                        style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = colors.onAccent,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.error)
-                            .clickable { viewModel.resetGeminiTokenUsage() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("ai_studio_reset_token_usage_btn")
-                    )
-                }
-            }
-
-            // Read-Only Auto-Detected Tier & Auto-Switch toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Read-Only Auto-Detected Tier & Persistent DataStore Token Balance
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surface)
-                        .border(1.dp, line, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .testTag("ai_studio_verified_tier_badge"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = if (uiState.geminiProPlanEnabled) Icons.Outlined.WorkspacePremium else Icons.Outlined.Verified,
-                        contentDescription = null,
-                        tint = if (uiState.tokenBudget.isLimitReached) colors.error else if (uiState.geminiProPlanEnabled) accent else colors.success,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Column {
-                        Text(
-                            text = if (uiState.geminiProPlanEnabled) "Pro Plan (Verified)" else "Free Tier (Verified)",
-                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = textCol
-                        )
-                        Text(
-                            text = "${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(uiState.tokenBudget.remainingTokens)} left (${uiState.tokenBudget.remainingPercent}%)",
-                            style = typography.caption.copy(fontSize = 10.sp),
-                            color = if (uiState.tokenBudget.isLimitReached) colors.error else muted,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Auto-Switch when Out of Tokens (អស់ token) toggle pill
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (uiState.autoSwitchGeminiModel) accentSoft else colors.surface)
-                        .border(
-                            1.dp,
-                            if (uiState.autoSwitchGeminiModel) accent else line,
-                            RoundedCornerShape(10.dp)
-                        )
-                        .clickable { viewModel.setAutoSwitchGeminiModel(!uiState.autoSwitchGeminiModel) }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
-                        .testTag("ai_studio_auto_switch_toggle"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Autorenew,
-                        contentDescription = null,
-                        tint = if (uiState.autoSwitchGeminiModel) accent else muted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Column {
-                        Text(
-                            text = if (uiState.autoSwitchGeminiModel) "Auto-Switch: ON" else "Auto-Switch: OFF",
-                            style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (uiState.autoSwitchGeminiModel) accent else textCol
-                        )
-                        Text(
-                            text = "ប្តូរ Model ពេលអស់ token",
-                            style = typography.caption.copy(fontSize = 10.sp),
-                            color = muted,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // Model selector chips (filtered by verified Pro Plan vs Non-Pro Plan + live token status)
-            StudioChipGroup(
-                items = availableModels,
-                selectedItem = activeModel,
-                labelOf = { m ->
-                    val proTag = if (m.isProPlanOnly) " [PRO]" else ""
-                    val statusTag = when {
-                        m.id in tokenState.unavailableModelIds -> " (N/A)"
-                        m.id in tokenState.exhaustedModelIds -> " (429)"
-                        else -> ""
-                    }
-                    "${m.displayName}$proTag$statusTag"
-                },
-                onSelect = { viewModel.setSelectedGeminiModelId(it.id) },
-                modifier = Modifier.testTag("ai_studio_model_chips")
-            )
-        }
-
-        // ── Primary AI Feature: AI Trend Timed Video & Sound Captions (អក្សររត់តាមវីដេអូ) ──
-        var selectedTrendMode by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND) }
-        var selectedAudioSource by remember { mutableStateOf(com.auriscut.app.engine.AiCaptionAudioSource.AUTO) }
-        var captionTopicHint by remember { mutableStateOf("") }
-        var voiceoverTopicInput by remember { mutableStateOf("") }
-        var voiceoverPace by remember { mutableFloatStateOf(1.05f) }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(StudioTokens.CardRadius))
-                .background(accentSoft.copy(alpha = 0.42f))
-                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(StudioTokens.CardRadius))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Outlined.ClosedCaption, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "AI Trend Captions · អក្សររត់តាមសំឡេង & វីដេអូ",
-                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                        color = textCol
-                    )
-                    Text(
-                        text = "${selectedTrendMode.subtitle} · Decodes real MP3/WAV/Opus/AAC audio",
-                        style = typography.caption,
-                        color = muted
-                    )
-                }
-            }
-
-            // Caption Style Trend Mode Chips
-            StudioChipGroup(
-                items = com.auriscut.app.engine.AiCaptionTrendMode.entries,
-                selectedItem = selectedTrendMode,
-                labelOf = { it.label },
-                onSelect = { selectedTrendMode = it },
-                modifier = Modifier.testTag("ai_studio_caption_trend_mode_chips")
-            )
-
-            // Sound Source Picker (Auto / Audio Music Track / Video Voice)
-            StudioChipGroup(
-                items = com.auriscut.app.engine.AiCaptionAudioSource.entries,
-                selectedItem = selectedAudioSource,
-                labelOf = { it.label },
-                onSelect = { selectedAudioSource = it },
-                modifier = Modifier.testTag("ai_studio_caption_audio_source_chips")
-            )
-
-            StudioTextField(
-                value = captionTopicHint,
-                onValueChange = { captionTopicHint = it },
-                placeholder = "Optional: song name, lyrics hint, or topic…",
-                modifier = Modifier.fillMaxWidth().testTag("ai_studio_caption_hint_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                StudioActionButton(
-                    text = "Generate ${selectedTrendMode.label} (${uiState.captionLanguage})",
-                    icon = Icons.Outlined.AutoAwesome,
-                    variant = StudioButtonVariant.PRIMARY,
-                    enabled = !uiState.tokenBudget.isLimitReached,
-                    onClick = {
-                        viewModel.generateAiTimedCaptionsFromVideo(
-                            scriptHint = captionTopicHint.trim(),
-                            style = if (selectedTrendMode == com.auriscut.app.engine.AiCaptionTrendMode.CLEAN_SUBTITLE) {
-                                CaptionStyle.CLEAN
-                            } else {
-                                CaptionStyle.BOLD
-                            },
-                            wordHighlight = true,
-                            trendMode = selectedTrendMode,
-                            audioSource = selectedAudioSource
-                        )
-                    },
-                    modifier = Modifier.weight(1f).testTag("ai_studio_generate_video_captions")
-                )
-                StudioActionButton(
-                    text = "Style",
-                    icon = Icons.Outlined.Tune,
-                    variant = StudioButtonVariant.SECONDARY,
-                    onClick = { viewModel.openSheet(EditorSheet.Captions) }
-                )
-            }
-        }
-
-        // ── AI Trend Voiceover Sound + Synced Captions Generator ──
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(StudioTokens.CardRadius))
-                .background(raised)
-                .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Column(Modifier.weight(1f)) {
                     Text(
                         text = "AI Trend Sound (Voiceover) + Synced Captions",
                         style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
@@ -4053,52 +4042,45 @@ private fun AIStudioPanel(
                         style = typography.caption,
                         color = muted
                     )
+                    StudioTextField(
+                        value = voiceoverTopicInput,
+                        onValueChange = { voiceoverTopicInput = it },
+                        placeholder = "Topic or vibe (e.g. street food review, travel vlog…)",
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_voiceover_topic_input")
+                    )
+                    val paceOptions = remember { listOf("0.9x Calm" to 0.90f, "1.05x Trend" to 1.05f, "1.2x Fast" to 1.20f) }
+                    StudioChipGroup(
+                        items = paceOptions,
+                        selectedItem = paceOptions.minByOrNull { kotlin.math.abs(it.second - voiceoverPace) } ?: paceOptions[1],
+                        labelOf = { it.first },
+                        onSelect = { voiceoverPace = it.second }
+                    )
+                    StudioActionButton(
+                        text = "Generate AI Sound + Captions (${uiState.captionLanguage})",
+                        icon = Icons.Outlined.GraphicEq,
+                        variant = StudioButtonVariant.PRIMARY,
+                        enabled = !uiState.tokenBudget.isLimitReached,
+                        onClick = {
+                            viewModel.generateAiTrendSoundAndCaptions(
+                                topicHint = voiceoverTopicInput.trim(),
+                                speechRate = voiceoverPace
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_generate_voiceover_sound_btn")
+                    )
                 }
             }
-            StudioTextField(
-                value = voiceoverTopicInput,
-                onValueChange = { voiceoverTopicInput = it },
-                placeholder = "Topic or vibe (e.g. street food review, travel vlog…)",
-                modifier = Modifier.fillMaxWidth().testTag("ai_studio_voiceover_topic_input")
-            )
-            val paceOptions = remember { listOf("0.9x Calm" to 0.90f, "1.05x Trend" to 1.05f, "1.2x Fast" to 1.20f) }
-            StudioChipGroup(
-                items = paceOptions,
-                selectedItem = paceOptions.minByOrNull { kotlin.math.abs(it.second - voiceoverPace) } ?: paceOptions[1],
-                labelOf = { it.first },
-                onSelect = { voiceoverPace = it.second }
-            )
-            StudioActionButton(
-                text = "Generate AI Sound + Captions (${uiState.captionLanguage})",
-                icon = Icons.Outlined.GraphicEq,
-                variant = StudioButtonVariant.PRIMARY,
-                enabled = !uiState.tokenBudget.isLimitReached,
-                onClick = {
-                    viewModel.generateAiTrendSoundAndCaptions(
-                        topicHint = voiceoverTopicInput.trim(),
-                        speechRate = voiceoverPace
-                    )
-                },
-                modifier = Modifier.fillMaxWidth().testTag("ai_studio_generate_voiceover_sound_btn")
-            )
-        }
 
-        // ── AI Timed Caption Translator (Verified Key-Gated) ──
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(StudioTokens.CardRadius))
-                .background(raised)
-                .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Outlined.Translate, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                Column(Modifier.weight(1f)) {
+            AiStudioFeatureTab.AI_TRANSLATE -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                        .background(raised)
+                        .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "AI Translate Captions (បកប្រែអក្សររត់)",
                         style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
@@ -4109,76 +4091,215 @@ private fun AIStudioPanel(
                         style = typography.caption,
                         color = muted
                     )
-                }
-            }
-            val translateLangs = remember {
-                listOf("Khmer", "English", "Thai", "Vietnamese", "Japanese", "Korean", "Spanish", "French")
-            }
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth().testTag("ai_translate_language_chips")
-            ) {
-                items(translateLangs) { lang ->
-                    Box(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
-                            .clip(RoundedCornerShape(StudioTokens.ChipRadius))
-                            .background(accentSoft)
-                            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(StudioTokens.ChipRadius))
-                            .clickable { viewModel.translateExistingCaptionsWithAi(lang) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                            .testTag("ai_translate_${lang.lowercase()}"),
-                        contentAlignment = Alignment.Center
+
+                    StudioActionButton(
+                        text = "1-Tap Khmer 🇰🇭 ↔ English",
+                        icon = Icons.Outlined.SwapHoriz,
+                        variant = StudioButtonVariant.PRIMARY,
+                        enabled = !uiState.tokenBudget.isLimitReached,
+                        onClick = { viewModel.toggleKhmerEnglishTranslation() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    val translateLangs = remember {
+                        listOf("Khmer", "English", "Thai", "Vietnamese", "Japanese", "Korean", "Spanish", "French")
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("ai_translate_language_chips")
                     ) {
-                        Text(
-                            text = "→ $lang",
-                            style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = accent
-                        )
+                        translateLangs.chunked(2).forEach { rowLangs ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowLangs.forEach { lang ->
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(accentSoft)
+                                            .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                            .clickable { viewModel.translateExistingCaptionsWithAi(lang) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag("ai_translate_${lang.lowercase()}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "→ $lang",
+                                            style = typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = accent
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        // ── Additional Master Prompt AI Studio Tools ──
-        Text("AI Studio Tools", style = typography.labelMedium, color = muted)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StudioActionButton(
-                text = "AI Enhance Video",
-                icon = Icons.Outlined.AutoFixHigh,
-                variant = StudioButtonVariant.SECONDARY,
-                onClick = { viewModel.runAiVideoEnhancement() },
-                modifier = Modifier.weight(1f).testTag("ai_studio_enhance_video_btn")
-            )
-            StudioActionButton(
-                text = "AI Audio Denoise",
-                icon = Icons.Outlined.GraphicEq,
-                variant = StudioButtonVariant.SECONDARY,
-                onClick = { viewModel.runAiAudioDenoise() },
-                modifier = Modifier.weight(1f).testTag("ai_studio_audio_denoise_btn")
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            StudioActionButton(
-                text = "AI Motion Track",
-                icon = Icons.Outlined.CenterFocusStrong,
-                variant = StudioButtonVariant.SECONDARY,
-                onClick = { viewModel.runAiSmartMotionTracking() },
-                modifier = Modifier.weight(1f).testTag("ai_studio_motion_track_btn")
-            )
-            StudioActionButton(
-                text = "Beat Sync 120",
-                icon = Icons.Outlined.MusicNote,
-                variant = StudioButtonVariant.SECONDARY,
-                onClick = { viewModel.syncBeatsForProject(120) },
-                modifier = Modifier.weight(1f).testTag("ai_studio_beat_sync_btn")
-            )
+            AiStudioFeatureTab.AI_ENHANCE -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                        .background(raised)
+                        .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "AI Video & Audio Enhancement",
+                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    StudioActionButton(
+                        text = "AI Enhance Video Clarity & Color",
+                        icon = Icons.Outlined.AutoFixHigh,
+                        variant = StudioButtonVariant.PRIMARY,
+                        onClick = { viewModel.runAiVideoEnhancement() },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_enhance_video_btn")
+                    )
+                    StudioActionButton(
+                        text = "AI Audio Denoise & Voice Boost",
+                        icon = Icons.Outlined.GraphicEq,
+                        variant = StudioButtonVariant.SECONDARY,
+                        onClick = { viewModel.runAiAudioDenoise() },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_audio_denoise_btn")
+                    )
+                }
+            }
+
+            AiStudioFeatureTab.AI_TRACK_BEAT -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                        .background(raised)
+                        .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "AI Smart Motion Track & Beat Sync",
+                        style = typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = textCol
+                    )
+                    StudioActionButton(
+                        text = "AI Smart Motion Track",
+                        icon = Icons.Outlined.CenterFocusStrong,
+                        variant = StudioButtonVariant.PRIMARY,
+                        onClick = { viewModel.runAiSmartMotionTracking() },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_motion_track_btn")
+                    )
+                    StudioActionButton(
+                        text = "Auto Beat Sync (120 BPM)",
+                        icon = Icons.Outlined.MusicNote,
+                        variant = StudioButtonVariant.SECONDARY,
+                        onClick = { viewModel.syncBeatsForProject(120) },
+                        modifier = Modifier.fillMaxWidth().testTag("ai_studio_beat_sync_btn")
+                    )
+                }
+            }
+
+            AiStudioFeatureTab.AI_MODELS_TOKEN -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(StudioTokens.CardRadius))
+                        .background(raised)
+                        .border(1.dp, line, RoundedCornerShape(StudioTokens.CardRadius))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surface)
+                                .border(1.dp, line, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("ai_studio_verified_tier_badge"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.geminiProPlanEnabled) Icons.Outlined.WorkspacePremium else Icons.Outlined.Verified,
+                                contentDescription = null,
+                                tint = if (uiState.tokenBudget.isLimitReached) colors.error else if (uiState.geminiProPlanEnabled) accent else colors.success,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = if (uiState.geminiProPlanEnabled) "Pro Plan (Verified)" else "Free Tier (Verified)",
+                                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = textCol
+                                )
+                                Text(
+                                    text = "${com.auriscut.app.data.repository.GeminiTokenBudgetStore.formatTokenCount(uiState.tokenBudget.remainingTokens)} left (${uiState.tokenBudget.remainingPercent}%)",
+                                    style = typography.caption.copy(fontSize = 10.sp),
+                                    color = if (uiState.tokenBudget.isLimitReached) colors.error else muted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (uiState.autoSwitchGeminiModel) accentSoft else colors.surface)
+                                .border(1.dp, if (uiState.autoSwitchGeminiModel) accent else line, RoundedCornerShape(10.dp))
+                                .clickable { viewModel.setAutoSwitchGeminiModel(!uiState.autoSwitchGeminiModel) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("ai_studio_auto_switch_toggle"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Autorenew,
+                                contentDescription = null,
+                                tint = if (uiState.autoSwitchGeminiModel) accent else muted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = if (uiState.autoSwitchGeminiModel) "Auto-Switch: ON" else "Auto-Switch: OFF",
+                                    style = typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (uiState.autoSwitchGeminiModel) accent else textCol
+                                )
+                                Text(
+                                    text = "ប្តូរ Model ពេលអស់ token",
+                                    style = typography.caption.copy(fontSize = 10.sp),
+                                    color = muted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Text("Select Gemini AI Model", style = typography.labelMedium, color = muted)
+                    StudioChipGroup(
+                        items = availableModels,
+                        selectedItem = activeModel,
+                        labelOf = { m ->
+                            val proTag = if (m.isProPlanOnly) " [PRO]" else ""
+                            val statusTag = when {
+                                m.id in tokenState.unavailableModelIds -> " (N/A)"
+                                m.id in tokenState.exhaustedModelIds -> " (429)"
+                                else -> ""
+                            }
+                            "${m.displayName}$proTag$statusTag"
+                        },
+                        onSelect = { viewModel.setSelectedGeminiModelId(it.id) },
+                        modifier = Modifier.testTag("ai_studio_model_chips")
+                    )
+                }
+            }
         }
     }
 }
