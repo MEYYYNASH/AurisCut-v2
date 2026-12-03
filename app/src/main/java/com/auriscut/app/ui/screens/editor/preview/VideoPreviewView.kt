@@ -70,6 +70,7 @@ import com.auriscut.app.engine.KeyframeEngine
 import com.auriscut.app.engine.MotionBlurFrameEngine
 import com.auriscut.app.engine.ProColorAndLutEngine
 import com.auriscut.app.engine.SpeedCurveEngine
+import com.auriscut.app.engine.SubtitleParser
 import com.auriscut.app.ui.components.AurisHaptics
 import com.auriscut.app.ui.components.rememberAurisHaptics
 import com.auriscut.app.ui.theme.*
@@ -969,41 +970,84 @@ fun VideoPreviewView(
                     }
                 }
 
-                // Live Text & Clean White-Pill Captions (active word turns soft blue #6BA6FF)
+                // Pro Text & AI Captions Studio Renderer (Speech-synced animations, 3D depth, Glow, Gradient, Reflection & Curve)
                 activeTextClips.forEach { textClip ->
                     val td = textClip.textData ?: return@forEach
                     val evalText = KeyframeEngine.evaluateClip(textClip, playheadMs)
-                    val isCaption = textClip.label.startsWith("Sub") || td.wordHighlightEnabled || td.fontSize <= 20f
-                    val isOutlineCaption = isCaption && td.captionStyle == CaptionStyle.OUTLINE
-                    val isBoldCaption = isCaption && td.captionStyle == CaptionStyle.BOLD
-                    val displayRawText = if (td.isAllCaps || isBoldCaption) td.text.uppercase() else td.text
+                    val isCaption = textClip.label.startsWith("Sub") || td.wordHighlightEnabled || td.fontSize <= 22f
+                    val isOutlineCaption = isCaption && (td.captionStyle == CaptionStyle.OUTLINE || td.captionStyle == CaptionStyle.HORMOZI)
+                    val isBoldCaption = isCaption && (td.captionStyle == CaptionStyle.BOLD || td.captionStyle == CaptionStyle.HORMOZI)
+                    val isHormozi = isCaption && td.captionStyle == CaptionStyle.HORMOZI
+                    val isKaraokeStyle = isCaption && (td.captionStyle == CaptionStyle.KARAOKE || td.animation == TextAnimation.KARAOKE)
+                    val isNeonStyle = isCaption && td.captionStyle == CaptionStyle.NEON_GLOW
+                    val displayRawText = if (td.isAllCaps || isBoldCaption || isHormozi) td.text.uppercase() else td.text
                     val resolvedFontFamily = remember(td.fontFamily, td.customFontPath) {
                         VideoFontCatalog.resolveComposeFontFamily(td)
                     }
-                    val captionAccent = StudioTokens.Accent
+
+                    val speakerAccent = when (td.speakerId) {
+                        2 -> Color(0xFF2EEEDB)
+                        3 -> Color(0xFFFFD56B)
+                        4 -> Color(0xFFFF6EC7)
+                        else -> StudioTokens.Accent
+                    }
+                    val captionAccent = when {
+                        isHormozi -> Color(0xFFFFDF38)
+                        isKaraokeStyle -> Color(0xFF2EEEDB)
+                        isNeonStyle -> Color(td.glowColor)
+                        td.speakerId > 1 -> speakerAccent
+                        else -> StudioTokens.Accent
+                    }
                     val captionBaseTextColor = when {
-                        isOutlineCaption -> Color.White
-                        isCaption -> StudioTokens.Bg
+                        isHormozi || isOutlineCaption || isKaraokeStyle || isNeonStyle -> Color.White
+                        isCaption && td.captionStyle == CaptionStyle.CLEAN -> StudioTokens.Bg
                         else -> Color(td.color)
                     }
                     val captionPillBg = when {
-                        isOutlineCaption -> Color.Transparent
-                        isCaption -> Color(0xF7FFFFFF)
+                        isOutlineCaption || isHormozi || isNeonStyle -> Color.Transparent
+                        isKaraokeStyle || td.captionStyle == CaptionStyle.SPEAKER_TAG -> Color(0xCC0B0E17)
+                        isCaption && td.captionStyle == CaptionStyle.CLEAN -> Color(0xF7FFFFFF)
+                        td.fillMode == TextFillMode.VIDEO_MASK -> Color(0xD90A0D14)
                         else -> Color(td.backgroundColor)
                     }
 
+                    val clipDurMs = textClip.durationMs.coerceAtLeast(1L)
                     val textElapsedMs = (playheadMs - textClip.startTimeMs).coerceAtLeast(0L)
-                    val textAnimDurMs = 550f
-                    val textAnimRaw = (textElapsedMs.toFloat() / textAnimDurMs).coerceIn(0f, 1f)
+                    val clipFrac = (textElapsedMs.toFloat() / clipDurMs.toFloat()).coerceIn(0f, 0.999f)
+                    val textAnimDurMs = 520f
+                    val textAnimRaw = when (td.animLoopMode) {
+                        TextAnimLoopMode.OUT -> {
+                            val rem = (clipDurMs - textElapsedMs).coerceAtLeast(0L)
+                            (rem.toFloat() / textAnimDurMs).coerceIn(0f, 1f)
+                        }
+                        TextAnimLoopMode.LOOP, TextAnimLoopMode.FOLLOW_VOICE -> {
+                            ((textElapsedMs % 900L).toFloat() / 900f).coerceIn(0f, 1f)
+                        }
+                        TextAnimLoopMode.IN -> (textElapsedMs.toFloat() / textAnimDurMs).coerceIn(0f, 1f)
+                    }
                     val textAnimEaseOut = 1f - (1f - textAnimRaw) * (1f - textAnimRaw)
 
-                    val visibleRawText = remember(displayRawText, td.animation, textElapsedMs) {
-                        if (td.animation == TextAnimation.TYPEWRITER && displayRawText.isNotEmpty()) {
-                            val typeProgress = (textElapsedMs.toFloat() / 700f).coerceIn(0f, 1f)
-                            val count = (displayRawText.length * typeProgress).toInt().coerceIn(1, displayRawText.length)
-                            displayRawText.substring(0, count)
-                        } else {
-                            displayRawText
+                    val allWords = remember(displayRawText) {
+                        displayRawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                    }
+                    val activeWordIdx = if (allWords.isNotEmpty()) {
+                        (clipFrac * allWords.size).toInt().coerceIn(0, allWords.lastIndex)
+                    } else 0
+                    val wordLocalPhase = if (allWords.isNotEmpty()) {
+                        ((clipFrac * allWords.size) - activeWordIdx).coerceIn(0f, 1f)
+                    } else 0f
+
+                    val visibleRawText = remember(displayRawText, td.animation, textElapsedMs, activeWordIdx) {
+                        when {
+                            td.animation == TextAnimation.TYPEWRITER && displayRawText.isNotEmpty() -> {
+                                val typeProgress = (textElapsedMs.toFloat() / (clipDurMs * 0.82f).coerceAtLeast(450f)).coerceIn(0f, 1f)
+                                val count = (displayRawText.length * typeProgress).toInt().coerceIn(1, displayRawText.length)
+                                displayRawText.substring(0, count)
+                            }
+                            td.animation == TextAnimation.POP_UP_WORDS && allWords.isNotEmpty() -> {
+                                allWords.take(activeWordIdx + 1).joinToString(" ")
+                            }
+                            else -> displayRawText
                         }
                     }
 
@@ -1011,8 +1055,20 @@ fun VideoPreviewView(
                     var textAnimScale = 1f
                     var textAnimOffsetX = 0f
                     var textAnimOffsetY = 0f
+                    var textAnimRotX = 0f
+                    var textAnimRotZ = 0f
+
                     when (td.animation) {
                         TextAnimation.NONE, TextAnimation.TYPEWRITER -> Unit
+                        TextAnimation.WORD_SYNC, TextAnimation.KARAOKE -> {
+                            val wordPulse = kotlin.math.sin(wordLocalPhase * Math.PI).toFloat()
+                            textAnimScale = 1f + 0.04f * wordPulse
+                        }
+                        TextAnimation.POP_UP_WORDS -> {
+                            val popBounce = kotlin.math.sin(wordLocalPhase * Math.PI).toFloat()
+                            textAnimScale = 0.94f + 0.14f * popBounce
+                            textAnimOffsetY = -8f * popBounce
+                        }
                         TextAnimation.FADE_IN -> {
                             textAnimAlpha = textAnimEaseOut
                         }
@@ -1030,42 +1086,127 @@ fun VideoPreviewView(
                             val overshoot = 2.1f
                             textAnimScale = (p * p * ((overshoot + 1f) * p + overshoot) + 1f).coerceAtLeast(0.2f)
                         }
-                        TextAnimation.BOUNCE -> {
-                            textAnimAlpha = (textAnimRaw * 2f).coerceIn(0f, 1f)
-                            val decay = 1f - textAnimEaseOut
-                            textAnimOffsetY = -abs(kotlin.math.sin(textAnimRaw * Math.PI * 2.5)).toFloat() * 42f * decay
+                        TextAnimation.BOUNCE, TextAnimation.BOUNCING_BALL -> {
+                            val beatBounce = abs(kotlin.math.sin(wordLocalPhase * Math.PI)).toFloat()
+                            textAnimOffsetY = -14f * beatBounce
+                            textAnimScale = 1f + 0.05f * beatBounce
+                        }
+                        TextAnimation.SHAKE -> {
+                            val shakeEnv = kotlin.math.sin(wordLocalPhase * Math.PI).toFloat()
+                            textAnimOffsetX = kotlin.math.sin(textElapsedMs * 0.09f) * 7f * shakeEnv
+                            textAnimOffsetY = kotlin.math.cos(textElapsedMs * 0.11f) * 4f * shakeEnv
+                            textAnimRotZ = kotlin.math.sin(textElapsedMs * 0.07f) * 1.8f * shakeEnv
+                        }
+                        TextAnimation.FOLLOW_VOICE -> {
+                            val syllableWave = abs(kotlin.math.sin(wordLocalPhase * Math.PI)).toFloat()
+                            textAnimScale = 0.96f + 0.14f * syllableWave
+                            textAnimOffsetY = -10f * syllableWave
+                        }
+                        TextAnimation.DYNAMIC_POS -> {
+                            val slot = ((textClip.startTimeMs / 900L) % 3L).toInt()
+                            textAnimOffsetY = when (slot) {
+                                0 -> 0f
+                                1 -> -36f
+                                else -> -18f
+                            }
+                            textAnimOffsetX = when (slot) {
+                                0 -> 0f
+                                1 -> -14f
+                                else -> 14f
+                            }
+                        }
+                        TextAnimation.EMPHASIS -> {
+                            val curWord = allWords.getOrNull(activeWordIdx)?.trim(',', '.', '!', '?').orEmpty()
+                            val isEmph = td.emphasisWords.any { it.equals(curWord, ignoreCase = true) } ||
+                                curWord.length >= 5
+                            val pulse = kotlin.math.sin(wordLocalPhase * Math.PI).toFloat()
+                            textAnimScale = if (isEmph) 1f + 0.16f * pulse else 1f + 0.04f * pulse
+                        }
+                        TextAnimation.ROLLING_3D -> {
+                            val rollAngle = (1f - textAnimEaseOut) * 68f
+                            textAnimRotX = rollAngle
+                            textAnimOffsetY = (1f - textAnimEaseOut) * 24f
                         }
                     }
 
+                    if (td.dynamicPositionEnabled && td.animation != TextAnimation.DYNAMIC_POS) {
+                        val slot = ((textClip.startTimeMs / 1000L) % 3L).toInt()
+                        textAnimOffsetY += if (slot == 1) -28f else if (slot == 2) -14f else 0f
+                    }
+                    if (td.followObjectTracking) {
+                        textAnimOffsetX += kotlin.math.sin(playheadMs * 0.0018f) * 18f
+                        textAnimOffsetY += kotlin.math.cos(playheadMs * 0.0014f) * 10f
+                    }
+
+                    val baseFontSizeSp = (td.fontSize * 0.64f).coerceAtLeast(10f)
                     val styledText = remember(
                         td, visibleRawText, playheadMs, textClip.startTimeMs, textClip.durationMs,
-                        isCaption, isOutlineCaption, captionBaseTextColor
+                        isCaption, isOutlineCaption, isHormozi, isKaraokeStyle, captionBaseTextColor, captionAccent
                     ) {
-                        if (td.wordHighlightEnabled) {
+                        val useWordSync = td.wordHighlightEnabled ||
+                            td.animation == TextAnimation.WORD_SYNC ||
+                            td.animation == TextAnimation.KARAOKE ||
+                            td.animation == TextAnimation.POP_UP_WORDS ||
+                            td.animation == TextAnimation.EMPHASIS ||
+                            td.animation == TextAnimation.BOUNCING_BALL ||
+                            td.animation == TextAnimation.FOLLOW_VOICE ||
+                            isKaraokeStyle || isHormozi
+
+                        if (useWordSync) {
                             val words = visibleRawText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
                             if (words.isNotEmpty()) {
-                                val elapsed = (playheadMs - textClip.startTimeMs).coerceAtLeast(0L)
-                                val frac = (elapsed.toFloat() / textClip.durationMs.coerceAtLeast(1L)).coerceIn(0f, 0.999f)
-                                val activeWordIdx = (frac * words.size).toInt().coerceIn(0, words.lastIndex)
+                                val activeClamped = activeWordIdx.coerceIn(0, words.lastIndex)
                                 buildAnnotatedString {
                                     words.forEachIndexed { idx, word ->
                                         if (idx > 0) append(" ")
+                                        val cleanWord = word.trim(',', '.', '!', '?')
+                                        val isEmphasisWord = (td.animation == TextAnimation.EMPHASIS || isHormozi) &&
+                                            (td.emphasisWords.any { it.equals(cleanWord, ignoreCase = true) } ||
+                                                (td.emphasisWords.isEmpty() && cleanWord.length >= 5))
+
+                                        val emphSize = if (isEmphasisWord) (baseFontSizeSp * 1.24f).sp else TextUnit.Unspecified
                                         when {
-                                            idx == activeWordIdx -> {
-                                                withStyle(
-                                                    SpanStyle(
-                                                        color = captionAccent,
-                                                        fontWeight = FontWeight.ExtraBold
-                                                    )
-                                                ) {
-                                                    append(word)
+                                            idx == activeClamped -> {
+                                                if (isKaraokeStyle && word.length > 1) {
+                                                    val filledChars = (word.length * wordLocalPhase).toInt().coerceIn(1, word.length)
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            color = captionAccent,
+                                                            fontSize = emphSize,
+                                                            fontWeight = FontWeight.Black
+                                                        )
+                                                    ) {
+                                                        append(word.substring(0, filledChars))
+                                                    }
+                                                    if (filledChars < word.length) {
+                                                        withStyle(
+                                                            SpanStyle(
+                                                                color = captionBaseTextColor.copy(alpha = 0.72f),
+                                                                fontSize = emphSize,
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            )
+                                                        ) {
+                                                            append(word.substring(filledChars))
+                                                        }
+                                                    }
+                                                } else {
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            color = if (isHormozi && isEmphasisWord) Color(0xFF00E676) else captionAccent,
+                                                            fontSize = emphSize,
+                                                            fontWeight = FontWeight.Black
+                                                        )
+                                                    ) {
+                                                        append(word)
+                                                    }
                                                 }
                                             }
-                                            idx < activeWordIdx -> {
+                                            idx < activeClamped -> {
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = captionBaseTextColor,
-                                                        fontWeight = if (isBoldCaption) FontWeight.ExtraBold else FontWeight.SemiBold
+                                                        color = if (isKaraokeStyle) captionAccent.copy(alpha = 0.92f) else captionBaseTextColor,
+                                                        fontSize = emphSize,
+                                                        fontWeight = if (isBoldCaption || isEmphasisWord) FontWeight.ExtraBold else FontWeight.SemiBold
                                                     )
                                                 ) {
                                                     append(word)
@@ -1075,6 +1216,7 @@ fun VideoPreviewView(
                                                 withStyle(
                                                     SpanStyle(
                                                         color = captionBaseTextColor.copy(alpha = 0.62f),
+                                                        fontSize = emphSize,
                                                         fontWeight = FontWeight.Medium
                                                     )
                                                 ) {
@@ -1094,6 +1236,10 @@ fun VideoPreviewView(
 
                     val isThisTextSelected = selectedClip?.id == textClip.id
                     val pillRadius = if (isCaption) StudioTokens.PillRadius else 10.dp
+                    val curveRotation = if (td.isCurved || abs(td.curveAngle) > 1f) {
+                        (td.curveAngle.takeIf { abs(it) > 1f } ?: 14f) * 0.08f
+                    } else 0f
+
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
@@ -1104,8 +1250,9 @@ fun VideoPreviewView(
                                 translationY = evalText.positionY * 150f + textAnimOffsetY
                                 scaleX = evalText.scaleX * textAnimScale
                                 scaleY = evalText.scaleY * textAnimScale
-                                rotationZ = evalText.rotation
-                                alpha = (evalText.opacity * textAnimAlpha).coerceIn(0f, 1f)
+                                rotationX = textAnimRotX
+                                rotationZ = evalText.rotation + textAnimRotZ + curveRotation
+                                alpha = (evalText.opacity * textAnimAlpha * td.textOpacity).coerceIn(0f, 1f)
                                 transformOrigin = TransformOrigin.Center
                             }
                             .pointerInput(textClip.id) {
@@ -1123,8 +1270,16 @@ fun VideoPreviewView(
                             .clip(RoundedCornerShape(pillRadius))
                             .background(captionPillBg)
                             .border(
-                                width = if (isThisTextSelected) 1.5.dp else 0.dp,
-                                color = if (isThisTextSelected) captionAccent else Color.Transparent,
+                                width = when {
+                                    isThisTextSelected -> 1.5.dp
+                                    td.fillMode == TextFillMode.VIDEO_MASK -> 1.dp
+                                    else -> 0.dp
+                                },
+                                color = when {
+                                    isThisTextSelected -> captionAccent
+                                    td.fillMode == TextFillMode.VIDEO_MASK -> Color.White.copy(alpha = 0.35f)
+                                    else -> Color.Transparent
+                                },
                                 shape = RoundedCornerShape(pillRadius)
                             )
                             .padding(
@@ -1132,37 +1287,145 @@ fun VideoPreviewView(
                                 vertical = if (isCaption) 7.dp else 6.dp
                             )
                     ) {
-                        val textShadow = when {
-                            isOutlineCaption -> Shadow(
-                                color = Color(0xEE000000),
-                                offset = Offset(0f, 1.5f),
-                                blurRadius = 5f
+                        val effectiveShadow = when {
+                            td.glowIntensity > 0.05f || isNeonStyle -> Shadow(
+                                color = Color(td.glowColor).copy(alpha = td.glowIntensity.coerceIn(0.45f, 1f)),
+                                offset = Offset.Zero,
+                                blurRadius = (12f + td.glowIntensity * 18f)
                             )
-                            !isCaption && td.shadowRadius > 0.1f -> Shadow(
+                            isOutlineCaption || isHormozi || td.outlineWidth > 0.5f -> Shadow(
+                                color = Color(td.outlineColor),
+                                offset = Offset(1.5f, 2f),
+                                blurRadius = (td.outlineWidth * 1.8f).coerceIn(4f, 12f)
+                            )
+                            td.shadowRadius > 0.1f -> Shadow(
                                 color = Color(td.shadowColor),
                                 offset = Offset(td.shadowDx, td.shadowDy),
                                 blurRadius = td.shadowRadius
                             )
                             else -> null
                         }
-                        Text(
-                            text = styledText,
-                            style = TextStyle(
-                                color = captionBaseTextColor,
-                                fontFamily = if (isCaption && td.fontStyleId.isBlank() && td.customFontPath.isNullOrBlank()) FigtreeFamily else resolvedFontFamily,
-                                fontSize = (td.fontSize * 0.64f).sp,
-                                letterSpacing = td.letterSpacing.sp,
-                                lineHeight = (td.fontSize * 0.86f).sp,
-                                fontWeight = FontWeight(if (isBoldCaption) 800 else td.fontWeight.coerceIn(100, 900)),
-                                fontStyle = if (td.isItalic) FontStyle.Italic else FontStyle.Normal,
-                                shadow = textShadow,
-                                textAlign = when (td.alignment) {
-                                    TextAlignment.LEFT -> TextAlign.Start
-                                    TextAlignment.CENTER -> TextAlign.Center
-                                    TextAlignment.RIGHT -> TextAlign.End
-                                }
-                            )
+
+                        val fillBrush = remember(td.fillMode, td.color, td.secondaryColor) {
+                            if (td.fillMode == TextFillMode.GRADIENT) {
+                                Brush.linearGradient(
+                                    colors = listOf(Color(td.color), Color(td.secondaryColor))
+                                )
+                            } else null
+                        }
+
+                        val baseTextStyle = TextStyle(
+                            color = captionBaseTextColor,
+                            fontFamily = if (isCaption && td.fontStyleId.isBlank() && td.customFontPath.isNullOrBlank() && !SubtitleParser.containsKhmerScript(td.text)) FigtreeFamily else resolvedFontFamily,
+                            fontSize = baseFontSizeSp.sp,
+                            letterSpacing = td.letterSpacing.sp,
+                            lineHeight = (td.fontSize * 0.86f * td.lineSpacing.coerceIn(0.75f, 2.0f)).sp,
+                            fontWeight = FontWeight(if (isBoldCaption || isHormozi) 900 else td.fontWeight.coerceIn(100, 900)),
+                            fontStyle = if (td.isItalic) FontStyle.Italic else FontStyle.Normal,
+                            shadow = effectiveShadow,
+                            textAlign = when (td.alignment) {
+                                TextAlignment.LEFT -> TextAlign.Start
+                                TextAlignment.CENTER -> TextAlign.Center
+                                TextAlignment.RIGHT -> TextAlign.End
+                            }
                         )
+                        val coreTextStyle = if (fillBrush != null) {
+                            baseTextStyle.copy(brush = fillBrush)
+                        } else {
+                            baseTextStyle
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            // Speaker Detection Badge
+                            if (td.speakerLabel.isNotBlank() || td.captionStyle == CaptionStyle.SPEAKER_TAG) {
+                                val badgeText = td.speakerLabel.ifBlank { "Speaker ${td.speakerId}" }
+                                Text(
+                                    text = badgeText.uppercase(),
+                                    style = typography.mono.copy(fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                    color = speakerAccent,
+                                    modifier = Modifier
+                                        .padding(bottom = 3.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(speakerAccent.copy(alpha = 0.16f))
+                                        .padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                )
+                            }
+
+                            // Bouncing Ball Karaoke Indicator above active word
+                            if (td.animation == TextAnimation.BOUNCING_BALL && allWords.isNotEmpty()) {
+                                val ballProgress = ((activeWordIdx + wordLocalPhase) / allWords.size.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                                val ballBounceY = abs(kotlin.math.sin(wordLocalPhase * Math.PI)).toFloat()
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.72f)
+                                        .height(14.dp)
+                                ) {
+                                    val x = size.width * (0.1f + 0.8f * ballProgress)
+                                    val y = size.height - (ballBounceY * (size.height - 4.dp.toPx())) - 2.dp.toPx()
+                                    drawCircle(
+                                        color = captionAccent,
+                                        radius = 4.dp.toPx(),
+                                        center = Offset(x, y)
+                                    )
+                                }
+                            }
+
+                            Box(contentAlignment = Alignment.Center) {
+                                // 3D Text Extrusion Depth Stack
+                                if (td.depth3d > 0.5f) {
+                                    val layers = (td.depth3d.toInt()).coerceIn(2, 6)
+                                    for (layer in layers downTo 1) {
+                                        Text(
+                                            text = visibleRawText,
+                                            style = baseTextStyle.copy(
+                                                color = Color(td.depth3dColor).copy(alpha = 0.85f),
+                                                shadow = null
+                                            ),
+                                            modifier = Modifier.offset(
+                                                x = (layer * 0.9f).dp,
+                                                y = (layer * 0.9f).dp
+                                            )
+                                        )
+                                    }
+                                }
+
+                                // Outline / Stroke layer when outlineWidth > 0
+                                if (td.outlineWidth > 0.4f || isOutlineCaption || isHormozi) {
+                                    val strokeCol = Color(td.outlineColor)
+                                    val off = (td.outlineWidth * 0.35f).coerceIn(0.8f, 2.2f).dp
+                                    Text(
+                                        text = visibleRawText,
+                                        style = baseTextStyle.copy(color = strokeCol, shadow = null),
+                                        modifier = Modifier.offset(x = -off, y = -off)
+                                    )
+                                    Text(
+                                        text = visibleRawText,
+                                        style = baseTextStyle.copy(color = strokeCol, shadow = null),
+                                        modifier = Modifier.offset(x = off, y = off)
+                                    )
+                                }
+
+                                // Primary Foreground Text
+                                Text(
+                                    text = styledText,
+                                    style = coreTextStyle
+                                )
+                            }
+
+                            // Text Reflection (Mirrored vertical reflection below text)
+                            if (td.reflectionEnabled) {
+                                Text(
+                                    text = styledText,
+                                    style = coreTextStyle.copy(shadow = null),
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .graphicsLayer {
+                                            scaleY = -0.68f
+                                            alpha = td.reflectionAlpha.coerceIn(0.1f, 0.7f)
+                                        }
+                                )
+                            }
+                        }
                     }
                 }
 

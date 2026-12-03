@@ -1543,7 +1543,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val project = _uiState.value.project ?: return
         val parsed = SubtitleParser.parse(content)
         if (parsed.isEmpty()) {
-            showBanner("No valid SRT/VTT cues found")
+            showBanner("No valid SRT / ASS / VTT / TXT cues found")
             return
         }
         val trackIdx = project.tracks.indexOfFirst { it.type == TrackType.SUBTITLE }
@@ -1553,15 +1553,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             clips = (updatedTracks[trackIdx].clips + parsed).sortedBy { it.startTimeMs }
         )
         commitProjectChange(project.copy(tracks = updatedTracks), selectedClipId = parsed.first().id)
-        showBanner("Imported ${parsed.size} subtitles")
+        showBanner("Imported ${parsed.size} subtitles (SRT / ASS / TXT)")
     }
 
-    fun exportSubtitlesSrt(): String {
+    fun exportSubtitlesSrt(): String = exportSubtitles(com.auriscut.app.engine.SubtitleExportFormat.SRT)
+
+    fun exportSubtitles(format: com.auriscut.app.engine.SubtitleExportFormat): String {
         val project = _uiState.value.project ?: return ""
         val subClips = project.tracks
             .filter { it.type == TrackType.SUBTITLE || it.type == TrackType.TEXT }
             .flatMap { it.clips }
-        return SubtitleParser.toSrt(subClips)
+        val serialized = SubtitleParser.serialize(subClips, format)
+        if (serialized.isNotBlank()) {
+            showBanner("Exported ${subClips.size} cues as ${format.extension.uppercase()}")
+        } else {
+            showBanner("No captions on timeline to export")
+        }
+        return serialized
+    }
+
+    fun toggleKhmerEnglishTranslation() {
+        val project = _uiState.value.project ?: return
+        val subClips = project.tracks
+            .filter { it.type == TrackType.SUBTITLE || it.type == TrackType.TEXT }
+            .flatMap { it.clips }
+        val sampleText = subClips.joinToString(" ") { it.textData?.text.orEmpty() }
+        val isCurrentlyKhmer = SubtitleParser.containsKhmerScript(sampleText) ||
+            _uiState.value.captionLanguage.equals("Khmer", ignoreCase = true)
+        val targetLang = if (isCurrentlyKhmer) "English" else "Khmer"
+        setCaptionLanguage(targetLang)
+        translateExistingCaptionsWithAi(targetLang)
     }
 
     // ── Keyframes ──────────────────────────────────────────────────────────────
@@ -2016,7 +2037,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         wordHighlight: Boolean = true,
         fontSize: Float = 22f,
         trendMode: com.auriscut.app.engine.AiCaptionTrendMode = com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND,
-        audioSource: com.auriscut.app.engine.AiCaptionAudioSource = com.auriscut.app.engine.AiCaptionAudioSource.AUTO
+        audioSource: com.auriscut.app.engine.AiCaptionAudioSource = com.auriscut.app.engine.AiCaptionAudioSource.AUTO,
+        wordByWord: Boolean = false,
+        removeFillerWords: Boolean = true,
+        detectSpeakers: Boolean = false,
+        silenceDetection: Boolean = true,
+        autoPunctuation: Boolean = true,
+        animation: TextAnimation = TextAnimation.WORD_SYNC
     ) {
         val state = _uiState.value
         val project = state.project ?: return
@@ -2061,6 +2088,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 scriptHint = scriptHint,
                 trendMode = trendMode,
                 audioSource = audioSource,
+                wordByWord = wordByWord,
+                removeFillerWords = removeFillerWords,
+                detectSpeakers = detectSpeakers,
+                silenceDetection = silenceDetection,
+                autoPunctuation = autoPunctuation,
                 onProgress = { progress, stepMsg, activeModel ->
                     _uiState.update { s ->
                         s.copy(
@@ -2083,13 +2115,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
             result.onSuccess { gen ->
                 val currentProj = _uiState.value.project ?: project
-                val effectiveStyle = if (trendMode == com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND && style == CaptionStyle.CLEAN) {
-                    CaptionStyle.BOLD
-                } else {
-                    style
+                val effectiveStyle = when {
+                    detectSpeakers && style == CaptionStyle.CLEAN -> CaptionStyle.SPEAKER_TAG
+                    trendMode == com.auriscut.app.engine.AiCaptionTrendMode.VIRAL_TREND && style == CaptionStyle.CLEAN -> CaptionStyle.BOLD
+                    else -> style
                 }
                 val captionClips = gen.cues.map { cue ->
-                    val dur = (cue.endMs - cue.startMs).coerceIn(350L, 12_000L)
+                    val dur = (cue.endMs - cue.startMs).coerceIn(220L, 12_000L)
+                    val isKhmerCue = SubtitleParser.containsKhmerScript(cue.text)
+                    val autoFontKey = when {
+                        isKhmerCue -> "noto_sans_khmer"
+                        effectiveStyle == CaptionStyle.HORMOZI -> "anton"
+                        else -> "outfit"
+                    }
+                    val cueColor = when {
+                        detectSpeakers && cue.speakerId > 1 -> SubtitleParser.speakerColorForId(cue.speakerId)
+                        effectiveStyle == CaptionStyle.HORMOZI -> 0xFFFFDF38L
+                        effectiveStyle == CaptionStyle.OUTLINE || effectiveStyle == CaptionStyle.BOLD ||
+                            effectiveStyle == CaptionStyle.KARAOKE || effectiveStyle == CaptionStyle.NEON_GLOW ||
+                            effectiveStyle == CaptionStyle.SPEAKER_TAG -> 0xFFFFFFFFL
+                        else -> 0xFF0D0F14L
+                    }
                     Clip(
                         id = UUID.randomUUID().toString(),
                         label = "Sub: ${cue.text.take(18)}",
@@ -2099,17 +2145,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         sourceDurationMs = dur,
                         textData = TextClipData(
                             text = cue.text,
-                            fontSize = if (effectiveStyle == CaptionStyle.BOLD) fontSize.coerceAtLeast(22f) else fontSize,
-                            fontWeight = if (effectiveStyle == CaptionStyle.BOLD) 800 else 700,
-                            isAllCaps = false,
-                            color = if (effectiveStyle == CaptionStyle.OUTLINE || effectiveStyle == CaptionStyle.BOLD) 0xFFFFFFFF else 0xFF0D0F14,
+                            fontFamily = autoFontKey,
+                            fontSize = if (effectiveStyle == CaptionStyle.BOLD || effectiveStyle == CaptionStyle.HORMOZI) fontSize.coerceAtLeast(22f) else fontSize,
+                            fontWeight = if (effectiveStyle == CaptionStyle.BOLD || effectiveStyle == CaptionStyle.HORMOZI) 800 else 700,
+                            isAllCaps = effectiveStyle == CaptionStyle.HORMOZI && !isKhmerCue,
+                            color = cueColor,
                             backgroundColor = when (effectiveStyle) {
-                                CaptionStyle.OUTLINE -> 0x00000000
-                                CaptionStyle.BOLD -> 0xCC111622
-                                else -> 0xF5FFFFFF
+                                CaptionStyle.OUTLINE, CaptionStyle.HORMOZI, CaptionStyle.NEON_GLOW -> 0x00000000L
+                                CaptionStyle.BOLD, CaptionStyle.KARAOKE, CaptionStyle.SPEAKER_TAG -> 0xCC111622L
+                                else -> 0xF5FFFFFFL
                             },
+                            outlineWidth = if (effectiveStyle == CaptionStyle.HORMOZI || effectiveStyle == CaptionStyle.OUTLINE) 3f else 0f,
+                            glowIntensity = if (effectiveStyle == CaptionStyle.NEON_GLOW) 0.75f else 0f,
                             wordHighlightEnabled = wordHighlight,
-                            captionStyle = effectiveStyle
+                            captionStyle = effectiveStyle,
+                            animation = animation,
+                            speakerId = cue.speakerId,
+                            speakerLabel = cue.speakerLabel,
+                            emphasisWords = cue.emphasisWords
                         )
                     )
                 }

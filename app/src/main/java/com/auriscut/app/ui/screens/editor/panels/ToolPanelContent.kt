@@ -33,8 +33,10 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -812,7 +814,21 @@ private fun FiltersPanel(
     }
 }
 
-// ── 4. Text Panel (200 Font Styles + Custom .TTF/.OTF Font Import) ───────────
+private enum class TextInspectorTab(val label: String) {
+    STYLE_FILL("Style & Fill"),
+    EFFECTS_3D("3D · Glow · Curve"),
+    VOICE_ANIM("Voice Animation"),
+    PRO_PRESETS("Pro Presets")
+}
+
+private data class ProTextStyleQuickPreset(
+    val id: String,
+    val label: String,
+    val badge: String,
+    val apply: (TextClipData) -> TextClipData
+)
+
+// ── 4. Pro Text & 500+ Font Preview Studio Panel ─────────────────────────────
 @Composable
 private fun TextPanel(
     selectedClip: Clip?,
@@ -823,6 +839,7 @@ private fun TextPanel(
 ) {
     val haptic = rememberAurisHaptics()
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
     val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
@@ -832,9 +849,15 @@ private fun TextPanel(
     val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
 
     val importedFonts by CustomFontRepository.importedFonts.collectAsState()
+    val favoriteIds by VideoFontCatalog.favoriteFontIds.collectAsState()
+    val recentIds by VideoFontCatalog.recentFontIds.collectAsState()
+
     var selectedCategory by remember { mutableStateOf(FontStyleCategory.ALL) }
+    var sortMode by remember { mutableStateOf(FontSortMode.POPULAR) }
     var fontQuery by remember { mutableStateOf("") }
     var fontImportStatus by remember { mutableStateOf<String?>(null) }
+    var showLivePreviewStudio by remember { mutableStateOf(true) }
+    var activeInspectorTab by remember { mutableStateOf(TextInspectorTab.STYLE_FILL) }
 
     LaunchedEffect(Unit) {
         CustomFontRepository.refreshImportedFonts(context)
@@ -848,7 +871,8 @@ private fun TextPanel(
             scope.launch {
                 val result = CustomFontRepository.importFontFromUri(context, uri)
                 result.onSuccess { imported ->
-                    fontImportStatus = "Imported font: ${imported.displayName}"
+                    val khmerNote = if (imported.supportsKhmer) " · Khmer Unicode ✓" else ""
+                    fontImportStatus = "Imported ${imported.extension}: ${imported.displayName}$khmerNote"
                     selectedCategory = FontStyleCategory.IMPORTED
                     val clip = latestSelectedClip
                     val td = clip?.textData
@@ -857,42 +881,58 @@ private fun TextPanel(
                     } else {
                         viewModel.addTextClip(
                             VideoFontCatalog.applyImportedFontTo(
-                                TextClipData(text = "Title text", fontSize = 32f),
+                                TextClipData(text = if (imported.supportsKhmer) "សួស្តី Mey Astra" else "Mey Astra", fontSize = 34f),
                                 imported
                             ),
                             isSubtitle = false
                         )
                     }
                 }.onFailure { err ->
-                    fontImportStatus = err.message ?: "Could not import font (.ttf/.otf)"
+                    fontImportStatus = err.message ?: "Could not import font (.ttf/.otf/.woff)"
                 }
             }
         }
     }
 
-    val filteredPresets = remember(selectedCategory, fontQuery) {
+    val filteredPresets = remember(selectedCategory, fontQuery, sortMode, favoriteIds, recentIds) {
         val q = fontQuery.trim()
         val base = when (selectedCategory) {
             FontStyleCategory.ALL -> VideoFontCatalog.allStyles
+            FontStyleCategory.FAVORITES -> VideoFontCatalog.allStyles.filter { it.id in favoriteIds }
+            FontStyleCategory.RECENT -> recentIds.mapNotNull { id -> VideoFontCatalog.allStyles.firstOrNull { it.id == id } }
+            FontStyleCategory.KHMER -> VideoFontCatalog.allStyles.filter { it.isKhmer }
+            FontStyleCategory.ENGLISH -> VideoFontCatalog.allStyles.filter { !it.isKhmer }
             FontStyleCategory.IMPORTED -> emptyList()
             else -> VideoFontCatalog.allStyles.filter { it.category == selectedCategory }
         }
-        if (q.isBlank()) base else base.filter {
+        val searched = if (q.isBlank()) base else base.filter {
             it.name.contains(q, ignoreCase = true) ||
                 it.familyLabel.contains(q, ignoreCase = true) ||
-                it.category.label.contains(q, ignoreCase = true)
+                it.category.label.contains(q, ignoreCase = true) ||
+                (it.isKhmer && "khmer".contains(q, ignoreCase = true))
+        }
+        when (sortMode) {
+            FontSortMode.POPULAR -> if (selectedCategory == FontStyleCategory.RECENT) searched else searched.sortedBy { it.popularityRank }
+            FontSortMode.A_TO_Z -> searched.sortedBy { it.name.lowercase() }
+            FontSortMode.NEWEST -> searched.sortedByDescending { it.releaseOrder }
         }
     }
 
-    val filteredImported = remember(importedFonts, fontQuery) {
+    val filteredImported = remember(importedFonts, fontQuery, selectedCategory) {
         val q = fontQuery.trim()
-        if (q.isBlank()) importedFonts else importedFonts.filter { it.displayName.contains(q, ignoreCase = true) }
+        val langFiltered = if (selectedCategory == FontStyleCategory.KHMER) {
+            importedFonts.filter { it.supportsKhmer }
+        } else importedFonts
+        if (q.isBlank()) langFiltered else langFiltered.filter { it.displayName.contains(q, ignoreCase = true) }
     }
+
+    val td = selectedClip?.textData
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // Top Action Bar: Add Title, Add Khmer Title, Live Preview Studio toggle, Import .TTF/.OTF/.WOFF
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -901,11 +941,37 @@ private fun TextPanel(
         ) {
             SmallActionPill("Add title", Icons.Outlined.Title, colors, typography, highlighted = true) {
                 haptic(AurisHaptics.CLICK)
-                viewModel.addTextClip(TextClipData(text = "Title text", fontSize = 30f), isSubtitle = false)
+                viewModel.addTextClip(
+                    TextClipData(text = "Mey Astra", fontFamily = "outfit", fontSize = 32f, animation = TextAnimation.WORD_SYNC),
+                    isSubtitle = false
+                )
             }
-            SmallActionPill("Import font", Icons.Outlined.UploadFile, colors, typography) {
+            SmallActionPill("Add Khmer 🇰🇭", Icons.Outlined.Translate, colors, typography) {
                 haptic(AurisHaptics.CLICK)
-                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                viewModel.addTextClip(
+                    TextClipData(
+                        text = "សួស្តីកម្ពុជា · អក្សររត់តាមវីដេអូ",
+                        fontFamily = "noto_sans_khmer",
+                        fontStyleId = "noto_sans_khmer_clean",
+                        fontSize = 30f,
+                        animation = TextAnimation.WORD_SYNC
+                    ),
+                    isSubtitle = false
+                )
+            }
+            SmallActionPill(
+                label = if (showLivePreviewStudio) "Hide Preview Studio" else "Font Preview Studio",
+                icon = Icons.Outlined.AutoAwesome,
+                colors = colors,
+                typography = typography,
+                highlighted = showLivePreviewStudio
+            ) {
+                haptic(AurisHaptics.TICK)
+                showLivePreviewStudio = !showLivePreviewStudio
+            }
+            SmallActionPill("Import .TTF/.OTF", Icons.Outlined.UploadFile, colors, typography) {
+                haptic(AurisHaptics.CLICK)
+                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
             }
         }
 
@@ -913,18 +979,70 @@ private fun TextPanel(
             Text(text = fontImportStatus!!, style = typography.caption, color = accent)
         }
 
+        // ── Interactive Live Font Preview Studio ("Mey Astra" Interactive Demo) ──
+        AnimatedVisibility(
+            visible = showLivePreviewStudio,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            LiveFontPreviewStudioCard(
+                selectedTextData = td,
+                onApplyToTimeline = { previewFontKey, previewWeight, previewSizePt, previewText ->
+                    haptic(AurisHaptics.CLICK)
+                    if (selectedClip != null && td != null) {
+                        viewModel.updateTextClip(
+                            selectedClip.id,
+                            td.copy(
+                                text = previewText.ifBlank { td.text },
+                                fontFamily = previewFontKey,
+                                fontWeight = previewWeight,
+                                fontSize = previewSizePt,
+                                customFontPath = null
+                            )
+                        )
+                    } else {
+                        viewModel.addTextClip(
+                            TextClipData(
+                                text = previewText.ifBlank { "Mey Astra" },
+                                fontFamily = previewFontKey,
+                                fontWeight = previewWeight,
+                                fontSize = previewSizePt,
+                                animation = TextAnimation.WORD_SYNC
+                            ),
+                            isSubtitle = false
+                        )
+                    }
+                },
+                onCopyText = { copied ->
+                    haptic(AurisHaptics.TICK)
+                    clipboardManager.setText(AnnotatedString(copied))
+                    fontImportStatus = "Copied preview text: \"$copied\""
+                },
+                colors = colors,
+                typography = typography
+            )
+        }
+
+        // ── 500+ Font Styles Browser Header + Sort Controls ──
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Column {
+                Text(
+                    text = "500+ Font Library (${VideoFontCatalog.allStyles.size} styles + ${importedFonts.size} custom)",
+                    style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = textCol
+                )
+                Text(
+                    text = "10 Categories · 11 Khmer Fonts (110 styles) · 39 English Fonts (390 styles)",
+                    style = typography.caption.copy(fontSize = 10.sp),
+                    color = muted
+                )
+            }
             Text(
-                text = "Font styles (${VideoFontCatalog.allStyles.size} + ${importedFonts.size} imported)",
-                style = typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = textCol
-            )
-            Text(
-                text = "+ .TTF / .OTF",
+                text = "+ .TTF / .OTF / .WOFF",
                 style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = accent,
                 modifier = Modifier
@@ -932,31 +1050,66 @@ private fun TextPanel(
                     .background(accentSoft)
                     .clickable {
                         haptic(AurisHaptics.CLICK)
-                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                        fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
                     }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("text_import_font_button")
             )
         }
 
-        StudioTextField(
-            value = fontQuery,
-            onValueChange = { fontQuery = it },
-            placeholder = "Search 200 font styles or imported fonts…",
-            modifier = Modifier.testTag("font_style_search_input")
-        )
+        // Search + Sort Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                StudioTextField(
+                    value = fontQuery,
+                    onValueChange = { fontQuery = it },
+                    placeholder = "Search 500+ font styles (Mey Astra, Khmer, Gaming, Serif…)",
+                    modifier = Modifier.testTag("font_style_search_input")
+                )
+            }
+            FontSortMode.entries.forEach { mode ->
+                val isSortActive = sortMode == mode
+                Text(
+                    text = mode.label,
+                    style = typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = if (isSortActive) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = if (isSortActive) accent else muted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSortActive) accentSoft else raised)
+                        .border(1.dp, if (isSortActive) accent else line, RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            sortMode = mode
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+            }
+        }
 
+        // Category Filter Row showing exact counts (All 500, Sans Serif 100, Serif 40, Display 60, etc.)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(FontStyleCategory.entries) { category ->
                 val isSelected = selectedCategory == category
+                val count = VideoFontCatalog.getCategoryCount(category, importedFonts.size)
                 val chipLabel = when (category) {
-                    FontStyleCategory.ALL -> "All (200)"
+                    FontStyleCategory.ALL -> "All (500)"
+                    FontStyleCategory.FAVORITES -> "★ Favorites (${favoriteIds.size})"
+                    FontStyleCategory.RECENT -> "Recent (${recentIds.size})"
+                    FontStyleCategory.KHMER -> "Khmer 🇰🇭 ($count)"
+                    FontStyleCategory.ENGLISH -> "English ($count)"
                     FontStyleCategory.IMPORTED -> "Imported (${importedFonts.size})"
-                    else -> category.label
+                    else -> "${category.label} ($count)"
                 }
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = StudioTokens.MinTouchTarget)
+                        .defaultMinSize(minHeight = 38.dp)
                         .clip(RoundedCornerShape(StudioTokens.ChipRadius))
                         .background(if (isSelected) accentSoft else raised)
                         .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(StudioTokens.ChipRadius))
@@ -964,25 +1117,24 @@ private fun TextPanel(
                             haptic(AurisHaptics.TICK)
                             selectedCategory = category
                         }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = chipLabel,
-                        style = typography.labelMedium.copy(fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium),
+                        style = typography.labelMedium.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
                         color = if (isSelected) accent else textCol
                     )
                 }
             }
         }
 
-        val td = selectedClip?.textData
-
+        // Font Styles Carousel
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth().testTag("font_styles_carousel")
         ) {
-            if (selectedCategory == FontStyleCategory.IMPORTED || selectedCategory == FontStyleCategory.ALL) {
+            if (selectedCategory == FontStyleCategory.IMPORTED || selectedCategory == FontStyleCategory.ALL || selectedCategory == FontStyleCategory.KHMER) {
                 items(filteredImported, key = { it.id }) { imported ->
                     val isActive = td?.customFontPath == imported.filePath
                     val fam = remember(imported.filePath) {
@@ -999,7 +1151,7 @@ private fun TextPanel(
                             } else {
                                 viewModel.addTextClip(
                                     VideoFontCatalog.applyImportedFontTo(
-                                        TextClipData(text = "Title text", fontSize = 30f),
+                                        TextClipData(text = if (imported.supportsKhmer) "សួស្តីកម្ពុជា" else "Mey Astra", fontSize = 30f),
                                         imported
                                     ),
                                     isSubtitle = false
@@ -1020,14 +1172,14 @@ private fun TextPanel(
                 item(key = "empty_imported_font_cta") {
                     Box(
                         modifier = Modifier
-                            .width(180.dp)
-                            .height(68.dp)
+                            .width(190.dp)
+                            .height(74.dp)
                             .clip(RoundedCornerShape(StudioTokens.CardRadius))
                             .background(raised)
                             .border(1.dp, accent, RoundedCornerShape(StudioTokens.CardRadius))
                             .clickable {
                                 haptic(AurisHaptics.CLICK)
-                                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/octet-stream", "*/*"))
+                                fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "font/woff", "application/x-font-ttf", "application/octet-stream", "*/*"))
                             }
                             .padding(10.dp),
                         contentAlignment = Alignment.Center
@@ -1035,7 +1187,7 @@ private fun TextPanel(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Outlined.UploadFile, null, tint = accent, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.height(3.dp))
-                            Text("Import .TTF / .OTF", style = typography.labelSmall, color = textCol)
+                            Text("Import .TTF / .OTF / .WOFF", style = typography.labelSmall, color = textCol)
                         }
                     }
                 }
@@ -1043,9 +1195,15 @@ private fun TextPanel(
 
             items(filteredPresets, key = { it.id }) { preset ->
                 val isActive = td?.fontStyleId == preset.id
+                val isFav = preset.id in favoriteIds
                 FontStylePreviewCard(
                     preset = preset,
                     selected = isActive,
+                    isFavorite = isFav,
+                    onToggleFavorite = {
+                        haptic(AurisHaptics.TICK)
+                        VideoFontCatalog.toggleFavorite(preset.id)
+                    },
                     onClick = {
                         haptic(AurisHaptics.TICK)
                         if (selectedClip != null && td != null) {
@@ -1053,7 +1211,10 @@ private fun TextPanel(
                         } else {
                             viewModel.addTextClip(
                                 VideoFontCatalog.applyPresetTo(
-                                    TextClipData(text = "Title text", fontSize = 30f),
+                                    TextClipData(
+                                        text = if (preset.isKhmer) "សួស្តីកម្ពុជា" else "Mey Astra",
+                                        fontSize = 30f
+                                    ),
                                     preset
                                 ),
                                 isSubtitle = false
@@ -1066,6 +1227,58 @@ private fun TextPanel(
             }
         }
 
+        // Font Pairing Recommendation Pill when a text clip is selected
+        if (selectedClip != null && td != null) {
+            val (pairKey, pairLabel) = remember(td.fontFamily) {
+                VideoFontCatalog.getRecommendedPairingFor(td.fontFamily)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(raised)
+                    .border(1.dp, line, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Outlined.AutoAwesome, null, tint = accent, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = "Font Pairing Recommendation: $pairLabel",
+                        style = typography.caption.copy(fontWeight = FontWeight.Medium),
+                        color = textCol
+                    )
+                }
+                Text(
+                    text = "Add Paired Subtitle",
+                    style = typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(accentSoft)
+                        .clickable {
+                            haptic(AurisHaptics.CLICK)
+                            viewModel.addTextClip(
+                                TextClipData(
+                                    text = if (VideoFontCatalog.isKhmerFontKey(pairKey)) "អក្សររងសម្រាប់វីដេអូ" else "Paired Subtitle Line",
+                                    fontFamily = pairKey,
+                                    fontSize = 20f,
+                                    fontWeight = 600,
+                                    animation = TextAnimation.WORD_SYNC
+                                ),
+                                isSubtitle = true
+                            )
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        // ── Selected Text Clip Inspector with 4 Pro Sub-Tabs ──
         if (selectedClip != null && td != null) {
             var editText by remember(selectedClip.id, td.text) { mutableStateOf(td.text) }
             var tr by remember(selectedClip.id, selectedClip.transform) { mutableStateOf(selectedClip.transform) }
@@ -1073,95 +1286,675 @@ private fun TextPanel(
             val currentBgAlpha = (((td.backgroundColor ushr 24) and 0xFFL).toFloat() / 255f).coerceIn(0f, 1f)
             var bgAlpha by remember(selectedClip.id, td.backgroundColor) { mutableStateOf(currentBgAlpha) }
 
-            StudioHintLine("Drag, pinch, and rotate text directly on the preview.")
-
             StudioTextField(
                 value = editText,
                 onValueChange = {
                     editText = it
                     viewModel.updateTextClip(selectedClip.id, td.copy(text = it))
                 },
-                label = "Text content",
-                placeholder = "Type title…"
+                label = "Text / Caption Content (Khmer & English)",
+                placeholder = "Type title or Khmer script…"
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmallActionPill("Bold", Icons.Outlined.FormatBold, colors, typography, highlighted = td.fontWeight >= 700) {
-                    viewModel.updateTextClip(selectedClip.id, td.copy(fontWeight = if (td.fontWeight >= 700) 400 else 800))
-                }
-                SmallActionPill("Italic", Icons.Outlined.FormatItalic, colors, typography, highlighted = td.isItalic) {
-                    viewModel.updateTextClip(selectedClip.id, td.copy(isItalic = !td.isItalic))
-                }
-                SmallActionPill("All caps", Icons.Outlined.Title, colors, typography, highlighted = td.isAllCaps) {
-                    viewModel.updateTextClip(selectedClip.id, td.copy(isAllCaps = !td.isAllCaps))
-                }
-            }
-
-            CompactSlider("Size", td.fontSize, 12f..84f, "${td.fontSize.roundToInt()}pt", onPeekChange) {
-                viewModel.updateTextClip(selectedClip.id, td.copy(fontSize = it))
-            }
-            CompactSlider("Letter spacing", td.letterSpacing, -2f..12f, String.format("%.1f", td.letterSpacing), onPeekChange) {
-                viewModel.updateTextClip(selectedClip.id, td.copy(letterSpacing = it))
-            }
-            CompactSlider("Background opacity", bgAlpha, 0f..1f, "${(bgAlpha * 100).roundToInt()}%", onPeekChange) {
-                bgAlpha = it
-                val alphaByte = (it * 255f).roundToInt().coerceIn(0, 255).toLong()
-                val baseRgb = if (td.backgroundColor and 0x00FFFFFFL == 0L) 0x000000L else td.backgroundColor and 0x00FFFFFFL
-                viewModel.updateTextClip(selectedClip.id, td.copy(backgroundColor = (alphaByte shl 24) or baseRgb))
-            }
-            CompactSlider("Position X", tr.positionX, -1f..1f, "${(tr.positionX * 100).roundToInt()}%", onPeekChange) {
-                tr = tr.copy(positionX = it); viewModel.updateTransform(selectedClip.id, tr)
-            }
-            CompactSlider("Position Y", tr.positionY, -1f..1f, "${(tr.positionY * 100).roundToInt()}%", onPeekChange) {
-                tr = tr.copy(positionY = it); viewModel.updateTransform(selectedClip.id, tr)
-            }
-            CompactSlider("Rotation", tr.rotation, -180f..180f, "${tr.rotation.roundToInt()}°", onPeekChange) {
-                tr = tr.copy(rotation = it); viewModel.updateTransform(selectedClip.id, tr)
-            }
-
-            StudioChipGroup(
-                items = TextAlignment.entries,
-                selectedItem = td.alignment,
-                labelOf = { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } },
-                onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(alignment = it)) }
-            )
-
-            val palette = listOf(0xFFFFFFFFL, 0xFF6BA6FFL, 0xFFFFD166L, 0xFFFF6B6BL, 0xFF8BE9FDL, 0xFF0D0F14L)
+            // Inspector Sub-Tab Selector
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Color", style = typography.labelMedium, color = muted)
-                palette.forEach { hex ->
+                TextInspectorTab.entries.forEach { tab ->
+                    val active = activeInspectorTab == tab
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
-                            .clip(CircleShape)
-                            .background(Color(hex))
-                            .border(
-                                if (td.color == hex) 2.dp else 1.dp,
-                                if (td.color == hex) accent else line,
-                                CircleShape
-                            )
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (active) accentSoft else raised)
+                            .border(1.dp, if (active) accent else line, RoundedCornerShape(9.dp))
                             .clickable {
                                 haptic(AurisHaptics.TICK)
-                                viewModel.updateTextClip(selectedClip.id, td.copy(color = hex))
+                                activeInspectorTab = tab
                             }
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = tab.label,
+                            style = typography.labelSmall.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (active) accent else textCol
+                        )
+                    }
+                }
+            }
+
+            when (activeInspectorTab) {
+                TextInspectorTab.STYLE_FILL -> {
+                    // Font Weight pills (Regular 400, Medium 500, Bold 700, Black 900) + Italic + All Caps
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Regular" to 400, "Medium" to 500, "Bold" to 700, "Black" to 900).forEach { (wLabel, wVal) ->
+                            val isWSelected = td.fontWeight in (wVal - 90)..(wVal + 90)
+                            SmallActionPill(wLabel, Icons.Outlined.FormatBold, colors, typography, highlighted = isWSelected) {
+                                haptic(AurisHaptics.TICK)
+                                viewModel.updateTextClip(selectedClip.id, td.copy(fontWeight = wVal))
+                            }
+                        }
+                        SmallActionPill("Italic", Icons.Outlined.FormatItalic, colors, typography, highlighted = td.isItalic) {
+                            viewModel.updateTextClip(selectedClip.id, td.copy(isItalic = !td.isItalic))
+                        }
+                        SmallActionPill("All caps", Icons.Outlined.Title, colors, typography, highlighted = td.isAllCaps) {
+                            viewModel.updateTextClip(selectedClip.id, td.copy(isAllCaps = !td.isAllCaps))
+                        }
+                    }
+
+                    // Text Fill Mode: Solid, Gradient, Video Mask
+                    Text("Text Fill Mode", style = typography.labelMedium, color = muted)
+                    StudioChipGroup(
+                        items = TextFillMode.entries,
+                        selectedItem = td.fillMode,
+                        labelOf = { it.label },
+                        onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(fillMode = it)) }
+                    )
+
+                    val palette = listOf(0xFFFFFFFFL, 0xFFFFDF38L, 0xFF2EEEDBL, 0xFF6BA6FFL, 0xFFFF4DA6L, 0xFFFF7A45L, 0xFF00E676L, 0xFF0D0F14L)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(if (td.fillMode == TextFillMode.GRADIENT) "Color 1" else "Color", style = typography.labelMedium, color = muted)
+                        palette.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        if (td.color == hex) 2.dp else 1.dp,
+                                        if (td.color == hex) accent else line,
+                                        CircleShape
+                                    )
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        viewModel.updateTextClip(selectedClip.id, td.copy(color = hex))
+                                    }
+                            )
+                        }
+                    }
+
+                    if (td.fillMode == TextFillMode.GRADIENT) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            Text("Color 2", style = typography.labelMedium, color = muted)
+                            palette.forEach { hex ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(hex))
+                                        .border(
+                                            if (td.secondaryColor == hex) 2.dp else 1.dp,
+                                            if (td.secondaryColor == hex) accent else line,
+                                            CircleShape
+                                        )
+                                        .clickable {
+                                            haptic(AurisHaptics.TICK)
+                                            viewModel.updateTextClip(selectedClip.id, td.copy(secondaryColor = hex))
+                                        }
+                                )
+                            }
+                        }
+                    }
+
+                    CompactSlider("Custom hue", customHue, 0f..360f, "${customHue.roundToInt()}°", onPeekChange) { hue ->
+                        customHue = hue
+                        val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f))
+                        viewModel.updateTextClip(selectedClip.id, td.copy(color = argb.toLong() and 0xFFFFFFFFL))
+                    }
+
+                    CompactSlider("Font Size", td.fontSize, 12f..84f, "${td.fontSize.roundToInt()}px", onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(fontSize = it))
+                    }
+                    CompactSlider("Text Opacity", td.textOpacity, 0.1f..1f, "${(td.textOpacity * 100).roundToInt()}%", onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(textOpacity = it))
+                    }
+                    CompactSlider("Background Box", bgAlpha, 0f..1f, "${(bgAlpha * 100).roundToInt()}%", onPeekChange) {
+                        bgAlpha = it
+                        val alphaByte = (it * 255f).roundToInt().coerceIn(0, 255).toLong()
+                        val baseRgb = if (td.backgroundColor and 0x00FFFFFFL == 0L) 0x000000L else td.backgroundColor and 0x00FFFFFFL
+                        viewModel.updateTextClip(selectedClip.id, td.copy(backgroundColor = (alphaByte shl 24) or baseRgb))
+                    }
+                    CompactSlider("Position X", tr.positionX, -1f..1f, "${(tr.positionX * 100).roundToInt()}%", onPeekChange) {
+                        tr = tr.copy(positionX = it); viewModel.updateTransform(selectedClip.id, tr)
+                    }
+                    CompactSlider("Position Y", tr.positionY, -1f..1f, "${(tr.positionY * 100).roundToInt()}%", onPeekChange) {
+                        tr = tr.copy(positionY = it); viewModel.updateTransform(selectedClip.id, tr)
+                    }
+                    CompactSlider("Rotation", tr.rotation, -180f..180f, "${tr.rotation.roundToInt()}°", onPeekChange) {
+                        tr = tr.copy(rotation = it); viewModel.updateTransform(selectedClip.id, tr)
+                    }
+
+                    StudioChipGroup(
+                        items = TextAlignment.entries,
+                        selectedItem = td.alignment,
+                        labelOf = { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } },
+                        onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(alignment = it)) }
+                    )
+                }
+
+                TextInspectorTab.EFFECTS_3D -> {
+                    CompactSlider("Text Stroke (Outline)", td.outlineWidth, 0f..8f, String.format("%.1fpx", td.outlineWidth), onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(outlineWidth = it))
+                    }
+                    CompactSlider("Text Shadow Blur", td.shadowRadius, 0f..24f, "${td.shadowRadius.roundToInt()}px", onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(shadowRadius = it))
+                    }
+                    CompactSlider("Text Glow (Neon)", td.glowIntensity, 0f..1f, "${(td.glowIntensity * 100).roundToInt()}%", onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(glowIntensity = it))
+                    }
+                    val glowPalette = listOf(0xFF2EEEDBL, 0xFFFF4DA6L, 0xFF6BA6FFL, 0xFFFFDF38L, 0xFF00E676L, 0xFFB388FFL)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Glow Color", style = typography.labelMedium, color = muted)
+                        glowPalette.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        if (td.glowColor == hex) 2.dp else 1.dp,
+                                        if (td.glowColor == hex) accent else line,
+                                        CircleShape
+                                    )
+                                    .clickable {
+                                        haptic(AurisHaptics.TICK)
+                                        viewModel.updateTextClip(
+                                            selectedClip.id,
+                                            td.copy(glowColor = hex, glowIntensity = td.glowIntensity.coerceAtLeast(0.6f))
+                                        )
+                                    }
+                            )
+                        }
+                    }
+                    CompactSlider("3D Text Extrusion", td.depth3d, 0f..6f, "${td.depth3d.roundToInt()} layers", onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(depth3d = it))
+                    }
+                    CompactSlider("Text Curve (Arc)", td.curveAngle, -45f..45f, "${td.curveAngle.roundToInt()}°", onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(curveAngle = it, isCurved = abs(it) > 1f))
+                    }
+                    CompactSlider("Text Tracking (Spacing)", td.letterSpacing, -2f..14f, String.format("%.1f", td.letterSpacing), onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(letterSpacing = it))
+                    }
+                    CompactSlider("Line Spacing", td.lineSpacing, 0.75f..1.8f, String.format("%.2fx", td.lineSpacing), onPeekChange) {
+                        viewModel.updateTextClip(selectedClip.id, td.copy(lineSpacing = it))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SmallActionPill(
+                            label = if (td.reflectionEnabled) "Text Reflection: ON" else "Text Reflection: OFF",
+                            icon = Icons.Outlined.Flip,
+                            colors = colors,
+                            typography = typography,
+                            highlighted = td.reflectionEnabled
+                        ) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.updateTextClip(selectedClip.id, td.copy(reflectionEnabled = !td.reflectionEnabled))
+                        }
+                    }
+                    if (td.reflectionEnabled) {
+                        CompactSlider("Reflection Opacity", td.reflectionAlpha, 0.1f..0.7f, "${(td.reflectionAlpha * 100).roundToInt()}%", onPeekChange) {
+                            viewModel.updateTextClip(selectedClip.id, td.copy(reflectionAlpha = it))
+                        }
+                    }
+                }
+
+                TextInspectorTab.VOICE_ANIM -> {
+                    Text("Text-Following-Video & Speech Animations", style = typography.labelMedium, color = muted)
+                    StudioChipGroup(
+                        items = TextAnimation.entries,
+                        selectedItem = td.animation,
+                        labelOf = { it.label },
+                        onSelect = {
+                            val enableHighlight = it == TextAnimation.WORD_SYNC ||
+                                it == TextAnimation.KARAOKE ||
+                                it == TextAnimation.POP_UP_WORDS ||
+                                it == TextAnimation.BOUNCING_BALL ||
+                                it == TextAnimation.EMPHASIS ||
+                                it == TextAnimation.FOLLOW_VOICE
+                            viewModel.updateTextClip(
+                                selectedClip.id,
+                                td.copy(animation = it, wordHighlightEnabled = enableHighlight || td.wordHighlightEnabled)
+                            )
+                        }
+                    )
+
+                    Text("Animation Timing / Loop Mode", style = typography.labelMedium, color = muted)
+                    StudioChipGroup(
+                        items = TextAnimLoopMode.entries,
+                        selectedItem = td.animLoopMode,
+                        labelOf = { it.label },
+                        onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(animLoopMode = it)) }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SmallActionPill(
+                            label = if (td.wordHighlightEnabled) "Word Sync: ON" else "Word Sync: OFF",
+                            icon = Icons.Outlined.GraphicEq,
+                            colors = colors,
+                            typography = typography,
+                            highlighted = td.wordHighlightEnabled
+                        ) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.updateTextClip(selectedClip.id, td.copy(wordHighlightEnabled = !td.wordHighlightEnabled))
+                        }
+                        SmallActionPill(
+                            label = if (td.dynamicPositionEnabled) "Dynamic Pos: ON" else "Dynamic Pos: OFF",
+                            icon = Icons.Outlined.OpenWith,
+                            colors = colors,
+                            typography = typography,
+                            highlighted = td.dynamicPositionEnabled
+                        ) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.updateTextClip(selectedClip.id, td.copy(dynamicPositionEnabled = !td.dynamicPositionEnabled))
+                        }
+                        SmallActionPill(
+                            label = if (td.followObjectTracking) "Follow Object: ON" else "Follow Object: OFF",
+                            icon = Icons.Outlined.MyLocation,
+                            colors = colors,
+                            typography = typography,
+                            highlighted = td.followObjectTracking
+                        ) {
+                            haptic(AurisHaptics.TICK)
+                            viewModel.updateTextClip(selectedClip.id, td.copy(followObjectTracking = !td.followObjectTracking))
+                        }
+                    }
+                }
+
+                TextInspectorTab.PRO_PRESETS -> {
+                    val proQuickPresets = remember {
+                        listOf(
+                            ProTextStyleQuickPreset("hormozi", "Alex Hormozi", "VIRAL") { cur ->
+                                cur.copy(
+                                    fontFamily = "anton",
+                                    fontWeight = 900,
+                                    isAllCaps = true,
+                                    color = 0xFFFFDF38L,
+                                    secondaryColor = 0xFF00E676L,
+                                    outlineColor = 0xFF000000L,
+                                    outlineWidth = 4f,
+                                    depth3d = 4f,
+                                    captionStyle = CaptionStyle.HORMOZI,
+                                    animation = TextAnimation.EMPHASIS,
+                                    wordHighlightEnabled = true
+                                )
+                            },
+                            ProTextStyleQuickPreset("karaoke_neon", "Karaoke Fill", "KARAOKE") { cur ->
+                                cur.copy(
+                                    fontFamily = "outfit",
+                                    fontWeight = 800,
+                                    color = 0xFFFFFFFFL,
+                                    secondaryColor = 0xFF2EEEDBL,
+                                    glowColor = 0xFF2EEEDBL,
+                                    glowIntensity = 0.7f,
+                                    captionStyle = CaptionStyle.KARAOKE,
+                                    animation = TextAnimation.KARAOKE,
+                                    wordHighlightEnabled = true
+                                )
+                            },
+                            ProTextStyleQuickPreset("bouncing_ball", "Bouncing Ball", "LYRICS") { cur ->
+                                cur.copy(
+                                    fontFamily = "poppins",
+                                    fontWeight = 800,
+                                    color = 0xFFFFFFFFL,
+                                    backgroundColor = 0xCC0D1017L,
+                                    animation = TextAnimation.BOUNCING_BALL,
+                                    wordHighlightEnabled = true
+                                )
+                            },
+                            ProTextStyleQuickPreset("khmer_gold", "Khmer Royale Gold", "KHMER 🇰🇭") { cur ->
+                                cur.copy(
+                                    fontFamily = "moul",
+                                    fontWeight = 700,
+                                    fillMode = TextFillMode.GRADIENT,
+                                    color = 0xFFFFD56BL,
+                                    secondaryColor = 0xFFFF8F00L,
+                                    outlineColor = 0xFF1A0F00L,
+                                    outlineWidth = 2.5f,
+                                    depth3d = 3f,
+                                    animation = TextAnimation.WORD_SYNC
+                                )
+                            },
+                            ProTextStyleQuickPreset("cyber_3d", "Cyber Gaming 3D", "3D GLOW") { cur ->
+                                cur.copy(
+                                    fontFamily = "orbitron",
+                                    fontWeight = 900,
+                                    isAllCaps = true,
+                                    fillMode = TextFillMode.GRADIENT,
+                                    color = 0xFF2EEEDBL,
+                                    secondaryColor = 0xFFFF4DA6L,
+                                    glowColor = 0xFF2EEEDBL,
+                                    glowIntensity = 0.85f,
+                                    depth3d = 5f,
+                                    reflectionEnabled = true,
+                                    animation = TextAnimation.ROLLING_3D
+                                )
+                            },
+                            ProTextStyleQuickPreset("pop_voice", "Pop-Up Voice", "SPEECH") { cur ->
+                                cur.copy(
+                                    fontFamily = "bebas_neue",
+                                    fontWeight = 800,
+                                    isAllCaps = true,
+                                    color = 0xFFFFFFFFL,
+                                    outlineWidth = 3f,
+                                    animation = TextAnimation.POP_UP_WORDS,
+                                    wordHighlightEnabled = true
+                                )
+                            }
+                        )
+                    }
+
+                    Text("1-Tap Pro Text & Caption Studio Presets", style = typography.labelMedium, color = muted)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(proQuickPresets, key = { it.id }) { p ->
+                            Column(
+                                modifier = Modifier
+                                    .width(132.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(raised)
+                                    .border(1.dp, line, RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptic(AurisHaptics.CLICK)
+                                        viewModel.updateTextClip(selectedClip.id, p.apply(td))
+                                    }
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = p.badge,
+                                    style = typography.mono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                    color = accent
+                                )
+                                Text(
+                                    text = p.label,
+                                    style = typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = textCol,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Interactive Live Font Preview Studio ("Font Preview Studio · Interactive Demo")
+ * Features mood tags (Modern, Gaming, Elegant, Minimal, Creative, Rounded),
+ * live header ("LIVE PREVIEW · MODERN"), "Mey Astra" display specimen,
+ * Khmer & English specimen lines, Regular / Medium / Bold weight pills,
+ * Font Size slider (12px–72px, default 36px), and Copy Preview Text button.
+ */
+@Composable
+private fun LiveFontPreviewStudioCard(
+    selectedTextData: TextClipData?,
+    onApplyToTimeline: (fontKey: String, fontWeight: Int, fontSizePt: Float, sampleText: String) -> Unit,
+    onCopyText: (String) -> Unit,
+    colors: AURISColorScheme,
+    typography: AURISTypography
+) {
+    val haptic = rememberAurisHaptics()
+    val accent = if (colors.isLight) colors.accent else StudioTokens.Accent
+    val accentSoft = if (colors.isLight) colors.accentContainer else StudioTokens.AccentSoft
+    val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
+    val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
+    val textCol = if (colors.isLight) colors.textPrimary else StudioTokens.Text
+    val muted = if (colors.isLight) colors.textSecondary else StudioTokens.Muted
+
+    var selectedMood by remember { mutableStateOf(LivePreviewMoodTag.MODERN) }
+    var previewWeight by remember { mutableIntStateOf(selectedTextData?.fontWeight ?: 700) }
+    var previewSizePx by remember { mutableFloatStateOf(selectedTextData?.fontSize ?: 36f) }
+    var customPreviewText by remember { mutableStateOf(selectedMood.sampleTitle) }
+
+    val activeFontKey = selectedTextData?.fontFamily?.takeIf { it.isNotBlank() && it != "SansSerif" }
+        ?: selectedMood.defaultFontKey
+    val previewFontFamily = remember(activeFontKey, selectedTextData?.customFontPath) {
+        if (!selectedTextData?.customFontPath.isNullOrBlank()) {
+            CustomFontRepository.getComposeFontFamily(selectedTextData?.customFontPath)
+                ?: VideoFontCatalog.getFontFamilyByKey(activeFontKey)
+        } else {
+            VideoFontCatalog.getFontFamilyByKey(activeFontKey)
+        }
+    }
+    val khmerFontFamily = remember(activeFontKey) {
+        if (VideoFontCatalog.isKhmerFontKey(activeFontKey)) {
+            VideoFontCatalog.getFontFamilyByKey(activeFontKey)
+        } else {
+            VideoFontCatalog.getFontFamilyByKey("noto_sans_khmer")
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(raised)
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .padding(12.dp)
+            .testTag("live_font_preview_studio_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Header Row: "Font Preview Studio" + "Interactive demo" badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Font Preview Studio",
+                    style = typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = textCol
+                )
+            }
+            Text(
+                text = "Interactive demo",
+                style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                color = accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(accentSoft)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+
+        // Mood tags: Modern, Gaming, Elegant, Minimal, Creative, Rounded
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            LivePreviewMoodTag.entries.forEach { mood ->
+                val active = selectedMood == mood
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) accent else colors.surface)
+                        .border(1.dp, if (active) accent else line, RoundedCornerShape(8.dp))
+                        .clickable {
+                            haptic(AurisHaptics.TICK)
+                            selectedMood = mood
+                            customPreviewText = mood.sampleTitle
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = mood.label,
+                        style = typography.labelSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
+                        color = if (active) colors.onAccent else textCol
                     )
                 }
             }
-            CompactSlider("Custom hue", customHue, 0f..360f, "${customHue.roundToInt()}°", onPeekChange) { hue ->
-                customHue = hue
-                val argb = android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.85f, 1f))
-                viewModel.updateTextClip(selectedClip.id, td.copy(color = argb.toLong() and 0xFFFFFFFFL))
+        }
+
+        // Live Specimen Stage Card ("LIVE PREVIEW · MODERN" / "Mey Astra")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(StudioTokens.Bg)
+                .border(1.dp, line, RoundedCornerShape(12.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = selectedMood.badgeTitle,
+                    style = typography.mono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    color = accent
+                )
+                Text(
+                    text = activeFontKey.replace('_', ' ').uppercase(),
+                    style = typography.mono.copy(fontSize = 9.sp),
+                    color = StudioTokens.Muted
+                )
             }
 
-            Text("Text animation", style = typography.labelMedium, color = muted)
-            StudioChipGroup(
-                items = TextAnimation.entries,
-                selectedItem = td.animation,
-                labelOf = { it.label },
-                onSelect = { viewModel.updateTextClip(selectedClip.id, td.copy(animation = it)) }
+            Text(
+                text = customPreviewText.ifBlank { selectedMood.sampleTitle },
+                style = TextStyle(
+                    fontFamily = previewFontFamily,
+                    fontSize = (previewSizePx * 0.78f).coerceIn(14f, 44f).sp,
+                    fontWeight = FontWeight(previewWeight.coerceIn(100, 900)),
+                    color = Color.White
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = selectedMood.sampleKhmer,
+                style = TextStyle(
+                    fontFamily = khmerFontFamily,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight(previewWeight.coerceIn(400, 800)),
+                    color = Color(0xFF2EEEDB)
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Text(
+                text = "Modern typography for creators & designers · 0123456789",
+                style = TextStyle(
+                    fontFamily = previewFontFamily,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = Color.White.copy(alpha = 0.68f)
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        // Weight Switcher: Regular / Medium / Bold + Font Size Slider (12px–72px, default 36px)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Regular" to 400, "Medium" to 500, "Bold" to 700).forEach { (wLabel, wVal) ->
+                    val isWActive = previewWeight == wVal
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isWActive) accentSoft else colors.surface)
+                            .border(1.dp, if (isWActive) accent else line, RoundedCornerShape(8.dp))
+                            .clickable {
+                                haptic(AurisHaptics.TICK)
+                                previewWeight = wVal
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = wLabel,
+                            style = typography.labelSmall.copy(fontWeight = if (isWActive) FontWeight.Bold else FontWeight.Medium),
+                            color = if (isWActive) accent else textCol
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "Font Size: ${previewSizePx.roundToInt()}px",
+                style = typography.mono.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                color = accent
+            )
+        }
+
+        CompactSlider(
+            label = "Size (12px–72px)",
+            value = previewSizePx,
+            range = 12f..72f,
+            valueText = "${previewSizePx.roundToInt()}px"
+        ) {
+            previewSizePx = it
+        }
+
+        // Copy Preview Text & Apply to Timeline buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioActionButton(
+                text = "Copy Preview Text",
+                onClick = { onCopyText(customPreviewText.ifBlank { selectedMood.sampleTitle }) },
+                variant = StudioButtonVariant.SECONDARY,
+                icon = Icons.Outlined.ContentCopy,
+                modifier = Modifier.weight(1f).testTag("copy_font_preview_text_button")
+            )
+            StudioActionButton(
+                text = "Use in Video",
+                onClick = {
+                    onApplyToTimeline(
+                        selectedMood.defaultFontKey,
+                        previewWeight,
+                        previewSizePx,
+                        customPreviewText.ifBlank { selectedMood.sampleTitle }
+                    )
+                },
+                variant = StudioButtonVariant.PRIMARY,
+                icon = Icons.Outlined.Check,
+                modifier = Modifier.weight(1f).testTag("apply_font_preview_button")
             )
         }
     }
@@ -1171,6 +1964,8 @@ private fun TextPanel(
 private fun FontStylePreviewCard(
     preset: VideoFontStylePreset,
     selected: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onClick: () -> Unit,
     colors: AURISColorScheme,
     typography: AURISTypography
@@ -1180,12 +1975,12 @@ private fun FontStylePreviewCard(
     val raised = if (colors.isLight) colors.surfaceElevated else StudioTokens.Raised
     val line = if (colors.isLight) colors.borderSubtle else StudioTokens.Line
     val fontFamily = remember(preset.fontKey) { VideoFontCatalog.getFontFamilyByKey(preset.fontKey) }
-    val sampleWord = if (preset.category == FontStyleCategory.KHMER) "អក្សរ" else if (preset.isAllCaps) "STUDIO" else "Studio"
+    val sampleWord = if (preset.isKhmer) "អក្សរខ្មែរ" else if (preset.isAllCaps) "ASTRA" else "Mey Astra"
     val previewBg = if ((preset.backgroundColor ushr 24) and 0xFFL > 0L) Color(preset.backgroundColor) else StudioTokens.Bg
 
     Column(
         modifier = Modifier
-            .width(104.dp)
+            .width(114.dp)
             .clip(RoundedCornerShape(StudioTokens.CardRadius))
             .background(if (selected) accentSoft else raised)
             .border(
@@ -1200,23 +1995,24 @@ private fun FontStylePreviewCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(42.dp)
                 .clip(RoundedCornerShape(9.dp))
-                .background(previewBg),
-            contentAlignment = Alignment.Center
+                .background(previewBg)
         ) {
             Text(
                 text = sampleWord,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.Center),
                 style = TextStyle(
                     fontFamily = fontFamily,
-                    fontSize = if (preset.fontKey == "press_start_2p") 10.sp else 15.sp,
+                    fontSize = if (preset.fontKey == "press_start_2p") 9.sp else 14.sp,
                     fontWeight = FontWeight(preset.fontWeight.coerceIn(100, 900)),
                     fontStyle = if (preset.isItalic) FontStyle.Italic else FontStyle.Normal,
-                    letterSpacing = (preset.letterSpacing * 0.4f).sp,
+                    letterSpacing = (preset.letterSpacing * 0.35f).sp,
                     color = Color(preset.textColor),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     shadow = if (preset.shadowRadius > 0.1f) {
@@ -1228,6 +2024,29 @@ private fun FontStylePreviewCard(
                     } else null
                 )
             )
+
+            // Favorite Star toggle in top-right corner
+            Icon(
+                imageVector = if (isFavorite) Icons.Outlined.Star else Icons.Outlined.StarBorder,
+                contentDescription = "Favorite font",
+                tint = if (isFavorite) Color(0xFFFFD56B) else StudioTokens.Muted.copy(alpha = 0.65f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(13.dp)
+                    .clickable(onClick = onToggleFavorite)
+            )
+
+            if (preset.isKhmer) {
+                Text(
+                    text = "KH",
+                    style = typography.mono.copy(fontSize = 7.sp, fontWeight = FontWeight.Bold),
+                    color = Color(0xFF2EEEDB),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
         }
         Spacer(Modifier.height(4.dp))
         Text(
@@ -1259,7 +2078,7 @@ private fun ImportedFontPreviewCard(
 
     Column(
         modifier = Modifier
-            .width(110.dp)
+            .width(116.dp)
             .clip(RoundedCornerShape(StudioTokens.CardRadius))
             .background(if (selected) accentSoft else raised)
             .border(
@@ -1274,16 +2093,26 @@ private fun ImportedFontPreviewCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(42.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(StudioTokens.Bg)
         ) {
             Text(
-                text = "AaBb",
+                text = if (font.supportsKhmer) "អក្សរ Aa" else "AaBb",
                 maxLines = 1,
-                style = TextStyle(fontFamily = fontFamily, fontSize = 15.sp, color = Color.White),
+                style = TextStyle(fontFamily = fontFamily, fontSize = 14.sp, color = Color.White),
                 modifier = Modifier.align(Alignment.Center)
             )
+            if (font.supportsKhmer) {
+                Text(
+                    text = "KH ✓",
+                    style = typography.mono.copy(fontSize = 7.sp, fontWeight = FontWeight.Bold),
+                    color = Color(0xFF2EEEDB),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
             Icon(
                 Icons.Outlined.Close,
                 contentDescription = "Remove font",

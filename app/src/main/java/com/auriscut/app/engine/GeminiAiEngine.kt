@@ -101,7 +101,10 @@ enum class AiCaptionAudioSource(val label: String) {
 data class AiTimedCaptionCue(
     val startMs: Long,
     val endMs: Long,
-    val text: String
+    val text: String,
+    val speakerId: Int = 1,
+    val speakerLabel: String = "",
+    val emphasisWords: List<String> = emptyList()
 )
 
 data class AiCaptionGenerationResult(
@@ -724,6 +727,11 @@ object GeminiAiEngine {
         scriptHint: String = "",
         trendMode: AiCaptionTrendMode = AiCaptionTrendMode.VIRAL_TREND,
         audioSource: AiCaptionAudioSource = AiCaptionAudioSource.AUTO,
+        wordByWord: Boolean = false,
+        removeFillerWords: Boolean = true,
+        detectSpeakers: Boolean = false,
+        silenceDetection: Boolean = true,
+        autoPunctuation: Boolean = true,
         onProgress: suspend (progress: Float, stepMessage: String, activeModel: GeminiModelSpec) -> Unit,
         onModelAutoSwitched: suspend (from: GeminiModelSpec, to: GeminiModelSpec, reason: String) -> Unit
     ): Result<AiCaptionGenerationResult> = withContext(Dispatchers.IO) {
@@ -891,15 +899,32 @@ object GeminiAiEngine {
             val promptText = buildString {
                 appendLine("You are AURIScut's Studio-Grade AI Audio-to-Caption Engine (អក្សររត់តាមវីដេអូ).")
                 appendLine(attachedMediaDescription)
-                appendLine("Target caption language: $language.")
+                appendLine("Target caption language: $language (supports authentic Khmer Unicode ភាសាខ្មែរ and English).")
                 if (scriptHint.isNotBlank()) {
                     appendLine("Creator topic / lyrics hint: $scriptHint")
                 }
                 appendLine()
                 appendLine(modeInstructions)
+                if (wordByWord) {
+                    appendLine("- WORD-BY-WORD MODE: Output ultra-short 1 to 2 word cues tightly locked to each word's exact vocal timing.")
+                } else {
+                    appendLine("- SENTENCE / PHRASE MODE: Group words into natural readable phrases with automatic line breaks.")
+                }
+                if (removeFillerWords) {
+                    appendLine("- AUTO REMOVE FILLER WORDS: Omit hesitation filler sounds like 'um', 'uh', 'erm', 'ah', 'អឺ', 'អឹម'.")
+                }
+                if (silenceDetection) {
+                    appendLine("- SILENCE DETECTION: Leave silent gaps untouched; never stretch a caption across long pauses or silence.")
+                }
+                if (autoPunctuation) {
+                    appendLine("- AUTOMATIC PUNCTUATION: Add clean, natural punctuation (or Khmer ។) and clean line breaks.")
+                }
+                if (detectSpeakers) {
+                    appendLine("- SPEAKER DETECTION: Identify voice changes and assign speakerId (1, 2, 3...) for each speaker.")
+                }
                 appendLine()
                 appendLine("STRICT JSON OUTPUT RULES:")
-                appendLine("1. Return ONLY a JSON array of caption objects: [{\"startMs\": 0, \"endMs\": 1400, \"text\": \"...\"}, ...].")
+                appendLine("1. Return ONLY a JSON array of caption objects: [{\"startMs\": 0, \"endMs\": 1400, \"text\": \"...\", \"speakerId\": 1, \"emphasisWord\": \"...\"}, ...].")
                 appendLine("2. startMs and endMs MUST be INTEGER MILLISECONDS within 0..$totalDurationMs, strictly increasing, non-overlapping, with endMs > startMs.")
                 appendLine("3. Every cue must contain real words heard in the audio (or matched to the visual scenes if the clip is purely instrumental/silent).")
             }
@@ -917,6 +942,8 @@ object GeminiAiEngine {
                                 .put("startMs", JSONObject().put("type", "INTEGER"))
                                 .put("endMs", JSONObject().put("type", "INTEGER"))
                                 .put("text", JSONObject().put("type", "STRING"))
+                                .put("speakerId", JSONObject().put("type", "INTEGER"))
+                                .put("emphasisWord", JSONObject().put("type", "STRING"))
                         )
                         put("required", JSONArray().put("startMs").put("endMs").put("text"))
                     }
@@ -950,7 +977,11 @@ object GeminiAiEngine {
                 rawText = rawResponseText,
                 totalDurationMs = totalDurationMs,
                 clipStartOffsetMs = clipStartOffsetMs,
-                splitForViralTrend = (trendMode == AiCaptionTrendMode.VIRAL_TREND)
+                splitForViralTrend = (trendMode == AiCaptionTrendMode.VIRAL_TREND),
+                wordByWord = wordByWord,
+                removeFillerWords = removeFillerWords,
+                detectSpeakers = detectSpeakers,
+                isKhmerLanguage = language.equals("Khmer", ignoreCase = true)
             )
             require(parsedCues.isNotEmpty()) {
                 "Gemini returned no captions for this clip. Try switching Audio Source or adding a short topic hint."
@@ -2175,11 +2206,40 @@ object GeminiAiEngine {
         return fallback
     }
 
+    private val FILLER_WORD_REGEX = Regex(
+        """\b(um+|uh+|erm+|hmm+|ah+|er+)\b[,.]?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun cleanCaptionText(raw: String, removeFillerWords: Boolean): String {
+        var out = raw.trim()
+        if (removeFillerWords) {
+            out = out.replace(FILLER_WORD_REGEX, "")
+                .replace("អឺ...", "")
+                .replace("អឹម...", "")
+                .replace(Regex("\\s{2,}"), " ")
+                .trim()
+        }
+        return out
+    }
+
+    private data class RawParsedCue(
+        val startMs: Long,
+        val endMs: Long,
+        val text: String,
+        val speakerId: Int,
+        val emphasisWord: String
+    )
+
     private fun parseTimedCaptionsJson(
         rawText: String,
         totalDurationMs: Long,
         clipStartOffsetMs: Long,
-        splitForViralTrend: Boolean = false
+        splitForViralTrend: Boolean = false,
+        wordByWord: Boolean = false,
+        removeFillerWords: Boolean = true,
+        detectSpeakers: Boolean = false,
+        isKhmerLanguage: Boolean = false
     ): List<AiTimedCaptionCue> {
         val cleaned = stripMarkdownCodeFences(rawText)
 
@@ -2201,11 +2261,12 @@ object GeminiAiEngine {
             }
         }.getOrNull()
 
-        val rawCues = mutableListOf<Triple<Long, Long, String>>()
+        val rawCues = mutableListOf<RawParsedCue>()
         if (parsedArray != null) {
             for (i in 0 until parsedArray.length()) {
                 val item = parsedArray.optJSONObject(i) ?: continue
-                val text = (item.optString("text", "").ifBlank { item.optString("caption", "") }).trim()
+                val rawCueText = (item.optString("text", "").ifBlank { item.optString("caption", "") }).trim()
+                val text = cleanCaptionText(rawCueText, removeFillerWords)
                 if (text.isBlank()) continue
                 val startVal = parseFlexibleTimestampMs(
                     item,
@@ -2217,12 +2278,14 @@ object GeminiAiEngine {
                     listOf("endMs", "end_ms", "end", "toMs", "to"),
                     fallback = startVal + 1400L
                 )
-                rawCues.add(Triple(startVal, endVal, text))
+                val speakerId = item.optInt("speakerId", 1).coerceIn(1, 6)
+                val emphasisWord = item.optString("emphasisWord", "").trim()
+                rawCues.add(RawParsedCue(startVal, endVal, text, speakerId, emphasisWord))
             }
         }
 
         // Auto-detect if Gemini returned timestamps in seconds instead of milliseconds
-        val maxObservedEnd = rawCues.maxOfOrNull { maxOf(it.first, it.second) } ?: 0L
+        val maxObservedEnd = rawCues.maxOfOrNull { maxOf(it.startMs, it.endMs) } ?: 0L
         val scaleFactor = if (rawCues.size >= 2 && totalDurationMs >= 3_000L && maxObservedEnd in 1L..((totalDurationMs / 1000L) + 10L)) {
             1000L
         } else {
@@ -2230,46 +2293,86 @@ object GeminiAiEngine {
         }
 
         val normalized = mutableListOf<AiTimedCaptionCue>()
-        val sortedRaw = rawCues.sortedBy { it.first }
+        val sortedRaw = rawCues.sortedBy { it.startMs }
         var prevEndLocal = 0L
-        for ((sRaw, eRaw, txt) in sortedRaw) {
-            val sScaled = (sRaw * scaleFactor).coerceIn(0L, (totalDurationMs - 400L).coerceAtLeast(0L))
-            val sFinal = maxOf(sScaled, prevEndLocal).coerceAtMost((totalDurationMs - 350L).coerceAtLeast(0L))
-            val eScaled = (eRaw * scaleFactor).coerceAtMost(totalDurationMs)
-            val eFinal = maxOf(eScaled, sFinal + 420L).coerceAtMost(totalDurationMs)
+        for (cue in sortedRaw) {
+            val sScaled = (cue.startMs * scaleFactor).coerceIn(0L, (totalDurationMs - 320L).coerceAtLeast(0L))
+            val sFinal = maxOf(sScaled, prevEndLocal).coerceAtMost((totalDurationMs - 280L).coerceAtLeast(0L))
+            val eScaled = (cue.endMs * scaleFactor).coerceAtMost(totalDurationMs)
+            val eFinal = maxOf(eScaled, sFinal + 340L).coerceAtMost(totalDurationMs)
             prevEndLocal = eFinal
 
-            // In Viral Trend mode, split overly long 7+ word lines into snappy 3-4 word karaoke bursts
-            val words = txt.split(Regex("\\s+")).filter { it.isNotBlank() }
-            if (splitForViralTrend && words.size >= 7 && (eFinal - sFinal) >= 1_400L) {
-                val chunks = words.chunked(3)
-                val chunkDur = ((eFinal - sFinal) / chunks.size).coerceAtLeast(420L)
-                var cur = sFinal
-                chunks.forEachIndexed { idx, chunkWords ->
-                    val chunkEnd = if (idx == chunks.lastIndex) eFinal else (cur + chunkDur).coerceAtMost(eFinal)
+            val speakerLabel = if (detectSpeakers) {
+                if (isKhmerLanguage) "អ្នកនិយាយទី ${cue.speakerId}" else "Speaker ${cue.speakerId}"
+            } else ""
+
+            val words = cue.text.split(Regex("\\s+")).filter { it.isNotBlank() }
+            val inferredEmphasis = buildList {
+                if (cue.emphasisWord.isNotBlank()) add(cue.emphasisWord)
+                words.filter { w -> w.length >= 5 && (w == w.uppercase() || w.endsWith("!") || w.endsWith("?")) }
+                    .forEach { add(it.trim(',', '.', '!', '?')) }
+                if (isEmpty() && words.isNotEmpty()) {
+                    add(words.maxByOrNull { it.length }?.trim(',', '.', '!', '?').orEmpty())
+                }
+            }.filter { it.isNotBlank() }.distinct()
+
+            when {
+                wordByWord && words.size >= 2 && (eFinal - sFinal) >= 500L -> {
+                    val chunks = words.chunked(1)
+                    val chunkDur = ((eFinal - sFinal) / chunks.size).coerceAtLeast(240L)
+                    var cur = sFinal
+                    chunks.forEachIndexed { idx, chunkWords ->
+                        val chunkEnd = if (idx == chunks.lastIndex) eFinal else (cur + chunkDur).coerceAtMost(eFinal)
+                        normalized.add(
+                            AiTimedCaptionCue(
+                                startMs = clipStartOffsetMs + cur,
+                                endMs = clipStartOffsetMs + chunkEnd.coerceAtLeast(cur + 220L),
+                                text = chunkWords.joinToString(" "),
+                                speakerId = cue.speakerId,
+                                speakerLabel = speakerLabel,
+                                emphasisWords = inferredEmphasis
+                            )
+                        )
+                        cur = chunkEnd
+                    }
+                }
+                splitForViralTrend && words.size >= 7 && (eFinal - sFinal) >= 1_400L -> {
+                    val chunks = words.chunked(3)
+                    val chunkDur = ((eFinal - sFinal) / chunks.size).coerceAtLeast(420L)
+                    var cur = sFinal
+                    chunks.forEachIndexed { idx, chunkWords ->
+                        val chunkEnd = if (idx == chunks.lastIndex) eFinal else (cur + chunkDur).coerceAtMost(eFinal)
+                        normalized.add(
+                            AiTimedCaptionCue(
+                                startMs = clipStartOffsetMs + cur,
+                                endMs = clipStartOffsetMs + chunkEnd.coerceAtLeast(cur + 350L),
+                                text = chunkWords.joinToString(" "),
+                                speakerId = cue.speakerId,
+                                speakerLabel = speakerLabel,
+                                emphasisWords = inferredEmphasis
+                            )
+                        )
+                        cur = chunkEnd
+                    }
+                }
+                else -> {
                     normalized.add(
                         AiTimedCaptionCue(
-                            startMs = clipStartOffsetMs + cur,
-                            endMs = clipStartOffsetMs + chunkEnd.coerceAtLeast(cur + 350L),
-                            text = chunkWords.joinToString(" ")
+                            startMs = clipStartOffsetMs + sFinal,
+                            endMs = clipStartOffsetMs + eFinal,
+                            text = cue.text,
+                            speakerId = cue.speakerId,
+                            speakerLabel = speakerLabel,
+                            emphasisWords = inferredEmphasis
                         )
                     )
-                    cur = chunkEnd
                 }
-            } else {
-                normalized.add(
-                    AiTimedCaptionCue(
-                        startMs = clipStartOffsetMs + sFinal,
-                        endMs = clipStartOffsetMs + eFinal,
-                        text = txt
-                    )
-                )
             }
         }
 
         if (normalized.isEmpty()) {
             val lines = cleaned.lines()
-                .map { it.trim().removePrefix("- ").removePrefix("* ").trim('"') }
+                .map { cleanCaptionText(it.trim().removePrefix("- ").removePrefix("* ").trim('"'), removeFillerWords) }
                 .filter { it.isNotBlank() && !it.startsWith("{") && !it.startsWith("[") && !it.startsWith("]") }
             if (lines.isNotEmpty()) {
                 val segDur = (totalDurationMs / lines.size).coerceIn(900L, 3_500L)

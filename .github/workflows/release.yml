@@ -230,13 +230,13 @@ jobs:
             ## AURIScut v${{ steps.version.outputs.version }}
 
             ### What's New
-            - **Gemini Token Balance & Limit Guard (DataStore)**: Persistent `GeminiTokenBudgetStore` tracking remaining token balance, input/output consumption, configurable limit presets (`50K`, `250K`, `1M`, `2M`), automatic UTC daily reset, and pre-call API call blocking when your token limit is reached
-            - **Live Gemini AI Studio & Model Discovery**: Full paginated model sync from your verified Gemini API key, automatic Pro vs. Free tier detection, AI Timed Video Captions (អក្សររត់តាមវីដេអូ), AI Caption Translator, Mini Task Overlay, and automatic 429 model fallback
-            - **Pro Creator Editing Suite**: Interactive Velocity Speed Curve Editor, GPU Chroma Key (Green/Blue Screen), 8-Channel HSL Selective Color & Adobe `.cube` 3D LUT Color Grading, and On-Device Auto-Cut Silences
-            - **Audio Fade Studio & Segment Trimmer**: Fade-In / Fade-Out envelopes, interactive waveform segment trimming, and exact YouTube & TikTok audio importing
+            - **Pro Text & AI Captions Studio (Khmer 🇰🇭 & English)**: Smart AI Subtitle Generator with Word-by-Word & Sentence modes, Speaker Detection with Multiple Speaker Colors, Auto Filler-Word Removal, Silence Detection, Auto Punctuation, Khmer ↔ English 1-tap translation, and SRT / ASS / TXT import & export
+            - **500+ Font Styles Library & Live Font Preview Studio**: 500 curated font styles across 10 categories (11 authentic bundled Khmer Unicode fonts + 39 English fonts), interactive "Mey Astra" Live Font Preview Studio, Font Pairings, Favorites, Recently Used, and `.TTF` / `.OTF` / `.WOFF` custom font import with Khmer glyph detection
+            - **Speech-Reactive Kinetic Text & 3D Typography**: Word Sync, Karaoke Color Fill, Pop-Up Words, Bouncing Ball Lyrics, Voice Shake, Follow Voice, Dynamic Position, Emphasis Scaling, Rolling 3D, 3D Text Extrusion, Neon Glow, Gradient Fill, Text Reflection, and Curved Arc text
+            - **Export Complete Before / After Comparison & Portrait Scaling Fix**: Interactive draggable Before/After split wipe on Export Complete and full-frame portrait video rendering
 
             ### Improvements
-            - `versionCode = 15`, `versionName = 2.3.0`
+            - `versionCode = 16`, `versionName = 2.4.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

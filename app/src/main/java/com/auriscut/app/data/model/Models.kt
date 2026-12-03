@@ -476,6 +476,19 @@ enum class BlendMode(val label: String) {
     EXCLUSION("Exclusion")
 }
 
+enum class TextFillMode(val label: String) {
+    SOLID("Solid"),
+    GRADIENT("Gradient"),
+    VIDEO_MASK("Video Mask")
+}
+
+enum class TextAnimLoopMode(val label: String) {
+    IN("In"),
+    OUT("Out"),
+    LOOP("Loop"),
+    FOLLOW_VOICE("Follow Voice")
+}
+
 data class TextClipData(
     val text: String = "Double tap to edit",
     val fontFamily: String = "Sans",
@@ -486,6 +499,8 @@ data class TextClipData(
     val isItalic: Boolean = false,
     val isAllCaps: Boolean = false,
     val color: Long = 0xFFFFFFFF,
+    val secondaryColor: Long = 0xFF2EEEDB,
+    val fillMode: TextFillMode = TextFillMode.SOLID,
     val backgroundColor: Long = 0x00000000,
     val alignment: TextAlignment = TextAlignment.CENTER,
     val outlineColor: Long = 0xFF000000,
@@ -494,19 +509,38 @@ data class TextClipData(
     val shadowDx: Float = 2f,
     val shadowDy: Float = 2f,
     val shadowRadius: Float = 4f,
+    val glowColor: Long = 0xFF2EEEDB,
+    val glowIntensity: Float = 0f,
+    val depth3d: Float = 0f,
+    val depth3dColor: Long = 0xFF1A103C,
+    val reflectionEnabled: Boolean = false,
+    val reflectionAlpha: Float = 0.35f,
+    val curveAngle: Float = 0f,
+    val textOpacity: Float = 1f,
     val letterSpacing: Float = 0f,
     val lineHeight: Float = 1.2f,
+    val lineSpacing: Float = 1.0f,
     val animation: TextAnimation = TextAnimation.NONE,
+    val animLoopMode: TextAnimLoopMode = TextAnimLoopMode.IN,
     val isVertical: Boolean = false,
     val isCurved: Boolean = false,
     val wordHighlightEnabled: Boolean = false,
-    val captionStyle: CaptionStyle = CaptionStyle.CLEAN
+    val captionStyle: CaptionStyle = CaptionStyle.CLEAN,
+    val speakerId: Int = 1,
+    val speakerLabel: String = "",
+    val emphasisWords: List<String> = emptyList(),
+    val dynamicPositionEnabled: Boolean = false,
+    val followObjectTracking: Boolean = false
 )
 
 enum class CaptionStyle(val label: String) {
     CLEAN("Clean"),
     BOLD("Bold"),
-    OUTLINE("Outline")
+    OUTLINE("Outline"),
+    HORMOZI("Hormozi"),
+    KARAOKE("Karaoke"),
+    NEON_GLOW("Neon Glow"),
+    SPEAKER_TAG("Speaker Tag")
 }
 
 data class CaptionStylePreset(
@@ -523,12 +557,21 @@ data class CaptionStylePreset(
 enum class TextAlignment { LEFT, CENTER, RIGHT }
 enum class TextAnimation(val label: String) {
     NONE("None"),
+    WORD_SYNC("Word Sync"),
+    KARAOKE("Karaoke Fill"),
+    POP_UP_WORDS("Pop-up Words"),
+    BOUNCE("Bounce"),
+    SHAKE("Voice Shake"),
+    ZOOM("Zoom In"),
+    TYPEWRITER("Typewriter"),
+    FOLLOW_VOICE("Follow Voice"),
+    DYNAMIC_POS("Dynamic Pos"),
+    EMPHASIS("Emphasis"),
+    BOUNCING_BALL("Bouncing Ball"),
+    ROLLING_3D("Rolling 3D"),
     FADE_IN("Fade In"),
     SLIDE_UP("Slide Up"),
-    SLIDE_DOWN("Slide Down"),
-    TYPEWRITER("Typewriter"),
-    BOUNCE("Bounce"),
-    ZOOM("Zoom")
+    SLIDE_DOWN("Slide Down")
 }
 
 // ── Project Settings ───────────────────────────────────────────────────────────

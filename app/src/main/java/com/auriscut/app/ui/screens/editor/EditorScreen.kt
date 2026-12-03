@@ -580,6 +580,12 @@ fun EditorScreen(
                                 clipboard.setText(AnnotatedString(srt))
                             }
                         },
+                        onExportSubtitleFormat = { format ->
+                            val out = viewModel.exportSubtitles(format)
+                            if (out.isNotBlank()) {
+                                clipboard.setText(AnnotatedString(out))
+                            }
+                        },
                         hasGeminiApiKey = uiState.hasGeminiApiKey,
                         activeGeminiModelName = activeModel.displayName,
                         autoSwitchEnabled = uiState.autoSwitchGeminiModel,
@@ -591,8 +597,25 @@ fun EditorScreen(
                                 audioSource = audioSource
                             )
                         },
+                        onGenerateAiVideoCaptionsPro = { trendMode, audioSource, wordByWord, removeFillers, detectSpeakers, silenceDetect, autoPunct, anim ->
+                            viewModel.generateAiTimedCaptionsFromVideo(
+                                style = captionStyleDraft,
+                                wordHighlight = captionWordHighlightDraft,
+                                trendMode = trendMode,
+                                audioSource = audioSource,
+                                wordByWord = wordByWord,
+                                removeFillerWords = removeFillers,
+                                detectSpeakers = detectSpeakers,
+                                silenceDetection = silenceDetect,
+                                autoPunctuation = autoPunct,
+                                animation = anim
+                            )
+                        },
                         onTranslateAiCaptions = {
                             viewModel.translateExistingCaptionsWithAi(uiState.captionLanguage)
+                        },
+                        onTranslateKhmerEnglish = {
+                            viewModel.toggleKhmerEnglishTranslation()
                         },
                         onSwitchNextGeminiModel = {
                             viewModel.switchToNextGeminiModel()

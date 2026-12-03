@@ -66,7 +66,7 @@ val CAPTION_LANGUAGES = listOf(
     "Vietnamese"
 )
 
-// ── 1. Captions Form Sheet Body ───────────────────────────────────────────────
+// ── 1. Pro AI Captions Studio Sheet Body ──────────────────────────────────────
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptionsFormSheetBody(
@@ -85,11 +85,23 @@ fun CaptionsFormSheetBody(
     onDeleteSavedPreset: (String) -> Unit,
     onImportSrt: () -> Unit,
     onCopySrt: () -> Unit,
+    onExportSubtitleFormat: ((com.auriscut.app.engine.SubtitleExportFormat) -> Unit)? = null,
     hasGeminiApiKey: Boolean = false,
     activeGeminiModelName: String = "",
     autoSwitchEnabled: Boolean = true,
     onGenerateAiVideoCaptions: ((com.auriscut.app.engine.AiCaptionTrendMode, com.auriscut.app.engine.AiCaptionAudioSource) -> Unit)? = null,
+    onGenerateAiVideoCaptionsPro: ((
+        trendMode: com.auriscut.app.engine.AiCaptionTrendMode,
+        audioSource: com.auriscut.app.engine.AiCaptionAudioSource,
+        wordByWord: Boolean,
+        removeFillerWords: Boolean,
+        detectSpeakers: Boolean,
+        silenceDetection: Boolean,
+        autoPunctuation: Boolean,
+        animation: TextAnimation
+    ) -> Unit)? = null,
     onTranslateAiCaptions: (() -> Unit)? = null,
+    onTranslateKhmerEnglish: (() -> Unit)? = null,
     onSwitchNextGeminiModel: (() -> Unit)? = null
 ) {
     val colors = AURIScutTheme.colors
@@ -103,9 +115,15 @@ fun CaptionsFormSheetBody(
 
     var showSaveStyleInput by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
+    var wordByWordMode by remember { mutableStateOf(false) }
+    var removeFillerWords by remember { mutableStateOf(true) }
+    var detectSpeakers by remember { mutableStateOf(false) }
+    var silenceDetection by remember { mutableStateOf(true) }
+    var autoPunctuation by remember { mutableStateOf(true) }
+    var selectedCaptionAnim by remember { mutableStateOf(TextAnimation.WORD_SYNC) }
 
     // ── STRICT KEY-GATE: Show AI Timed Running Video Captions (អក្សររត់តាមវីដេអូ) ONLY when user has input Gemini API Key ──
-    if (hasGeminiApiKey && onGenerateAiVideoCaptions != null) {
+    if (hasGeminiApiKey && (onGenerateAiVideoCaptions != null || onGenerateAiVideoCaptionsPro != null)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -134,12 +152,12 @@ fun CaptionsFormSheetBody(
                     )
                     Column {
                         Text(
-                            text = "AI Timed Video Captions (អក្សររត់តាមវីដេអូ)",
+                            text = "AI Captions · Smart Subtitle Generator (អក្សររត់តាមវីដេអូ)",
                             style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                             color = textCol
                         )
                         Text(
-                            text = "Model: ${activeGeminiModelName.ifBlank { "Gemini Flash" }} · ${if (autoSwitchEnabled) "Auto-Switch ON (អស់ token)" else "Manual model"}",
+                            text = "Model: ${activeGeminiModelName.ifBlank { "Gemini Flash" }} · Khmer 🇰🇭 & English · ${if (autoSwitchEnabled) "Auto-Switch ON" else "Manual"}",
                             style = typography.caption,
                             color = muted
                         )
@@ -188,21 +206,166 @@ fun CaptionsFormSheetBody(
                 onSelect = { sheetAudioSource = it }
             )
 
+            // Word-by-Word vs Sentence-by-Sentence + Smart AI Detection toggles
+            Text("AI Generation Controls", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = muted)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "Word-by-Word" to wordByWordMode,
+                    "Sentence Mode" to !wordByWordMode
+                ).forEach { (modeLabel, isSelected) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) accent else raised)
+                            .border(1.dp, if (isSelected) accent else line, RoundedCornerShape(8.dp))
+                            .clickable { wordByWordMode = (modeLabel == "Word-by-Word") }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = modeLabel,
+                            style = typography.labelSmall.copy(fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium),
+                            color = if (isSelected) colors.onAccent else textCol
+                        )
+                    }
+                }
+
+                // Multi-Speaker Detection chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (detectSpeakers) accentSoft else raised)
+                        .border(1.dp, if (detectSpeakers) accent else line, RoundedCornerShape(8.dp))
+                        .clickable { detectSpeakers = !detectSpeakers }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (detectSpeakers) "Speaker Colors: ON" else "Speaker Detection",
+                        style = typography.labelSmall.copy(fontWeight = if (detectSpeakers) FontWeight.Bold else FontWeight.Medium),
+                        color = if (detectSpeakers) accent else textCol
+                    )
+                }
+
+                // Auto Remove Filler Words chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (removeFillerWords) accentSoft else raised)
+                        .border(1.dp, if (removeFillerWords) accent else line, RoundedCornerShape(8.dp))
+                        .clickable { removeFillerWords = !removeFillerWords }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (removeFillerWords) "Strip Fillers ✓" else "Keep Fillers",
+                        style = typography.labelSmall.copy(fontWeight = if (removeFillerWords) FontWeight.Bold else FontWeight.Medium),
+                        color = if (removeFillerWords) accent else textCol
+                    )
+                }
+
+                // Silence Detection chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (silenceDetection) accentSoft else raised)
+                        .border(1.dp, if (silenceDetection) accent else line, RoundedCornerShape(8.dp))
+                        .clickable { silenceDetection = !silenceDetection }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (silenceDetection) "Silence Detect ✓" else "Silence Detect",
+                        style = typography.labelSmall.copy(fontWeight = if (silenceDetection) FontWeight.Bold else FontWeight.Medium),
+                        color = if (silenceDetection) accent else textCol
+                    )
+                }
+
+                // Auto Punctuation & Line Breaks chip
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (autoPunctuation) accentSoft else raised)
+                        .border(1.dp, if (autoPunctuation) accent else line, RoundedCornerShape(8.dp))
+                        .clickable { autoPunctuation = !autoPunctuation }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (autoPunctuation) "Auto Punctuation ✓" else "Auto Punctuation",
+                        style = typography.labelSmall.copy(fontWeight = if (autoPunctuation) FontWeight.Bold else FontWeight.Medium),
+                        color = if (autoPunctuation) accent else textCol
+                    )
+                }
+            }
+
+            // Text-Following-Video Animation Selector
+            Text("Text-Following-Voice Animation", style = typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = muted)
+            StudioChipGroup(
+                items = listOf(
+                    TextAnimation.WORD_SYNC,
+                    TextAnimation.KARAOKE,
+                    TextAnimation.POP_UP_WORDS,
+                    TextAnimation.BOUNCING_BALL,
+                    TextAnimation.BOUNCE,
+                    TextAnimation.SHAKE,
+                    TextAnimation.ZOOM,
+                    TextAnimation.TYPEWRITER,
+                    TextAnimation.FOLLOW_VOICE,
+                    TextAnimation.DYNAMIC_POS,
+                    TextAnimation.EMPHASIS,
+                    TextAnimation.ROLLING_3D
+                ),
+                selectedItem = selectedCaptionAnim,
+                labelOf = { it.label },
+                onSelect = { selectedCaptionAnim = it }
+            )
+
             StudioActionButton(
                 text = "AI Generate ${sheetTrendMode.label} ($captionLanguage)",
                 icon = Icons.Outlined.AutoAwesome,
                 variant = StudioButtonVariant.PRIMARY,
-                onClick = { onGenerateAiVideoCaptions(sheetTrendMode, sheetAudioSource) },
+                onClick = {
+                    if (onGenerateAiVideoCaptionsPro != null) {
+                        onGenerateAiVideoCaptionsPro(
+                            sheetTrendMode,
+                            sheetAudioSource,
+                            wordByWordMode,
+                            removeFillerWords,
+                            detectSpeakers,
+                            silenceDetection,
+                            autoPunctuation,
+                            selectedCaptionAnim
+                        )
+                    } else {
+                        onGenerateAiVideoCaptions?.invoke(sheetTrendMode, sheetAudioSource)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().testTag("captions_ai_generate_video_button")
             )
-            if (onTranslateAiCaptions != null) {
-                StudioActionButton(
-                    text = "AI Translate Existing Captions → $captionLanguage",
-                    icon = Icons.Outlined.Translate,
-                    variant = StudioButtonVariant.SECONDARY,
-                    onClick = onTranslateAiCaptions,
-                    modifier = Modifier.fillMaxWidth().testTag("captions_ai_translate_button")
-                )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onTranslateKhmerEnglish != null) {
+                    StudioActionButton(
+                        text = "Khmer 🇰🇭 ↔ English",
+                        icon = Icons.Outlined.SwapHoriz,
+                        variant = StudioButtonVariant.SECONDARY,
+                        onClick = onTranslateKhmerEnglish,
+                        modifier = Modifier.weight(1f).testTag("captions_khmer_english_translate_button")
+                    )
+                }
+                if (onTranslateAiCaptions != null) {
+                    StudioActionButton(
+                        text = "Translate → $captionLanguage",
+                        icon = Icons.Outlined.Translate,
+                        variant = StudioButtonVariant.SECONDARY,
+                        onClick = onTranslateAiCaptions,
+                        modifier = Modifier.weight(1f).testTag("captions_ai_translate_button")
+                    )
+                }
             }
         }
     }
@@ -232,7 +395,7 @@ fun CaptionsFormSheetBody(
     StudioTextField(
         value = linesText,
         onValueChange = onLinesChange,
-        label = "Caption lines (one cue per line)",
+        label = "Caption lines (Khmer & English — one cue per line)",
         placeholder = "Paste or type lines — each line becomes a timed caption pill",
         singleLine = false,
         minLines = 3,
@@ -242,15 +405,15 @@ fun CaptionsFormSheetBody(
 
     // Word-by-Word Highlight switch
     StudioSwitchRow(
-        title = "Word-by-word highlight",
-        subtitle = "Active word turns soft blue while playing",
+        title = "Word-by-word highlight & voice sync",
+        subtitle = "Active word highlights and animates in sync with speech",
         checked = wordHighlight,
         onCheckedChange = onWordHighlightChange,
         modifier = Modifier.testTag("captions_word_highlight_switch")
     )
 
-    // Style chips: Clean, Bold, Outline + "Save style" chip
-    Text("Style", style = typography.labelMedium, color = muted)
+    // Style chips: Clean, Bold, Outline, Hormozi, Karaoke, Neon Glow, Speaker + "Save style" chip
+    Text("Caption Style", style = typography.labelMedium, color = muted)
     StudioChipGroup(
         items = CaptionStyle.entries,
         selectedItem = selectedStyle,
@@ -285,7 +448,7 @@ fun CaptionsFormSheetBody(
             StudioTextField(
                 value = presetNameInput,
                 onValueChange = { presetNameInput = it },
-                placeholder = "Preset name (e.g. Vlog clean)",
+                placeholder = "Preset name (e.g. Hormozi Khmer)",
                 modifier = Modifier.weight(1f).testTag("captions_preset_name_input")
             )
             StudioActionButton(
@@ -332,25 +495,54 @@ fun CaptionsFormSheetBody(
         }
     }
 
-    // SRT import & copy
+    // Import & Export SRT, ASS, TXT
+    Text("Import & Export Subtitles (SRT · ASS · TXT)", style = typography.labelMedium, color = muted)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         StudioActionButton(
-            text = "Import SRT",
+            text = "Import SRT / ASS / TXT",
             icon = Icons.Outlined.UploadFile,
             variant = StudioButtonVariant.SECONDARY,
             onClick = onImportSrt,
             modifier = Modifier.weight(1f)
         )
         StudioActionButton(
-            text = "Copy SRT",
+            text = "Export SRT",
             icon = Icons.Outlined.ContentCopy,
             variant = StudioButtonVariant.SECONDARY,
-            onClick = onCopySrt,
+            onClick = {
+                if (onExportSubtitleFormat != null) {
+                    onExportSubtitleFormat(com.auriscut.app.engine.SubtitleExportFormat.SRT)
+                } else {
+                    onCopySrt()
+                }
+            },
             modifier = Modifier.weight(1f)
         )
+    }
+
+    if (onExportSubtitleFormat != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StudioActionButton(
+                text = "Export ASS",
+                icon = Icons.Outlined.Subtitles,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = { onExportSubtitleFormat(com.auriscut.app.engine.SubtitleExportFormat.ASS) },
+                modifier = Modifier.weight(1f)
+            )
+            StudioActionButton(
+                text = "Export TXT",
+                icon = Icons.Outlined.Description,
+                variant = StudioButtonVariant.SECONDARY,
+                onClick = { onExportSubtitleFormat(com.auriscut.app.engine.SubtitleExportFormat.TXT) },
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 
     StudioHintLine("Tap any caption clip on the timeline to reopen this sheet. Tap Apply to commit changes.")

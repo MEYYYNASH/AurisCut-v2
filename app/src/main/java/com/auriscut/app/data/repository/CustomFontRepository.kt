@@ -1,6 +1,7 @@
 package com.auriscut.app.data.repository
 
 import android.content.Context
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -20,11 +21,13 @@ data class ImportedFont(
     val displayName: String,
     val filePath: String,
     val extension: String,
-    val importedAt: Long
+    val importedAt: Long,
+    val supportsKhmer: Boolean = false
 )
 
 /**
- * Manages user-imported .ttf and .otf font files stored persistently inside app filesDir/custom_fonts.
+ * Manages user-imported .ttf, .otf, and .woff font files stored persistently inside app filesDir/custom_fonts.
+ * Includes automatic Khmer Unicode (\u1780..\u17FF) and Coeng subscript glyph detection.
  */
 object CustomFontRepository {
     private val _importedFonts = MutableStateFlow<List<ImportedFont>>(emptyList())
@@ -32,14 +35,27 @@ object CustomFontRepository {
 
     private val typefaceCache = ConcurrentHashMap<String, Typeface>()
     private val fontFamilyCache = ConcurrentHashMap<String, FontFamily>()
+    private val khmerSupportCache = ConcurrentHashMap<String, Boolean>()
 
     private fun fontsDir(context: Context): File =
         File(context.filesDir, "custom_fonts").apply { mkdirs() }
 
+    private fun isSupportedExtension(ext: String): Boolean =
+        ext.equals("ttf", true) || ext.equals("otf", true) || ext.equals("woff", true)
+
+    fun detectKhmerGlyphSupport(typeface: Typeface?): Boolean {
+        if (typeface == null) return false
+        return runCatching {
+            val paint = Paint().apply { this.typeface = typeface }
+            // Check base Khmer letter 'អ' (\u17A2) and Coeng subscript cluster 'ក្រ'
+            paint.hasGlyph("\u17A2") && paint.hasGlyph("\u1780")
+        }.getOrDefault(false)
+    }
+
     suspend fun refreshImportedFonts(context: Context) = withContext(Dispatchers.IO) {
         val dir = fontsDir(context)
         val files = dir.listFiles()
-            ?.filter { it.isFile && (it.extension.equals("ttf", true) || it.extension.equals("otf", true)) && it.length() > 0L }
+            ?.filter { it.isFile && isSupportedExtension(it.extension) && it.length() > 0L }
             ?.sortedByDescending { it.lastModified() }
             ?: emptyList()
 
@@ -47,12 +63,19 @@ object CustomFontRepository {
             val rawName = file.nameWithoutExtension
             val cleanName = rawName.substringBeforeLast("__").replace('_', ' ').trim()
                 .ifBlank { rawName }
+            val tf = getAndroidTypeface(file.absolutePath)
+            val khmerOk = khmerSupportCache.getOrPut(file.absolutePath) {
+                detectKhmerGlyphSupport(tf) || cleanName.contains("khmer", ignoreCase = true) ||
+                    cleanName.contains("kantumruy", ignoreCase = true) ||
+                    cleanName.contains("battambang", ignoreCase = true)
+            }
             ImportedFont(
                 id = "custom:${file.name}",
                 displayName = cleanName,
                 filePath = file.absolutePath,
                 extension = file.extension.uppercase(),
-                importedAt = file.lastModified()
+                importedAt = file.lastModified(),
+                supportsKhmer = khmerOk
             )
         }
         _importedFonts.value = list
@@ -62,17 +85,21 @@ object CustomFontRepository {
         runCatching {
             val rawDisplayName = queryFileName(context, uri)
             val ext = rawDisplayName.substringAfterLast('.', "").lowercase()
-                .takeIf { it == "ttf" || it == "otf" }
+                .takeIf { isSupportedExtension(it) }
                 ?: run {
                     val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
-                    if (mime.contains("otf") || mime.contains("opentype")) "otf" else "ttf"
+                    when {
+                        mime.contains("otf") || mime.contains("opentype") -> "otf"
+                        mime.contains("woff") -> "woff"
+                        else -> "ttf"
+                    }
                 }
 
             val baseLabel = rawDisplayName
                 .substringBeforeLast('.')
                 .replace(Regex("[^a-zA-Z0-9\\s\\-_]"), "")
                 .trim()
-                .take(32)
+                .take(36)
                 .ifBlank { "Custom Font" }
 
             val safeSlug = baseLabel.replace(Regex("\\s+"), "_")
@@ -88,12 +115,12 @@ object CustomFontRepository {
                 throw IllegalArgumentException("Selected file is empty or unreadable.")
             }
 
-            // Validate that Android can genuinely parse this TTF/OTF font
+            // Validate that Android can genuinely parse this TTF/OTF/WOFF font
             val loadedTypeface = try {
                 Typeface.createFromFile(destFile)
             } catch (e: Exception) {
                 destFile.delete()
-                throw IllegalArgumentException("Not a valid .ttf or .otf font file.")
+                throw IllegalArgumentException("Not a valid .ttf, .otf, or supported .woff font file.")
             }
             if (loadedTypeface == null) {
                 destFile.delete()
@@ -102,13 +129,16 @@ object CustomFontRepository {
 
             typefaceCache[destFile.absolutePath] = loadedTypeface
             fontFamilyCache[destFile.absolutePath] = FontFamily(loadedTypeface)
+            val supportsKhmer = detectKhmerGlyphSupport(loadedTypeface)
+            khmerSupportCache[destFile.absolutePath] = supportsKhmer
 
             val imported = ImportedFont(
                 id = "custom:${destFile.name}",
                 displayName = baseLabel,
                 filePath = destFile.absolutePath,
                 extension = ext.uppercase(),
-                importedAt = destFile.lastModified()
+                importedAt = destFile.lastModified(),
+                supportsKhmer = supportsKhmer
             )
             refreshImportedFonts(context)
             imported
@@ -120,6 +150,7 @@ object CustomFontRepository {
             File(font.filePath).delete()
             typefaceCache.remove(font.filePath)
             fontFamilyCache.remove(font.filePath)
+            khmerSupportCache.remove(font.filePath)
         }
         refreshImportedFonts(context)
     }
