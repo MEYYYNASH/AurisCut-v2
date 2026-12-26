@@ -53,16 +53,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.auriscut.app.ui.theme.AURIScutTheme
 import kotlinx.coroutines.launch
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 enum class LiquidTabIconType {
     HOME,
-    SEARCH,
-    LIBRARY,
-    PROFILE
+    PROJECTS,
+    TEMPLATES,
+    SETTINGS
 }
 
 data class LiquidNavTab(
@@ -73,17 +76,17 @@ data class LiquidNavTab(
 )
 
 val AurisLiquidNavTabs = listOf(
-    LiquidNavTab(route = "home",      label = "Home",    testTag = "nav_home",      iconType = LiquidTabIconType.HOME),
-    LiquidNavTab(route = "projects",  label = "Search",  testTag = "nav_projects",  iconType = LiquidTabIconType.SEARCH),
-    LiquidNavTab(route = "templates", label = "Library", testTag = "nav_templates", iconType = LiquidTabIconType.LIBRARY),
-    LiquidNavTab(route = "settings",  label = "Profile", testTag = "nav_settings",  iconType = LiquidTabIconType.PROFILE)
+    LiquidNavTab(route = "home",      label = "Home",      testTag = "nav_home",      iconType = LiquidTabIconType.HOME),
+    LiquidNavTab(route = "projects",  label = "Projects",  testTag = "nav_projects",  iconType = LiquidTabIconType.PROJECTS),
+    LiquidNavTab(route = "templates", label = "Templates", testTag = "nav_templates", iconType = LiquidTabIconType.TEMPLATES),
+    LiquidNavTab(route = "settings",  label = "Settings",  testTag = "nav_settings",  iconType = LiquidTabIconType.SETTINGS)
 )
 
 /**
  * Liquid-Glass Mobile Bottom Navigation Bar:
  * - Floating pill bar, centered, 18.dp above bottom safe area.
  * - Width: 92% of screen, max 380.dp. Height: 68.dp. Fully rounded (40.dp radius). 6.dp inner padding.
- * - 4 equal tabs: Home, Search, Library, Profile. Each has a custom outline icon (24.dp, 1.8.dp stroke, round caps)
+ * - 4 equal tabs: Home, Projects, Templates, Settings. Each has a custom outline icon (24.dp, 1.8.dp stroke, round caps)
  *   and an 11.sp label below it.
  * - Glass "lens" sits behind the active tab: width of one tab, 12.dp shorter than bar (56.dp), 34.dp radius.
  * - Continuous finger-tracking drag + tap pickup with 1.2x lens growth, 1.035x/1.06x bar scale, rubber-band
@@ -743,8 +746,8 @@ fun AURISBottomNavBar(
                                     )
                                 }
 
-                                // Optional update dot on Profile tab
-                                if (tab.iconType == LiquidTabIconType.PROFILE && hasUpdateBadge) {
+                                // Optional update dot on Settings tab
+                                if (tab.iconType == LiquidTabIconType.SETTINGS && hasUpdateBadge) {
                                     Canvas(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
@@ -780,7 +783,7 @@ fun AURISBottomNavBar(
 }
 
 /**
- * Custom 24.dp outline icons with 1.8.dp stroke and round caps/joins for Home, Search, Library, Profile.
+ * Custom 24.dp outline icons with 1.8.dp stroke and round caps/joins for Home, Projects, Templates, Settings.
  */
 private fun DrawScope.drawLiquidTabOutlineIcon(
     type: LiquidTabIconType,
@@ -823,109 +826,108 @@ private fun DrawScope.drawLiquidTabOutlineIcon(
             drawPath(path = doorPath, color = color, style = stroke)
         }
 
-        LiquidTabIconType.SEARCH -> {
-            val center = Offset(w * 0.44f, h * 0.44f)
-            val radius = w * 0.26f
-            if (proximity > 0.2f) {
-                drawCircle(
-                    color = color.copy(alpha = 0.12f * proximity),
-                    radius = radius,
-                    center = center
-                )
+        LiquidTabIconType.PROJECTS -> {
+            // Video project folder with subtle play glyph
+            val folderPath = Path().apply {
+                moveTo(w * 0.14f, h * 0.26f)
+                quadraticTo(w * 0.14f, h * 0.20f, w * 0.20f, h * 0.20f)
+                lineTo(w * 0.40f, h * 0.20f)
+                lineTo(w * 0.48f, h * 0.30f)
+                lineTo(w * 0.80f, h * 0.30f)
+                quadraticTo(w * 0.86f, h * 0.30f, w * 0.86f, h * 0.36f)
+                lineTo(w * 0.86f, h * 0.78f)
+                quadraticTo(w * 0.86f, h * 0.84f, w * 0.80f, h * 0.84f)
+                lineTo(w * 0.20f, h * 0.84f)
+                quadraticTo(w * 0.14f, h * 0.84f, w * 0.14f, h * 0.78f)
+                close()
             }
-            drawCircle(
-                color = color,
-                radius = radius,
-                center = center,
-                style = stroke
-            )
-            val diag = radius * (1f / sqrt(2f))
-            drawLine(
-                color = color,
-                start = Offset(center.x + diag, center.y + diag),
-                end = Offset(w * 0.84f, h * 0.84f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-        }
-
-        LiquidTabIconType.LIBRARY -> {
-            // Stacked media collection / library cards + play triangle
-            val cardTop = h * 0.34f
-            val cardBottom = h * 0.84f
-            val cardLeft = w * 0.15f
-            val cardRight = w * 0.85f
-            val corner = CornerRadius(w * 0.10f, w * 0.10f)
-
-            // Upper shelf lines (round caps)
-            drawLine(
-                color = color.copy(alpha = color.alpha * 0.72f),
-                start = Offset(w * 0.28f, h * 0.16f),
-                end = Offset(w * 0.72f, h * 0.16f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = color.copy(alpha = color.alpha * 0.86f),
-                start = Offset(w * 0.21f, h * 0.25f),
-                end = Offset(w * 0.79f, h * 0.25f),
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round
-            )
-
             if (proximity > 0.2f) {
-                drawRoundRect(
-                    color = color.copy(alpha = 0.12f * proximity),
-                    topLeft = Offset(cardLeft, cardTop),
-                    size = Size(cardRight - cardLeft, cardBottom - cardTop),
-                    cornerRadius = corner
-                )
+                drawPath(path = folderPath, color = color.copy(alpha = 0.12f * proximity))
             }
-            drawRoundRect(
-                color = color,
-                topLeft = Offset(cardLeft, cardTop),
-                size = Size(cardRight - cardLeft, cardBottom - cardTop),
-                cornerRadius = corner,
-                style = stroke
-            )
+            drawPath(path = folderPath, color = color, style = stroke)
 
-            // Play glyph inside library card
             val playPath = Path().apply {
-                moveTo(w * 0.44f, h * 0.49f)
-                lineTo(w * 0.61f, h * 0.59f)
-                lineTo(w * 0.44f, h * 0.69f)
+                moveTo(w * 0.44f, h * 0.48f)
+                lineTo(w * 0.61f, h * 0.58f)
+                lineTo(w * 0.44f, h * 0.68f)
                 close()
             }
             drawPath(path = playPath, color = color, style = stroke)
         }
 
-        LiquidTabIconType.PROFILE -> {
-            val headCenter = Offset(w * 0.50f, h * 0.33f)
-            val headRadius = w * 0.165f
+        LiquidTabIconType.TEMPLATES -> {
+            // Modular template layout grid (tall hero tile + 2 stacked tiles)
+            val corner = CornerRadius(w * 0.08f, w * 0.08f)
+            if (proximity > 0.2f) {
+                drawRoundRect(
+                    color = color.copy(alpha = 0.12f * proximity),
+                    topLeft = Offset(w * 0.16f, h * 0.18f),
+                    size = Size(w * 0.30f, h * 0.64f),
+                    cornerRadius = corner
+                )
+            }
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.16f, h * 0.18f),
+                size = Size(w * 0.30f, h * 0.64f),
+                cornerRadius = corner,
+                style = stroke
+            )
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.54f, h * 0.18f),
+                size = Size(w * 0.30f, h * 0.28f),
+                cornerRadius = corner,
+                style = stroke
+            )
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.54f, h * 0.54f),
+                size = Size(w * 0.30f, h * 0.28f),
+                cornerRadius = corner,
+                style = stroke
+            )
+        }
+
+        LiquidTabIconType.SETTINGS -> {
+            // Clean 6-tooth settings gear with inner hub
+            val cx = w * 0.50f
+            val cy = h * 0.50f
+            val outerR = w * 0.33f
+            val innerR = w * 0.25f
+            val hubR = w * 0.125f
+
             if (proximity > 0.2f) {
                 drawCircle(
                     color = color.copy(alpha = 0.12f * proximity),
-                    radius = headRadius,
-                    center = headCenter
+                    radius = innerR,
+                    center = Offset(cx, cy)
                 )
             }
             drawCircle(
                 color = color,
-                radius = headRadius,
-                center = headCenter,
+                radius = innerR,
+                center = Offset(cx, cy),
                 style = stroke
             )
-
-            // Smooth shoulder arc
-            val shoulderPath = Path().apply {
-                moveTo(w * 0.20f, h * 0.83f)
-                cubicTo(
-                    w * 0.22f, h * 0.61f,
-                    w * 0.78f, h * 0.61f,
-                    w * 0.80f, h * 0.83f
+            drawCircle(
+                color = color,
+                radius = hubR,
+                center = Offset(cx, cy),
+                style = stroke
+            )
+            for (i in 0 until 6) {
+                val angle = (i * 60.0) * PI / 180.0
+                val ca = cos(angle).toFloat()
+                val sa = sin(angle).toFloat()
+                drawLine(
+                    color = color,
+                    start = Offset(cx + ca * innerR, cy + sa * innerR),
+                    end = Offset(cx + ca * outerR, cy + sa * outerR),
+                    strokeWidth = strokeWidth,
+                    cap = StrokeCap.Round
                 )
             }
-            drawPath(path = shoulderPath, color = color, style = stroke)
         }
     }
 }

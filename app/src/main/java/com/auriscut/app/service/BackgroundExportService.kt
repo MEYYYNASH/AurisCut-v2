@@ -178,9 +178,14 @@ class BackgroundExportService : Service() {
                     )
                 }
 
+                val completionBody = if (outcome.usedSafeFallback) {
+                    "Saved ${outcome.outputFile.name} (H.264 compatibility mode)"
+                } else {
+                    "Saved ${outcome.outputFile.name}"
+                }
                 postCompletionNotification(
                     title = "Export complete",
-                    body = "Saved ${outcome.outputFile.name}"
+                    body = completionBody
                 )
             } catch (_: CancellationException) {
                 ExportServiceBus.update {

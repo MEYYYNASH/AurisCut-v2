@@ -1,8 +1,12 @@
 package com.auriscut.app.ui.theme
 
+import android.content.Context
+import android.graphics.Typeface
+import android.os.Build
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.res.ResourcesCompat
 import com.auriscut.app.R
 import com.auriscut.app.data.model.TextClipData
 import com.auriscut.app.data.model.TextFillMode
@@ -11,6 +15,7 @@ import com.auriscut.app.data.repository.ImportedFont
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 
 enum class FontStyleCategory(val label: String, val targetCount: Int = 0) {
     ALL("All 500", 500),
@@ -428,6 +433,8 @@ object VideoFontCatalog {
         }
     }
 
+    private val androidTypefaceCache = ConcurrentHashMap<String, Typeface>()
+
     fun resolveComposeFontFamily(textData: TextClipData): FontFamily {
         if (!textData.customFontPath.isNullOrBlank()) {
             CustomFontRepository.getComposeFontFamily(textData.customFontPath)?.let { return it }
@@ -436,6 +443,64 @@ object VideoFontCatalog {
         // is an English-only font without customFontPath, still return the requested FontFamily
         // (Android's system fallback or explicit Khmer selection handles glyph rendering).
         return getFontFamilyByKey(textData.fontFamily)
+    }
+
+    /**
+     * Resolves an Android [Typeface] for Canvas-based export compositing using the exact same
+     * bundled .ttf resources and user-imported fonts as the Compose preview.
+     */
+    fun resolveAndroidTypeface(
+        context: Context,
+        textData: TextClipData,
+        boldOverride: Boolean = false
+    ): Typeface {
+        val base = when {
+            !textData.customFontPath.isNullOrBlank() -> {
+                CustomFontRepository.getAndroidTypeface(textData.customFontPath)
+                    ?: resolveBundledTypeface(context, textData.fontFamily)
+            }
+            else -> resolveBundledTypeface(context, textData.fontFamily)
+        }
+
+        val targetWeight = if (boldOverride) 900 else textData.fontWeight.coerceIn(100, 900)
+        val wantBold = targetWeight >= 650
+        val wantItalic = textData.isItalic
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { Typeface.create(base, targetWeight, wantItalic) }.getOrElse {
+                applyLegacyStyle(base, wantBold, wantItalic)
+            }
+        } else {
+            applyLegacyStyle(base, wantBold, wantItalic)
+        }
+    }
+
+    private fun resolveBundledTypeface(context: Context, fontKey: String): Typeface {
+        val normalizedKey = fontKey.trim()
+        androidTypefaceCache[normalizedKey]?.let { return it }
+        val spec = baseSpecs.firstOrNull { it.key == normalizedKey }
+        if (spec != null) {
+            val loaded = runCatching { ResourcesCompat.getFont(context, spec.resId) }.getOrNull()
+            if (loaded != null) {
+                androidTypefaceCache[normalizedKey] = loaded
+                return loaded
+            }
+        }
+        return when (normalizedKey.lowercase()) {
+            "serif" -> Typeface.SERIF
+            "mono", "monospace" -> Typeface.MONOSPACE
+            else -> Typeface.SANS_SERIF
+        }
+    }
+
+    private fun applyLegacyStyle(base: Typeface, bold: Boolean, italic: Boolean): Typeface {
+        val style = when {
+            bold && italic -> Typeface.BOLD_ITALIC
+            bold -> Typeface.BOLD
+            italic -> Typeface.ITALIC
+            else -> Typeface.NORMAL
+        }
+        return if (style == Typeface.NORMAL) base else Typeface.create(base, style)
     }
 
     /** 50 pure base font families (11 Khmer + 39 English) without duplicate style treatments. */

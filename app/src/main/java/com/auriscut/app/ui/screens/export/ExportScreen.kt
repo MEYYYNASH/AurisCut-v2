@@ -198,13 +198,24 @@ class ExportViewModel(application: Application) : AndroidViewModel(application) 
                         progress = 1f,
                         usedMedia3Transformer = outcome.usedMedia3Transformer,
                         outputPath = outcome.outputFile.absolutePath,
-                        exportedInfo = info
+                        exportedInfo = info,
+                        toastMessage = if (outcome.usedSafeFallback) {
+                            "Exported using H.264 compatibility mode"
+                        } else {
+                            it.toastMessage
+                        }
                     )
                 }
             } catch (_: CancellationException) {
                 _uiState.update { it.copy(isExporting = false, progress = 0f) }
-            } catch (e: Exception) {
-                _uiState.update { it.copy(isExporting = false, error = "Export failed: ${e.message}") }
+            } catch (e: Throwable) {
+                _uiState.update {
+                    it.copy(
+                        isExporting = false,
+                        progress = 0f,
+                        error = e.message?.takeIf { m -> m.isNotBlank() } ?: "Export failed. Please try H.264 or lower resolution."
+                    )
+                }
             }
         }
     }
@@ -589,7 +600,43 @@ private fun ExportSettingsView(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         if (error != null) {
-            Text(error, style = typography.bodySmall, color = colors.error)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.error.copy(alpha = 0.12f))
+                    .border(1.dp, colors.error.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = colors.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Export Failed",
+                        style = typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = colors.error
+                    )
+                }
+                Text(
+                    text = error,
+                    style = typography.bodySmall,
+                    color = colors.textPrimary
+                )
+                AurisGlassButton(
+                    text = "Retry Export",
+                    onClick = onExport,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 42.dp
+                )
+            }
         }
 
         // Social Quick Presets

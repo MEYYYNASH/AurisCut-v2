@@ -36,7 +36,6 @@ import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbAdjustment
-import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -46,18 +45,22 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import com.auriscut.app.BuildConfig
 import com.auriscut.app.data.model.Clip
 import com.auriscut.app.data.model.ClipAnimation
 import com.auriscut.app.data.model.ClipType
 import com.auriscut.app.data.model.EffectType
+import com.auriscut.app.data.model.ExportFormat
 import com.auriscut.app.data.model.ExportSettings
+import com.auriscut.app.data.model.FrameRate
+import com.auriscut.app.data.model.KeyframeProperty
 import com.auriscut.app.data.model.MaskShape
 import com.auriscut.app.data.model.Project
+import com.auriscut.app.data.model.Resolution
 import com.auriscut.app.data.model.TrackType
+import com.auriscut.app.data.model.TransitionType
 import com.auriscut.app.data.model.VideoCodec
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -71,7 +74,9 @@ import kotlin.math.sin
 
 data class MediaExportOutcome(
     val outputFile: File,
-    val usedMedia3Transformer: Boolean
+    val usedMedia3Transformer: Boolean,
+    val usedSafeFallback: Boolean = false,
+    val fallbackReason: String? = null
 )
 
 data class ExportedVideoInfo(
@@ -129,11 +134,33 @@ object MediaExportEngine {
             else File(exportsDir, "${safeName}_${System.currentTimeMillis() % 10000}.${settings.format.ext}")
         }
 
-        val videoClips = project.tracks
+        val primaryVideoClips = project.tracks
             .filter { !it.isHidden && it.type == TrackType.VIDEO }
             .flatMap { it.clips }
             .sortedBy { it.startTimeMs }
             .filter { it.mediaUri.isNotBlank() && isAccessibleMedia(it) }
+
+        val overlayTrackMediaClips = project.tracks
+            .filter { !it.isHidden && it.type == TrackType.OVERLAY }
+            .flatMap { it.clips }
+            .sortedBy { it.startTimeMs }
+            .filter { it.mediaUri.isNotBlank() && isAccessibleMedia(it) }
+
+        val videoClips: List<Clip>
+        val overlayClips: List<Clip>
+        if (primaryVideoClips.isNotEmpty()) {
+            videoClips = primaryVideoClips
+            overlayClips = overlayTrackMediaClips
+        } else {
+            videoClips = overlayTrackMediaClips
+            overlayClips = emptyList()
+        }
+
+        val textClips = project.tracks
+            .filter { !it.isHidden && (it.type == TrackType.TEXT || it.type == TrackType.SUBTITLE || it.type == TrackType.OVERLAY) }
+            .flatMap { it.clips }
+            .filter { it.textData != null && it.textData.text.isNotBlank() }
+            .sortedBy { it.startTimeMs }
 
         val audioClips = project.tracks
             .filter { !it.isMuted && (it.type == TrackType.AUDIO || it.type == TrackType.SFX || it.type == TrackType.VOICEOVER) }
@@ -142,34 +169,107 @@ object MediaExportEngine {
             .filter { !it.isMuted && it.mediaUri.isNotBlank() && isAccessibleMedia(it) }
 
         if (videoClips.isEmpty() && audioClips.isEmpty()) {
-            for (step in 1..100) {
-                delay(20L)
-                onProgress(step / 100f)
-            }
-            withContext(Dispatchers.IO) {
-                outFile.writeText(
-                    "AURIScut v${BuildConfig.VERSION_NAME} timeline render manifest\nProject: ${project.name}\n" +
-                        "Resolution: ${settings.resolution.width}x${settings.resolution.height} @ ${settings.frameRate.fps}fps"
-                )
-            }
-            return MediaExportOutcome(outFile, usedMedia3Transformer = false)
+            throw IllegalStateException(
+                "Nothing to export. Add at least one video, photo, or audio clip to your timeline."
+            )
         }
 
         return try {
-            runMedia3Transformer(context, videoClips, audioClips, settings, outFile, onProgress)
-            MediaExportOutcome(outFile, usedMedia3Transformer = true)
-        } catch (_: Throwable) {
-            for (step in 1..100) {
-                delay(18L)
-                onProgress(step / 100f)
+            runMedia3Transformer(
+                context = context,
+                videoClips = videoClips,
+                audioClips = audioClips,
+                overlayClips = overlayClips,
+                textClips = textClips,
+                settings = settings,
+                outFile = outFile,
+                safeMode = false,
+                onProgress = onProgress
+            )
+            if (!outFile.exists() || outFile.length() <= 0L) {
+                throw IllegalStateException("Media3 completed without writing a valid video file.")
             }
-            withContext(Dispatchers.IO) {
-                if (!outFile.exists()) {
-                    outFile.writeText("AURIScut v${BuildConfig.VERSION_NAME} export package for ${project.name}")
+            MediaExportOutcome(
+                outputFile = outFile,
+                usedMedia3Transformer = true,
+                usedSafeFallback = false
+            )
+        } catch (ce: CancellationException) {
+            runCatching { if (outFile.exists()) outFile.delete() }
+            throw ce
+        } catch (primaryError: Throwable) {
+            runCatching { if (outFile.exists()) outFile.delete() }
+            val safeSettings = buildSafeFallbackSettings(settings)
+            val safeOutFile = if (outFile.extension.equals("mp4", ignoreCase = true)) {
+                outFile
+            } else {
+                File(outFile.parentFile, "${outFile.nameWithoutExtension}.mp4")
+            }
+            onProgress(0.02f)
+            try {
+                runMedia3Transformer(
+                    context = context,
+                    videoClips = videoClips,
+                    audioClips = audioClips,
+                    overlayClips = overlayClips,
+                    textClips = textClips,
+                    settings = safeSettings,
+                    outFile = safeOutFile,
+                    safeMode = true,
+                    onProgress = onProgress
+                )
+                if (!safeOutFile.exists() || safeOutFile.length() <= 0L) {
+                    throw IllegalStateException("Safe H.264 pass produced an empty output file.")
+                }
+                MediaExportOutcome(
+                    outputFile = safeOutFile,
+                    usedMedia3Transformer = true,
+                    usedSafeFallback = true,
+                    fallbackReason = formatExportError(primaryError)
+                )
+            } catch (ce: CancellationException) {
+                runCatching { if (safeOutFile.exists()) safeOutFile.delete() }
+                throw ce
+            } catch (retryError: Throwable) {
+                runCatching { if (safeOutFile.exists()) safeOutFile.delete() }
+                throw IllegalStateException(
+                    "Video export failed (${formatExportError(primaryError)}). " +
+                        "H.264 compatibility retry also failed (${formatExportError(retryError)}).",
+                    retryError
+                )
+            }
+        }
+    }
+
+    private fun buildSafeFallbackSettings(settings: ExportSettings): ExportSettings {
+        val safeResolution = when (settings.resolution) {
+            Resolution.UHD_4K, Resolution.QHD_2K -> Resolution.HD_1080
+            else -> settings.resolution
+        }
+        val safeFps = if (settings.frameRate.fps > 30) FrameRate.FPS_30 else settings.frameRate
+        return settings.copy(
+            codec = VideoCodec.H264,
+            format = ExportFormat.MP4,
+            resolution = safeResolution,
+            frameRate = safeFps
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun formatExportError(error: Throwable): String {
+        val raw = when (error) {
+            is ExportException -> {
+                val codeName = error.errorCodeName
+                val msg = error.cause?.message ?: error.message
+                if (!msg.isNullOrBlank() && !msg.equals(codeName, ignoreCase = true)) {
+                    "$codeName: $msg"
+                } else {
+                    codeName
                 }
             }
-            MediaExportOutcome(outFile, usedMedia3Transformer = false)
+            else -> error.message ?: error.javaClass.simpleName
         }
+        return raw.replace('\n', ' ').trim().take(180).ifBlank { "Unknown encoder error" }
     }
 
     /**
@@ -457,14 +557,17 @@ object MediaExportEngine {
         context: Context,
         videoClips: List<Clip>,
         audioClips: List<Clip>,
+        overlayClips: List<Clip>,
+        textClips: List<Clip>,
         settings: ExportSettings,
         outFile: File,
+        safeMode: Boolean,
         onProgress: (Float) -> Unit
     ) = withContext(Dispatchers.Main) {
         val sequences = mutableListOf<EditedMediaItemSequence>()
 
         if (videoClips.isNotEmpty()) {
-            val editedVideos = videoClips.map { clip ->
+            val editedVideos = videoClips.mapIndexed { index, clip ->
                 val clipConfig = MediaItem.ClippingConfiguration.Builder()
                     .setStartPositionMs(clip.trimStartMs.coerceAtLeast(0L))
                     .apply {
@@ -484,7 +587,36 @@ object MediaExportEngine {
                     .setClippingConfiguration(clipConfig)
                     .build()
 
-                val videoEffects = buildVideoEffectsForClip(context, clip, settings)
+                val clipStart = clip.startTimeMs
+                val clipEnd = clip.startTimeMs + clip.durationMs.coerceAtLeast(1L)
+                val overlappingOverlays = overlayClips.filter { ov ->
+                    val ovEnd = ov.startTimeMs + ov.durationMs.coerceAtLeast(1L)
+                    ov.startTimeMs <= clipEnd && ovEnd >= clipStart
+                }
+                val overlappingTexts = textClips.filter { tc ->
+                    val tcEnd = tc.startTimeMs + tc.durationMs.coerceAtLeast(1L)
+                    tc.startTimeMs <= clipEnd && tcEnd >= clipStart
+                }
+                val nextClipTransition = videoClips.getOrNull(index + 1)?.transition
+                val outgoingFadeOutMs = if (
+                    nextClipTransition != null &&
+                    nextClipTransition.type in TimelineCompositorGlEffect.FADE_TRANSITION_TYPES
+                ) {
+                    (nextClipTransition.durationMs / 2L).coerceIn(100L, (clip.durationMs / 3L).coerceAtLeast(100L))
+                } else {
+                    0L
+                }
+
+                val videoEffects = buildVideoEffectsForClip(
+                    context = context,
+                    clip = clip,
+                    settings = settings,
+                    clipTimelineStartMs = clipStart,
+                    outgoingFadeOutMs = outgoingFadeOutMs,
+                    overlayClips = overlappingOverlays,
+                    textClips = overlappingTexts,
+                    safeMode = safeMode
+                )
                 val audioProcessors = buildAudioProcessorsForClip(clip)
 
                 val builder = EditedMediaItem.Builder(mediaItem)
@@ -672,7 +804,16 @@ object MediaExportEngine {
     }
 
     @OptIn(UnstableApi::class)
-    private fun buildVideoEffectsForClip(context: Context, clip: Clip, settings: ExportSettings): List<Effect> = buildList {
+    private fun buildVideoEffectsForClip(
+        context: Context,
+        clip: Clip,
+        settings: ExportSettings,
+        clipTimelineStartMs: Long,
+        outgoingFadeOutMs: Long,
+        overlayClips: List<Clip>,
+        textClips: List<Clip>,
+        safeMode: Boolean
+    ): List<Effect> = buildList {
         // 1. Speed parity (Velocity Speed Curve OR constant speed)
         if (clip.type != ClipType.IMAGE) {
             if (clip.hasSpeedCurve) {
@@ -710,68 +851,124 @@ object MediaExportEngine {
             add(Presentation.createForHeight(settings.resolution.height))
         }
 
-        // 4. Transform (Scale X/Y, Flip H/V, Rotation) + Stabilization Zoom
-        val stabFactor = 1f + clip.stabilizeStrength.coerceIn(0f, 1f) * 0.16f
-        val effectiveScaleX = t.scaleX * stabFactor * if (t.flipHorizontal) -1f else 1f
-        val effectiveScaleY = t.scaleY * stabFactor * if (t.flipVertical) -1f else 1f
-        val hasScaleOrRotate = abs(effectiveScaleX - 1f) > 0.01f ||
-            abs(effectiveScaleY - 1f) > 0.01f ||
-            abs(t.rotation) > 0.1f
-        if (hasScaleOrRotate) {
-            add(
-                ScaleAndRotateTransformation.Builder()
-                    .setScale(effectiveScaleX, effectiveScaleY)
-                    .setRotationDegrees(-t.rotation)
-                    .build()
-            )
+        // 4. Unified Time-Evaluated Keyframe Transform + Stabilization + Clip Animations + Motion Transitions
+        val stabFactor = if (clip.stabilizeStrength > 0.01f) {
+            1f + clip.stabilizeStrength.coerceIn(0f, 1f) * 0.16f
+        } else {
+            clip.stabilizeLevel.cropFactor
         }
+        val hasTransformKeyframes = clip.keyframes.any {
+            it.property == KeyframeProperty.POSITION_X ||
+                it.property == KeyframeProperty.POSITION_Y ||
+                it.property == KeyframeProperty.SCALE_X ||
+                it.property == KeyframeProperty.SCALE_Y ||
+                it.property == KeyframeProperty.ROTATION
+        }
+        val hasStaticTransform = abs(t.positionX) > 0.005f ||
+            abs(t.positionY) > 0.005f ||
+            abs(t.scaleX * stabFactor - 1f) > 0.01f ||
+            abs(t.scaleY * stabFactor - 1f) > 0.01f ||
+            abs(t.rotation) > 0.1f ||
+            t.flipHorizontal ||
+            t.flipVertical
+        val hasMotionAnim = clip.clipAnimation != ClipAnimation.NONE && clip.clipAnimation != ClipAnimation.FADE_IN
+        val transition = clip.transition
+        val hasMotionTransition = transition != null && transition.type in setOf(
+            TransitionType.ZOOM_IN,
+            TransitionType.ZOOM_OUT,
+            TransitionType.SLIDE_LEFT,
+            TransitionType.SLIDE_RIGHT,
+            TransitionType.SLIDE_UP,
+            TransitionType.SLIDE_DOWN,
+            TransitionType.SWIPE,
+            TransitionType.SPIN,
+            TransitionType.WHIP_PAN
+        )
 
-        // 5. Transform Position X/Y + Clip Entrance Animations (honoring custom duration & intensity)
-        val hasPosition = abs(t.positionX) > 0.005f || abs(t.positionY) > 0.005f
-        val hasAnim = clip.clipAnimation != ClipAnimation.NONE && clip.clipAnimation != ClipAnimation.FADE_IN
-        if (hasPosition || hasAnim) {
+        if (hasTransformKeyframes || hasStaticTransform || hasMotionAnim || hasMotionTransition) {
             val animDurationUs = clip.clipAnimationDurationMs.coerceIn(150L, 3000L) * 1000L
             val animIntensity = clip.clipAnimationIntensity.coerceIn(0.1f, 2.0f)
             val animType = clip.clipAnimation
-            val posX = t.positionX
-            val posY = t.positionY
+            val trDurationUs = (transition?.durationMs ?: 500L).coerceIn(120L, clip.durationMs.coerceAtLeast(120L)) * 1000L
+            val trType = transition?.type
+
             add(
                 MatrixTransformation { presentationTimeUs ->
-                    val m = Matrix()
-                    if (hasPosition) {
-                        m.postTranslate(posX * 2f, -posY * 2f)
-                    }
-                    if (hasAnim && presentationTimeUs >= 0L) {
+                    val localMs = (presentationTimeUs / 1000L).coerceIn(0L, clip.durationMs.coerceAtLeast(1L))
+                    val eval = KeyframeEngine.evaluateClip(clip, clip.startTimeMs + localMs)
+
+                    var sx = eval.scaleX * stabFactor * if (t.flipHorizontal) -1f else 1f
+                    var sy = eval.scaleY * stabFactor * if (t.flipVertical) -1f else 1f
+                    var rotDeg = eval.rotation
+                    var tx = eval.positionX
+                    var ty = -eval.positionY
+
+                    if (hasMotionAnim && presentationTimeUs >= 0L) {
                         val p = (presentationTimeUs.toFloat() / animDurationUs.toFloat()).coerceIn(0f, 1f)
                         val eased = 1f - (1f - p) * (1f - p)
                         when (animType) {
                             ClipAnimation.ZOOM_IN -> {
-                                val s = (1f - 0.28f * animIntensity) + (0.28f * animIntensity * eased)
-                                m.postScale(s.coerceAtLeast(0.25f), s.coerceAtLeast(0.25f))
+                                val s = ((1f - 0.28f * animIntensity) + (0.28f * animIntensity * eased)).coerceAtLeast(0.2f)
+                                sx *= s
+                                sy *= s
                             }
                             ClipAnimation.ZOOM_OUT -> {
-                                val s = (1f + 0.30f * animIntensity) - (0.30f * animIntensity * eased)
-                                m.postScale(s.coerceAtLeast(0.25f), s.coerceAtLeast(0.25f))
+                                val s = ((1f + 0.30f * animIntensity) - (0.30f * animIntensity * eased)).coerceAtLeast(0.2f)
+                                sx *= s
+                                sy *= s
                             }
                             ClipAnimation.SLIDE_UP -> {
-                                m.postTranslate(0f, -0.5f * animIntensity * (1f - eased))
+                                ty -= 0.5f * animIntensity * (1f - eased)
                             }
                             ClipAnimation.SLIDE_LEFT -> {
-                                m.postTranslate(0.5f * animIntensity * (1f - eased), 0f)
+                                tx += 0.5f * animIntensity * (1f - eased)
                             }
                             ClipAnimation.SWING -> {
-                                val deg = sin(p * Math.PI * 2.0).toFloat() * 8f * animIntensity * (1f - p)
-                                m.postRotate(-deg)
+                                rotDeg += sin(p * Math.PI * 2.0).toFloat() * 8f * animIntensity * (1f - p)
                             }
                             else -> Unit
                         }
                     }
-                    m
+
+                    if (hasMotionTransition && presentationTimeUs >= 0L && presentationTimeUs < trDurationUs) {
+                        val p = (presentationTimeUs.toFloat() / trDurationUs.toFloat()).coerceIn(0f, 1f)
+                        val eased = 1f - (1f - p) * (1f - p)
+                        val rem = 1f - eased
+                        when (trType) {
+                            TransitionType.ZOOM_IN -> {
+                                val s = (0.72f + 0.28f * eased).coerceAtLeast(0.25f)
+                                sx *= s
+                                sy *= s
+                            }
+                            TransitionType.ZOOM_OUT -> {
+                                val s = 1.32f - 0.32f * eased
+                                sx *= s
+                                sy *= s
+                            }
+                            TransitionType.SLIDE_LEFT, TransitionType.SWIPE -> tx += 1.6f * rem
+                            TransitionType.SLIDE_RIGHT -> tx -= 1.6f * rem
+                            TransitionType.SLIDE_UP -> ty -= 1.6f * rem
+                            TransitionType.SLIDE_DOWN -> ty += 1.6f * rem
+                            TransitionType.SPIN -> rotDeg += 180f * rem
+                            TransitionType.WHIP_PAN -> tx += 2.0f * rem
+                            else -> Unit
+                        }
+                    }
+
+                    Matrix().apply {
+                        postScale(sx, sy)
+                        if (abs(rotDeg) > 0.05f) {
+                            postRotate(-rotDeg)
+                        }
+                        if (abs(tx) > 0.002f || abs(ty) > 0.002f) {
+                            postTranslate(tx, ty)
+                        }
+                    }
                 }
             )
         }
 
-        // 6. Color Grade scaled by custom Filter Strength (0..100%)
+        // 5. Color Grade scaled by custom Filter Strength (0..100%)
         val g = clip.colorGrade
         val k = clip.filterIntensity.coerceIn(0f, 1f)
         if (k > 0.01f) {
@@ -803,28 +1000,30 @@ object MediaExportEngine {
             }
         }
 
-        // 6b. GPU Pro Color & Keying Shader (8-Channel HSL Selective Color, .cube 3D LUT, Chroma Key)
-        if (clip.colorGrade.hasHslAdjustments() || clip.colorGrade.hasLut() || clip.chromaKey.enabled) {
-            add(ProColorAndKeyGlEffect(clip))
-        }
-
-        // 7. Real GPU Multi-Frame Motion Blur Shader (video clips only; never simulated with GaussianBlur)
-        val mb = clip.effectiveMotionBlur()
-        val hasMbKeyframes = clip.keyframes.any { it.property.name.startsWith("MOTION_BLUR_") }
-        if (clip.type == ClipType.VIDEO && (mb.isActive || hasMbKeyframes)) {
-            add(MotionBlurGlEffect(clip))
-        }
-
-        val fxBlur = clip.effects
-            .filter {
-                it.effectType == EffectType.BLUR ||
-                    it.effectType == EffectType.RADIAL_BLUR ||
-                    it.effectType == EffectType.ZOOM_BLUR
+        // 5b. Optional Heavy GPU Shaders (skipped during safeMode H.264 compatibility retry)
+        if (!safeMode) {
+            if (clip.colorGrade.hasHslAdjustments() || clip.colorGrade.hasLut() || clip.chromaKey.enabled) {
+                add(ProColorAndKeyGlEffect(clip))
             }
-            .maxOfOrNull { it.intensity } ?: 0f
-        if (fxBlur > 0.02f) {
-            add(GaussianBlur((fxBlur * 10f).coerceIn(1f, 16f)))
+
+            val mb = clip.effectiveMotionBlur()
+            val hasMbKeyframes = clip.keyframes.any { it.property.name.startsWith("MOTION_BLUR_") }
+            if (clip.type == ClipType.VIDEO && (mb.isActive || hasMbKeyframes)) {
+                add(MotionBlurGlEffect(clip))
+            }
+
+            val fxBlur = clip.effects
+                .filter {
+                    it.effectType == EffectType.BLUR ||
+                        it.effectType == EffectType.RADIAL_BLUR ||
+                        it.effectType == EffectType.ZOOM_BLUR
+                }
+                .maxOfOrNull { it.intensity } ?: 0f
+            if (fxBlur > 0.02f) {
+                add(GaussianBlur((fxBlur * 10f).coerceIn(1f, 16f)))
+            }
         }
+
         val bloomOrHaze = clip.effects.firstOrNull {
             it.effectType == EffectType.BLOOM || it.effectType == EffectType.DREAMY_HAZE || it.effectType == EffectType.HALATION
         }
@@ -836,11 +1035,24 @@ object MediaExportEngine {
             )
         }
 
-        // 8. Custom Mask matte overlay (honoring maskShape, centerX/Y, scale, feather, rotation)
+        // 6. Custom Mask matte overlay (honoring maskShape, centerX/Y, scale, feather, rotation)
         if (clip.maskShape != MaskShape.NONE) {
             createMaskMatteBitmap(clip, settings)?.let { matte ->
                 add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(matte))))
             }
+        }
+
+        // 7. Timeline Compositor: Keyframed Opacity + Fade-In/Out Transitions + Overlays + Stickers + Captions
+        val compositor = TimelineCompositorGlEffect(
+            context = context,
+            clip = clip,
+            clipTimelineStartMs = clipTimelineStartMs,
+            outgoingFadeOutMs = outgoingFadeOutMs,
+            overlayClips = overlayClips,
+            textClips = textClips
+        )
+        if (!compositor.isNoOp(0, 0)) {
+            add(compositor)
         }
     }
 

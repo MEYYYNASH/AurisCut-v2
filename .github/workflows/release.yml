@@ -229,14 +229,13 @@ jobs:
           body: |
             ## AURIScut v${{ steps.version.outputs.version }}
 
-            ### What's New in v2.6.0
-            - **Liquid-Glass Floating Pill Bottom Navigation Bar**: Floating pill bar (`92%` width, max `380dp`, `68dp` tall, `40dp` radius, `18dp` above bottom safe area) with 4 equal custom outline tabs (`Home`, `Search`, `Library`, `Profile`) and an interactive glass lens (`56dp` tall, `34dp` radius)
-            - **Finger-Following Glass Lens & Spring Physics**: Pressing anywhere picks up the lens (`1.2x` growth, `1.035x`/`1.06x` bar scale), tracks finger movement live with rubber-band edge resistance, velocity stretch/squash, flick-to-next-tab settling, and continuous proximity-based icon lift (`3dp`) and scale (`+25%`)
-            - **Chromatic R/G/B Edge Refraction & Blur Slider (`0 – 40px`)**: Real-time red/green/blue chromatic lens edge dispersion with automatic plain-blur and reduced-motion fallbacks, plus a live `0 – 40px` glass blur slider
-            - **5 Liquid-Glass Themes (`Ocean`, `Sunset`, `Aurora`, `Midnight`, `Sakura`)**: Smooth `0.8s` theme transitions across background gradients, glass fill opacity, rim strength, and dark plum (`#4A1942`) icons in the light Sakura theme
+            ### What's New in v2.7.0
+            - **Real Export Parity in Media3 Transformer**: Exported MP4 files now burn in timed text and subtitle captions (including bundled Khmer and user-imported fonts, Hormozi/Karaoke/Neon/Outline styles, gradients, shadows, and word-sync), composite image/video overlays and stickers, evaluate per-frame keyframe position/scale/rotation/opacity, and render clip fade-in/fade-out and motion transitions
+            - **Safe H.264 Retry & Honest Export Errors**: Removed silent text-file fallbacks—failed encodes automatically retry once in H.264 compatibility mode and surface a clear error card with a Retry button if encoding still fails
+            - **Cleaner Navigation & Home Screen**: Renamed the bottom navigation tabs and custom outline icons to accurately match **Home**, **Projects**, **Templates**, and **Settings**, and moved the redundant Liquid-Glass customizer off Home so drafts sit up front (all Liquid-Glass controls remain in Settings)
 
             ### Improvements
-            - `versionCode = 18`, `versionName = 2.6.0`
+            - `versionCode = 19`, `versionName = 2.7.0`
             - Preserved deterministic CI signing key across all releases for smooth in-place APK upgrades
             - Published `SHA256SUMS.txt` alongside APK builds for SHA-256 verification
 

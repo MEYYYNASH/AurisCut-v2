@@ -374,10 +374,9 @@ object AppUpdateManager {
         val nowIso = Instant.now().toString()
         val body = """
             ## What's New
-            - Gemini AI Timed Video Captions (អក្សររត់តាមវីដេអូ) with custom API Key, Pro/Standard model selector, and Auto-Switch on token quota exhaustion
-            - Live Mini Task Monitor View for active AI generation & video rendering tasks
-            - Audio Fade-In & Fade-Out Studio with interactive Audio Segment Trimmer (IN/OUT waveform handles)
-            - Exact YouTube & TikTok Link Audio Extraction & Before/After Split-Screen Comparison
+            - Real Export Parity: exported MP4s now render keyframed position, scale, rotation, and opacity, clip fade-in/fade-out and motion transitions, overlay/sticker tracks, and styled text & Khmer/English captions
+            - Safe H.264 Retry & Real Export Errors: removed silent text-file fallbacks in favor of automatic H.264 compatibility retry and clear error reporting with Retry
+            - Navigation & Home Cleanup: bottom tabs accurately show Home, Projects, Templates, and Settings with matching icons, and Liquid-Glass theme controls live cleanly in Settings
         """.trimIndent()
         return GitHubRelease(
             id = BuildConfig.VERSION_CODE.toLong(),
